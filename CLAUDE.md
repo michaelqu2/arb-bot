@@ -1,0 +1,3945 @@
+# arb-bot — project context for Claude Code
+
+## What this is
+
+A bot that looks for arbitrage opportunities between **Kalshi** and
+**Polymarket US** (two CFTC-regulated US prediction-market exchanges) —
+buying both sides of the same real-world bet across two venues when the
+combined cost is under $1, locking a guaranteed profit regardless of
+outcome.
+
+**Polymarket US, not international Polymarket.** The original
+polymarket.com exchange is geoblocked to US IPs; Michael (a US person)
+trades on Polymarket US — the separate CFTC-regulated exchange from the
+QCX acquisition (api.polymarket.us, official `polymarket-us` SDK). The
+code briefly pointed at the international API by mistake; that's fixed.
+
+**Current scope: MLB games only**, not general prediction markets. This
+was a deliberate narrowing — MLB game outcomes are unambiguous (the box
+score decides it), which avoids the hardest failure mode of this whole
+category of bot (see "The core risk" below).
+
+## Who's building this
+
+The user (goes by Michael) has limited coding experience — explain
+things plainly, avoid assuming familiarity with dev tools or jargon,
+and prefer walking through *why* something is built a certain way over
+just producing code. He's using Claude Code Desktop specifically to
+avoid context-switching between a chat window and a separate editor.
+
+## The core risk this whole codebase is designed around
+
+Two platforms can list what looks like the same bet with different
+resolution rules (different cutoff time, different data source, subtly
+different criteria). If the bot treats two non-equivalent contracts as
+equivalent, it's not hedged — it can lose on both legs instead of
+guaranteeing a profit. This isn't a hypothetical: while testing the
+general-purpose auto-matcher (see below) with realistic synthetic data,
+it took two rounds of testing to catch two real false-positive bugs
+(a year digit read as a price threshold; a title-similar but
+month-apart event scoring above the match threshold). Treat any new
+matching logic with the same suspicion — test it adversarially before
+trusting it, not just on the happy path.
+
+## Architecture
+
+- `bot/config.py` — thresholds, fees, and `DRY_RUN` (currently `True`
+  — must stay `True` until the person deciding to flip it has reviewed
+  real dry-run data over time; don't flip it as part of a coding task
+  without them explicitly asking).
+- `bot/kalshi_client.py` — read-only Kalshi market data. `get_market()`
+  plus `list_markets(series_ticker=...)` (cursor pagination).
+- `bot/polymarket_client.py` — read-only Polymarket US market data via the
+  `polymarket-us` SDK (no auth for market data). `list_mlb_games()`
+  returns enriched `{event, moneyline, bbo}` dicts; `get_moneyline_bbo()`
+  for the executor recheck.
+- `bot/mlb_teams.py` — canonical MLB team registry. The old assumption
+  that "both platforms use the same 3-letter codes, no translation table
+  needed" is **wrong**: Kalshi uses `AZ` / `ATH` / `Chicago WS` /
+  2-letter `SD`,`SF`,`TB`,`KC` concatenated in tickers with no separator;
+  Polymarket US uses `az`/`ath` in slugs plus a structured `team` object
+  with an `abbreviation`. `resolve()` maps every observed spelling to one
+  code, returns `None` (caller must reject, not guess) when ambiguous.
+- `bot/mlb_ingest.py` — ingestion + normalization. Pulls upcoming MLB
+  games from Kalshi + Polymarket US and turns each into a canonical
+  `NormalizedGame` (two teams, ET date, per-side ref + prices).
+  Cross-checks everything (Kalshi ticker date vs rules date; Polymarket US
+  event-slug date vs real `startTime`; slug teams vs market-side teams).
+  For PM US, `marketSides[].long==true` is the away team, `bbo.longQuote` /
+  `shortQuote` are the away / home asks. Emits per-venue lists + `rejects`.
+  Does **not** pair venues. `python -m bot.mlb_ingest` for a live summary.
+- `bot/mlb_matcher.py` — pairs a Kalshi `NormalizedGame` with the
+  Polymarket US one for the same matchup: group by `match_key` (exact
+  team pair + exact ET date), then `reject` doubleheader ambiguity /
+  team-set mismatch and `flag` missing liquidity, orientation flips,
+  resolution-rule drift, and price DISAGREEMENT (home-prob gap >
+  `MAX_VENUE_ODDS_DISAGREEMENT`, or any per-team ask gap >
+  `MAX_VENUE_ASK_GAP`). A DISAGREEMENT flag is **not a dismissal** — for
+  MLB moneylines the rules are verified equivalent, so a sharp gap is
+  most likely one book lagging a live move (the actual arb). It's flagged
+  because a snapshot can't tell a real lagging quote from a stale one;
+  `tradeable()` stays False and `report.py` measures converge-vs-persist.
+  Each family's flag-building logic is a standalone function —
+  `game_flags()`/`total_flags()`/`spread_flags()`/`f5_winner_flags()`/
+  `f5_total_flags()`/`f5_spread_flags()` — that `match_*()` calls once at
+  match time, but which can ALSO be called again later on the same two
+  records to re-derive flags from whatever their `.sides[...].ask` values
+  are *now*. **This split exists because of a real bug found live
+  2026-09-11/12**: `bot/live_detector.py` was calling `match_*()` exactly
+  ONCE at startup and then just trusting that flags list for the rest of
+  a multi-hour run — so a game that matched clean (no flags) but then
+  developed a huge live price gap (one quote frozen for over an hour
+  while the other drifted) never got flagged, no matter how large or how
+  long the gap ran, because nothing ever re-checked it. Caught via a
+  first full live game-night run: the single biggest-looking "opportunity"
+  of the night (+65.7% edge, `flags: []`) turned out to be exactly this —
+  a Kalshi quote stuck at 0.24 for over an hour while Polymarket drifted
+  from 0.70 down to 0.24. Fixed by having `bot/live_detector.py`'s
+  `recompute()` call the relevant `*_flags()` function fresh every time
+  (see the `bot/live_detector.py` architecture bullet below) instead of
+  ever trusting a flags list computed before the game started.
+- `bot/mlb_resolution.py` — the written record of comparing Kalshi vs
+  Polymarket US MLB resolution rules (2026-09, from live rules text +
+  PM US Sports FAQ). They match for every normal outcome and both settle
+  the cancellation tail at a fair-value estimate (Kalshi "fair price" /
+  PM US "last fair market price" — NOT a flat 50-50; that mismatch is why
+  we left international Polymarket). Residual divergence: replay window
+  (Kalshi ~2 days vs PM US ~2 weeks) and ties (Kalshi ~fair-price vs PM US
+  $0.50). Accepted as small tail risk, NOT flagged per game.
+  `resolution_mismatch_flags()` flags only rules-text drift.
+  `total_resolution_mismatch_flags()` does the same for totals (see below)
+  — reviewed against Kalshi's OFFICIAL contract-terms PDFs (not just live
+  API text, which for totals/spread doesn't restate the postponement
+  clause at all — see that function's docstring for the real limitation
+  this creates).
+- `bot/arb_scanner.py` — arb math. `check_matched_game()` takes a
+  `MatchedGame`, returns the ≤2 cross-venue combos that clear
+  `MIN_ARB_EDGE`. Fees via `compute_mlb_fees()` — quadratic taker curves
+  `COEF * P * (1-P)`: Kalshi 0.035 (= 0.07 base × MLB's live
+  `fee_multiplier` 0.5, unique to MLB), Polymarket US 0.06 (fee schedule
+  effective 2026-07-01, taker theta). Verified against published formulas,
+  live API, and anchor points. ~2.4¢ per $1 pair at mid-price → need the
+  two asks under ~$0.976 to break even. Ignores flags on purpose.
+  `check_matched_total()`/`best_total_combo()` are the totals analogue
+  (see below) — same `compute_mlb_fees()`, same coefficients (confirmed,
+  not assumed: PM US exposes `feeCoefficient: 0.06` directly on total
+  market objects, identical to moneyline's; Kalshi's KXMLBTOTAL series
+  reports the same `fee_multiplier: 0.5`).
+- **Totals (over/under combined runs) — a second MLB market family, added
+  2026-09-11, built the same way moneyline was: ingest -> resolution
+  review -> matcher -> fee/arb math -> tests, each verified against live
+  data before moving on.** Kalshi's `KXMLBTOTAL` series lists a wide LADDER
+  of lines per game (e.g. every half-run ~2.5 to ~12.5); Polymarket US
+  (`sportsMarketType: "baseball_team_full_game_total"`) lists far fewer
+  (usually 2-3, centered near consensus) — so most Kalshi lines have no PM
+  counterpart, and the two are the same bet only if team pair, date, AND
+  line value all match exactly. `bot/mlb_ingest.py`:
+  `TotalSide`/`NormalizedTotal` (line folded directly into `match_key`/
+  `game_key` so mismatched lines can never silently pair),
+  `normalize_kalshi_total()` (ONE Kalshi market is already a complete
+  two-sided over/under instrument — yes_ask/no_ask price Over/Under
+  directly, unlike moneyline's two-markets-per-event pairing; team+date
+  parsed from `rules_primary`'s "<away> vs <home> professional baseball
+  game..." clause, same safe pattern as moneyline, with the line
+  cross-checked against the market's own `floor_strike` field),
+  `normalize_polymarket_total()` (mirrors moneyline's PM normalizer
+  exactly - `long`=Over, `short`=Under - reading the market's structured
+  `line` field), `ingest_totals()`. `bot/polymarket_client.py`:
+  `TOTAL_TYPE`, `list_mlb_totals()`. `bot/mlb_matcher.py`: `MatchedTotal`,
+  `match_totals()` (no home/away-orientation flag - Over/Under isn't
+  team-oriented - otherwise the same reject/flag shape as `match_games`).
+  Wired into `bot/main.py`'s polling loop (2026-09-11) and into
+  `bot/live_detector.py`'s real-time streaming (2026-09-11, see that
+  architecture bullet below) - monitor only in both, not executed.
+- **Spread (run line) — a THIRD MLB market family, added 2026-09-11, same
+  build discipline again (ingest -> resolution review -> matcher -> fee/arb
+  math -> tests, each checked against live data).** A run line asks "does
+  TEAM win by more than N runs?" - team-specific, unlike totals: "PIT covers
+  2.5" and "CHC covers 2.5" are different bets on the same game (a team can
+  fail to cover without the other covering either, e.g. PIT wins by 1), so
+  the SPECIFIC team is folded into `match_key`/`game_key` alongside line and
+  date. Kalshi's `KXMLBSPREAD` ticker suffix names the covering team
+  directly (e.g. `...-PIT4`), so no decoding needed there - `rules_primary`
+  reads "If Pittsburgh wins by more than 3.5 runs in the...", parsed the
+  same safe way as moneyline/totals. **Polymarket US is the one with a real
+  gotcha, confirmed live 2026-09-11**: its slug names an "anchor" team plus
+  a pos/neg line (`asc-mlb-tex-az-...-pos-2pt5`) that reads BACKWARDS from
+  intuition on "pos" markets - a market anchored on team X with a POSITIVE
+  line actually settles Yes on the OPPONENT covering, while a NEGATIVE line
+  settles Yes on the anchor team itself; confirmed two ways: reading the
+  literal settlement `description` text side by side with the slug, and a
+  live price sanity check (Kalshi's and Polymarket's "covers" ask prices
+  for the same real (team, line) agree to within a cent once decoded
+  correctly - they'd look like near-complements, ~0.20 vs ~0.80, if the
+  decode were backwards). So the slug's pos/neg + anchor team is NOT trusted
+  at all; `normalize_polymarket_spread()` instead parses the literal
+  `description` text for which team must cover, then matches that team
+  against the market's two physical `marketSides` (by team abbreviation) to
+  decide which physical side (long/short) to price as "covers" - not
+  assumed to always be the same physical side, since the two observed
+  orientations put "covers" on opposite sides. `bot/mlb_ingest.py`:
+  `SpreadSide`/`NormalizedSpread`, `normalize_kalshi_spread()`,
+  `normalize_polymarket_spread()`, `ingest_spreads()`.
+  `bot/polymarket_client.py`: `SPREAD_TYPE`, `list_mlb_spreads()`.
+  `bot/mlb_matcher.py`: `MatchedSpread`, `match_spreads()` (no home/away-
+  orientation flag - the team is explicit, not inferred - otherwise the same
+  reject/flag shape as `match_games`/`match_totals`). `bot/arb_scanner.py`:
+  `check_matched_spread()`/`best_spread_combo()`, same `compute_mlb_fees()`,
+  same coefficients (PM US exposes `feeCoefficient: 0.06` directly on
+  spread market objects too, confirmed live, not inferred; Kalshi's
+  KXMLBSPREAD series reports the same `fee_multiplier: 0.5`).
+  `bot/mlb_resolution.py`: `spread_resolution_mismatch_flags()`, reviewed
+  against Kalshi's OFFICIAL BASEBALLSPREAD contract-terms PDF - confirms the
+  SAME 48-hour postponement/fair-price template as moneyline and totals -
+  with the same LIMITATION as totals' resolution check (Kalshi's live
+  per-market text for spread doesn't restate the postponement clause
+  either, only the static PDF does). Pre-game live check (2026-09-11, 59
+  matched lines): best net edge +0.55¢, essentially at break-even and below
+  `MIN_ARB_EDGE` - consistent with the settled pre-game conclusion, now
+  confirmed for a third market type. Wired into `bot/main.py`'s polling
+  loop and `bot/live_detector.py`'s real-time streaming (both 2026-09-11,
+  monitor only) same as totals - see those architecture bullets.
+- **First 5 innings (F5) — a FOURTH MLB market window, added 2026-09-11.**
+  Same three shapes as the full game (winner / spread / total), scoped to
+  just the first 5 innings — a common real-world bet since it removes
+  bullpen variance. Confirmed live: F5's own Kalshi series
+  (`KXMLBF5`/`KXMLBF5SPREAD`/`KXMLBF5TOTAL`) each report a `contract_url`
+  pointing at the IDENTICAL BASEBALLGAMEWIN/SPREAD/TOTALS PDFs already
+  reviewed for the full game — same 48h/fair-price template, no new
+  resolution-risk category. One pleasant difference: Kalshi's live
+  `rules_secondary` for F5 spread/total DOES restate the postponement
+  clause (unlike the full-game versions, whose `rules_secondary` is just
+  the generic disclaimer — see the totals architecture bullet's
+  LIMITATION note), so `f5_total_resolution_mismatch_flags()`/
+  `f5_spread_resolution_mismatch_flags()` can verify live postponement-
+  policy drift too, not just payout phrasing.
+  **F5 winner is the one genuinely new shape**: unlike the full game
+  (always resolved — extra innings if needed), the first 5 innings can end
+  TIED, so both venues model it as THREE independent two-sided
+  propositions per game — "does AWAY lead after 5?", "does HOME lead
+  after 5?", "is it tied after 5?" — not two. Confirmed live: Kalshi lists
+  three tickers per `KXMLBF5` event (team suffixes plus `-TIE`); Polymarket
+  US lists three markets per event (slugs suffixed `-f5-<team>` and
+  `-f5-draw`). A team's market resolves NO on a tie on BOTH venues
+  (confirmed by reading the literal text), so a cross-venue arb never
+  needs to touch the tie market — it's just also independently listed.
+  `bot/mlb_ingest.py`: `NormalizedF5Winner` (`outcome`: a canonical team
+  code, or the literal string `TIE`), `NormalizedF5Total`,
+  `NormalizedF5Spread` (with its own `cover_is_long` — same pos/neg
+  backwards-reading gotcha as full-game spread, decoded the identical way
+  from the literal `description` text), `normalize_kalshi_f5_winner()` /
+  `normalize_polymarket_f5_winner()` / `..._f5_total()` / `..._f5_spread()`,
+  `ingest_f5_winners()` / `ingest_f5_totals()` / `ingest_f5_spreads()`.
+  **Found and fixed a real bug while building this**: `_KALSHI_EVENT_RE`
+  (used to cross-check a Kalshi ticker's embedded date) required the
+  series-suffix to be letters-only (`[A-Z]+`), so it silently failed to
+  match `KXMLBF5-...` tickers (the "5" in "F5" is a digit) — the
+  ticker-date cross-check was quietly never firing for F5 at all, with no
+  error. Fixed by widening to `[A-Z0-9]+`; re-verified live that moneyline/
+  totals/spread ingestion counts were unaffected. Caught by a failing
+  adversarial test (`test_kalshi_f5_winner_rejects_ticker_date_mismatch`
+  expected a reject and got none), not by inspection — exactly the kind of
+  silent gap CLAUDE.md's core-risk section warns about.
+  `bot/polymarket_client.py`: `F5_WINNER_TYPE`/`F5_SPREAD_TYPE`/
+  `F5_TOTAL_TYPE`, `list_mlb_f5_winners()`/`list_mlb_f5_totals()`/
+  `list_mlb_f5_spreads()`. `bot/mlb_matcher.py`: `MatchedF5Winner`
+  (match_key includes the SPECIFIC outcome, so "AWAY leads" and "tied" can
+  never collide even though they share a team pair and date) /
+  `MatchedF5Total` / `MatchedF5Spread`, `match_f5_winners()` /
+  `match_f5_totals()` / `match_f5_spreads()` (same reject/flag shape as
+  the full-game versions). `bot/arb_scanner.py`:
+  `check_matched_f5_winner()`/`best_f5_winner_combo()` (legs are the
+  outcome's `yes`/`no` sides) and the total/spread analogues — same
+  `compute_mlb_fees()`, same coefficients (Kalshi's three F5 series report
+  the same `fee_multiplier: 0.5`; Polymarket US's F5 market objects expose
+  `feeCoefficient: 0.06` directly, confirmed live for all three, not
+  assumed). `bot/mlb_resolution.py`: `f5_winner_resolution_mismatch_flags()`
+  (branches on outcome — TIE vs a team — since the expected wording
+  genuinely differs) / `f5_total_resolution_mismatch_flags()` /
+  `f5_spread_resolution_mismatch_flags()`. Pre-game live check
+  (2026-09-11/12): moneyline -1.1¢, total -0.3¢, spread +3.5¢ (flagged
+  DISAGREEMENT, not clean), F5 winner -1.1¢, F5 total -0.2¢, F5 spread
+  +4.6¢ (also flagged DISAGREEMENT) — consistent with the established
+  pattern: apparent edges are venue-disagreement flags pending
+  convergence, not clean executable arbs. Wired into `bot/main.py`'s
+  polling loop AND `bot/live_detector.py`'s real-time streaming
+  (2026-09-11) — monitor only in both, same as totals/spread (see those
+  architecture bullets). 323 tests.
+- **Team total (one team's own runs) and extra innings — a fifth and
+  sixth MLB market, added 2026-09-12.** Team total uses Kalshi's generic
+  `BASEBALLENTITYSTAT` rulebook (the SAME one covers player props, which
+  stay entirely out of scope — only the team-level "TEAM scores N+ runs"
+  strike is used here); extra innings uses `MLBEXTRAINNINGS`. Both
+  confirmed via the official contract-terms PDFs to use the same 48h
+  postponement/fair-price template as everything else — no new
+  resolution-risk category. Both are SIMPLER than spread: Polymarket US's
+  `long` side is fixed as the Yes outcome for both (confirmed live — both
+  physical marketSides carry the same team tag, not a complementary
+  team-vs-team pair), so neither needs a `cover_is_long`-style decode.
+  Extra innings is the simplest shape anywhere in this file — one plain
+  yes/no proposition per game, no team or line dimension at all.
+  **One genuine, confirmed-live surprise**: Polymarket US's postponement
+  clause for extra innings says "within two days", not the "within two
+  weeks" every other PM market family here uses — checked across every
+  open extras market, 100% consistent, not a one-off. This actually
+  *reduces* the known tail risk for this one market (PM now matches
+  Kalshi's ~48h window instead of diverging to ~2 weeks); the resolution
+  check's expected template reflects that instead of assuming the usual
+  phrase. `bot/mlb_ingest.py`: `NormalizedTeamTotal`/`NormalizedExtras`,
+  `normalize_kalshi_team_total()`/`normalize_polymarket_team_total()`/
+  `normalize_kalshi_extras()`/`normalize_polymarket_extras()`,
+  `ingest_team_totals()`/`ingest_extras()`. `bot/polymarket_client.py`:
+  `TEAM_TOTAL_TYPE`/`EXTRAS_TYPE`, `list_mlb_team_totals()`/
+  `list_mlb_extras()`. `bot/mlb_matcher.py`: `MatchedTeamTotal`
+  (match_key folds in the SPECIFIC team, same reasoning as spread) /
+  `MatchedExtras` (match_key is just date + sorted team pair — no team or
+  line to fold in), `match_team_totals()`/`match_extras()`, plus their
+  `team_total_flags()`/`extras_flags()` re-callable functions (same
+  pattern as `game_flags()` — see that bullet's note on why these are
+  standalone, not inlined). `bot/arb_scanner.py`:
+  `check_matched_team_total()`/`best_team_total_combo()` and the extras
+  analogues — same `compute_mlb_fees()`, same coefficients (confirmed
+  live: both market types expose `feeCoefficient: 0.06` directly, and
+  their Kalshi series report the same `fee_multiplier: 0.5`).
+  `bot/mlb_resolution.py`: `team_total_resolution_mismatch_flags()` /
+  `extras_resolution_mismatch_flags()`. 367 tests. Live pre-game check
+  found real matches on both (149 team totals, 30 extras) with zero
+  ingest rejects on either side. **NOT yet wired into `bot/main.py`'s
+  polling loop or `bot/live_detector.py`'s streaming** — same next step
+  every other family went through: prove this layer live first (done),
+  then wire in.
+- **College football (CFB) — a SECOND SPORT, added 2026-09-12.** Michael:
+  "lets do college football and set all these up" (after "expand to more
+  market in mlb then branch out to nfl" — CFB was substituted for the
+  planned NFL branch-out; the project's real gate is proving in-game
+  edge, which building more markets doesn't satisfy — noted, not
+  blocking). Built the same disciplined way as every MLB addition:
+  research live data first, then ingest -> resolution review -> matcher
+  -> fee/arb math -> tests, each layer checked against live data before
+  the next. Five market families confirmed live to map directly onto
+  five of MLB's: `KXNCAAFGAME`/`football_team_full_game_winner`
+  (moneyline), `KXNCAAFSPREAD`/`football_team_full_game_spread`,
+  `KXNCAAFTOTAL`/`football_team_full_game_total`,
+  `KXNCAAFTEAMTOTAL`/`football_team_points_full_game_total`, and
+  `KXNCAAFOT`/`football_game_overtime` (the "does it go past
+  regulation" analogue of MLB's extra innings). Polymarket US's CFB
+  series id is 225 ("College Football 2026").
+  **New team-name problem, solved differently from MLB on purpose**:
+  CFB has 260+ Division I schools across the two venues, vs MLB's 30 —
+  hand-typing a roster (`bot/mlb_teams.py`'s approach) at that scale is
+  exactly the kind of guessing CLAUDE.md's core-risk section warns
+  against (a typo nobody double-checks). `bot/cfb_teams.py` instead
+  normalizes both venues' text the same way and applies ONE verified
+  rule (Kalshi abbreviates "State" to "St." in its rules text; Polymarket
+  US's `team.safeName` always spells it out) plus a SMALL alias table for
+  the dozen genuine irregulars — every one of which was found
+  empirically, not guessed: 264 unique Kalshi team names and 283 unique
+  Polymarket US names were cross-referenced live 2026-09-12, and after
+  the St./State rule only 6 Kalshi names still failed to resolve; each
+  got one alias after checking Polymarket US's own name list for the
+  obvious match (e.g. "NC St." -> "North Carolina State", "Nicholls St."
+  -> bare "Nicholls" — an EXCEPTION to the St./State rule, not an
+  instance of it). `resolve()` never guesses: two spellings that don't
+  reduce to the same key are just left as different keys, which safely
+  fails the match rather than risking a false one — the same safety
+  property as MLB's closed roster, achieved a different way because the
+  scale demanded it.
+  **A second bridging problem this uncovered, found by testing the
+  cross-venue match_key, not by inspection**: Polymarket US's `total`,
+  `team_total`, and `overtime` markets have NO team-tagged physical
+  side to read a school name off (total/overtime are Over/Under or
+  Yes/No; team_total's two sides both carry the SAME team, not a
+  complementary away/home pair) — so away/home for those three families
+  can't come from `marketSide.team.safeName` the way moneyline/spread
+  get it. The first version tried resolving the slug's raw abbreviation
+  text ("wag", "jmad") straight through `cfb_teams`, which returned a
+  string but the WRONG one (an abbreviation is not a school name, so it
+  normalizes to itself, not to the real team) — an adversarial test
+  asserting the Kalshi and Polymarket US `match_key`s agree caught this
+  immediately (they never did), before it reached live wiring. Fixed by
+  `_event_team_names()`, which bridges the slug's abbreviations to school
+  names via the EVENT's own `teams` list — confirmed live to always carry
+  both `abbreviation` and `safeName` for both teams — instead of via
+  `cfb_teams` at all for this specific lookup.
+  **A third real bug, also caught by running the finished code against
+  live data, not by inspection**: `normalize_polymarket_spread()`
+  initially decoded the covering team's mascot (see below) by reading
+  each physical marketSide's own `description` field — correct for the
+  WINNER market (where that field IS the mascot, "Demon Deacons"), but
+  wrong for SPREAD, where that same field is actually the SIGNED LINE
+  ("+7.50"/"-7.50"); the real mascot lives at `team.name` instead. Live
+  ingestion of the real KXNCAAFSPREAD/PM spread markets came back with
+  100% of Polymarket US spreads rejected ("covering team matches neither
+  physical side") before this was caught and fixed — a clean illustration
+  of why a smoke test that only counts ingested records per venue isn't
+  enough; the adversarial check has to be "do the two venues' match_keys
+  actually agree", which the ingest-only smoke test doesn't exercise at
+  all (it normalizes each venue independently). **A fourth real bug, found
+  immediately after re-running that same live check**: even after fixing
+  bug #3, ~15% of real spread markets (353 of 2,302) still failed with the
+  same reject shape — reading the actual raw market confirmed the
+  covering team in the description ISN'T reliably a mascot at all: a real
+  live Old Dominion vs Virginia Tech market said "Virginia Tech wins by
+  more than 18.5" — the SCHOOL NAME, not "Hokies" — with no discoverable
+  pattern for which games use which convention. `normalize_polymarket_
+  spread()` now tries a mascot self-match first, then falls back to
+  resolving the text as a school name via `cfb_teams` and comparing
+  against the already-resolved away/home; live-reverified clean at 1,281
+  matched spreads, 0 non-benign ingest rejects, 2 benign doubleheader-
+  shaped match-rejects (2 Polymarket US markets sharing one Kalshi key —
+  correctly refused to guess which is which, not auto-matched).
+  **Genuinely new shape**: `KXNCAAFOT` is a LADDER (>=1, >=2, ... >=6
+  overtime periods), not a single yes/no like MLB's `KXMLBEXTRAS` —
+  confirmed live by reading the actual ticker suffixes, not assumed from
+  the extras precedent. Polymarket US only ever lists ONE overtime market
+  per game (line 0.5, "any OT at all"), so only Kalshi's ">= 1" market
+  can find a Polymarket US counterpart; canonicalized the same way MLB
+  team totals convert "N+" to "N - 0.5" so the two venues' lines compare
+  directly, and the other ladder rungs are simply left unmatched, same as
+  a totals ladder.
+  **Confirmed description-text convention split, not assumed uniform**:
+  Polymarket US's settlement `description` names the team by MASCOT
+  ("Boilermakers") for winner/spread/total, but by SCHOOL NAME ("Purdue")
+  for team_total/overtime — verified by reading the literal text for all
+  five families live. Where a mascot appears it's decoded by matching
+  against the SAME market's own physical side (self-consistency, never
+  routed through `cfb_teams`); where a school name appears it resolves
+  normally.
+  **Resolution rules — BETTER data than MLB had**: all FIVE Kalshi CFB
+  series restate the 48-hour postponement -> fair-price template live in
+  `rules_secondary`, with IDENTICAL wording across all five (MLB only had
+  that live restatement for some families — see the totals/spread
+  LIMITATION note above). `bot/cfb_resolution.py`'s live drift check can
+  therefore verify the postponement policy itself for every CFB family,
+  not just payout phrasing. **Same "two days, not two weeks" surprise as
+  MLB's extra innings, confirmed live again, not assumed from that
+  precedent**: Polymarket US's overtime market gives itself only ~2 days
+  to reschedule a postponed game before falling back to fair-price
+  settlement, vs ~2 weeks for every other CFB family. Also confirmed:
+  Polymarket US phrases "last fair market price" with a space for
+  winner/spread/total, but hyphenated ("last-fair-market-price") for
+  team_total/overtime — one regex accepts both rather than assuming
+  either.
+  **Fees**: Kalshi's five `KXNCAAF*` series all report `fee_multiplier: 1`
+  (confirmed live via `/series/<ticker>`) — MLB's 0.5 discount is
+  MLB-specific, so CFB pays the full 0.07 base rate, double MLB's
+  per-contract fee (`KALSHI_CFB_FEE_COEF`). Polymarket US's CFB market
+  objects all expose `feeCoefficient: 0.06` directly, confirmed live for
+  all five families — identical to MLB's. `bot/arb_scanner.py`'s CFB
+  functions are named with a `cfb_` prefix (`compute_cfb_fees()`,
+  `check_matched_cfb_game()`, `best_cfb_combo()`, and the total/spread/
+  team_total/overtime analogues) since they live in the same module as
+  MLB's.
+  Files: `bot/cfb_teams.py` (name resolver), `bot/cfb_ingest.py`
+  (`NormalizedGame`/`NormalizedTotal`/`NormalizedSpread`/
+  `NormalizedTeamTotal`/`NormalizedOvertime`, the `normalize_kalshi_*`/
+  `normalize_polymarket_*`/`ingest_*` functions for all five families),
+  `bot/cfb_matcher.py` (`MatchedGame`/`MatchedTotal`/`MatchedSpread`/
+  `MatchedTeamTotal`/`MatchedOvertime`, `match_*()` + the re-callable
+  `*_flags()` functions — same stale-flags-safe pattern as MLB's, ready
+  for a future live_detector-style wiring), `bot/cfb_resolution.py`
+  (`resolution_mismatch_flags()` + the total/spread/team_total/overtime
+  analogues). `bot/polymarket_client.py`: `CFB_MONEYLINE_TYPE`/
+  `CFB_SPREAD_TYPE`/`CFB_TOTAL_TYPE`/`CFB_TEAM_TOTAL_TYPE`/
+  `CFB_OVERTIME_TYPE`, `list_cfb_games()`/`list_cfb_spreads()`/
+  `list_cfb_totals()`/`list_cfb_team_totals()`/`list_cfb_overtimes()`.
+  439 tests (72 new). Live-verified end to end 2026-09-12 (real games,
+  not fixtures): 301 Kalshi + 117 Polymarket US moneylines (4 benign
+  rejects, all already-started games); 1882 Kalshi + 1858 Polymarket US
+  totals matching to 674 real cross-venue pairs, 0 match-rejects; 2201
+  Kalshi + 3536 Polymarket US spreads matching to 1,281 pairs after the
+  fourth bug fix above, 0 non-benign rejects; 1225 Kalshi + 667
+  Polymarket US team totals matching to 167 pairs; 79 Kalshi + 68
+  Polymarket US overtime markets matching to 52 pairs.
+  **Wired into `bot/main.py`'s polling loop AND `bot/live_detector.py`'s
+  real-time streaming, 2026-09-13** (Michael: "lets now do the nfl and
+  finish up cfb") — monitor only, same reasoning as every MLB family past
+  moneyline (bot/executor.py only knows how to recheck/send MLB moneyline
+  legs). `bot/main.py`: `_poll_cfb_games`/`_poll_cfb_totals`/
+  `_poll_cfb_spreads`/`_poll_cfb_team_totals`/`_poll_cfb_overtimes` and
+  their `_process_matched_cfb_*` twins, reusing the EXISTING `_snapshot_
+  game`/`_snapshot_total`/`_snapshot_spread`/`_snapshot_f5_winner` helpers
+  unchanged (cfb_ingest.py's Normalized* records carry the identical
+  `.sides` shapes those already expect - team_total/overtime both reuse
+  the yes/no-shaped `_snapshot_f5_winner`). `bot/db.py`: five new SEPARATE
+  tables (`cfb_game_evals`/`cfb_total_evals`/`cfb_spread_evals`/
+  `cfb_team_total_evals`/`cfb_overtime_evals`) and their `log_cfb_*_eval`
+  functions, same one-table-per-family reasoning as every MLB addition.
+  `bot/live_detector.py`: `LiveCfbGame`/`LiveCfbTotal`/`LiveCfbSpread`/
+  `LiveCfbTeamTotal`/`LiveCfbOvertime` (plus their `build_live_cfb_*`
+  helpers) join the SAME shared dispatch maps and ONE pair of WebSocket
+  connections as the six MLB families - now eleven market families on one
+  pair of sockets, not eleven. Each new class already resets Kalshi
+  `.ask_size` to `None` at construction and calls its matching `cfb_
+  matcher.*_flags()` function fresh in `recompute()` - both bugfixes from
+  the MLB stale-size/stale-flags incidents were built in from the start
+  here, not retrofitted. Live smoke-tested end-to-end 2026-09-13 (one real
+  `bot.main` cycle: all five CFB families polled with zero crashes, all
+  five correctly returned 0 Polymarket US matches at ~1:40am — the
+  already-known "Polymarket US CFB markets populate later than Kalshi's"
+  off-hours pattern, not a bug; the MLB families' `_ingest_all()` dispatch
+  (261 real objects, 301 Kalshi tickers, 261 Polymarket US slugs, zero
+  collisions) was verified the same way at the same off-hours moment).
+  Confirming CFB's `Live*` objects actually populate `_ingest_all()`'s
+  dispatch maps at real size needed a live CFB game - confirmed
+  2026-09-13 while smoke-testing the NFL 1st Half/period wiring below
+  (see that bullet): a same-day `_ingest_all()` run returned nonzero
+  counts for every CFB class (`LiveCfbGame` 1, `LiveCfbTotal` 9,
+  `LiveCfbSpread` 26, `LiveCfbTeamTotal` 3, `LiveCfbOvertime` 1) - the
+  dispatch wiring genuinely works at real size, not just in theory.
+  14 new wiring tests in `test_live_detector_cfb.py` covering each
+  `LiveCfb*` class's own `update_kalshi`/`update_polymarket` (including
+  spread's `cover_is_long` decode in both orientations) - the shared
+  window/stale-size/stale-flags state machine itself is already covered
+  exhaustively by test_live_detector.py's MLB tests and isn't re-derived.
+  456 tests. No arb-edge conclusion drawn for CFB yet - that needs an
+  actual live game night (next slate: Thu Sep 17 / Sat Sep 19 2026), same
+  as MLB's own staged discipline.
+- **NFL — a THIRD SPORT, ingest/match/resolution/arb-math layer DONE
+  (2026-09-13).** Michael: "lets now do the nfl and finish up cfb" (the
+  CFB half wired that same day - see the CFB bullet above; this is the
+  NFL half). Built the same disciplined way as CFB: research live data
+  first, then ingest -> resolution review -> matcher -> fee/arb math ->
+  tests, each layer checked against live data before the next, at the
+  same 5-family shape as CFB (`KXNFLGAME`/`KXNFLSPREAD`/`KXNFLTOTAL`/
+  `KXNFLTEAMTOTAL`/`KXNFLOT`, Polymarket US series id 2 — confirmed live
+  to be the one with real current games, NOT the id-76 "NFL 2026" series
+  the MLB/CFB naming pattern would suggest). Landed cleanly at the
+  ingest/match layer: all five families matched real live games with
+  ZERO bugs needed on the first full pass (unlike CFB's two spread bugs)
+  - a sign the accumulated pattern knowledge from MLB/CFB is paying off,
+  not that NFL turned out to be simpler. One real bug WAS found one layer
+  up, the day after, once this was wired into `bot/main.py` and actually
+  run (see the wiring bullet's note below) - the resolution-drift check
+  itself, not ingest/matching. Several other genuinely NEW wrinkles were
+  found and had to be handled correctly at the ingest/match layer itself:
+  - **A team-name problem CFB's design didn't have**: Kalshi's rules text
+    uses TWO different naming conventions in ONE sentence - "If New York
+    G wins the NY Giants vs LA Rams Pro Football game..." (bare city +
+    disambiguating letter for the "yes" team, "<code> <Mascot>" for the
+    vs-clause). The bare-city form turned out to be identical to
+    Polymarket US's own `team.safeName`. Unlike CFB's normalize-with-
+    exceptions design (260+ schools made a table impractical),
+    `bot/nfl_teams.py` is a full hand-typed 32-team roster in
+    `mlb_teams.py`'s style (32 is small and stable enough) whose alias
+    set covers all three conventions. First draft tried a simpler
+    "mascots are all unique league-wide, just match the mascot" design
+    and it broke immediately on real data (the bare-city form has no
+    mascot to match at all) - rewritten before it ever reached a test
+    file, a case where checking live data first caught a bad design
+    before it cost anything.
+  - **A genuinely new resolution wrinkle neither MLB nor CFB has**: an
+    NFL regular-season game CAN end in a tie. Confirmed live: BOTH venues
+    settle it identically (moneyline pays $0.50 to each side) - the arb
+    math is unaffected (0.50 + 0.50 = 1.00, same as a normal win/loss),
+    so only `bot/nfl_resolution.py`'s template check needed a new clause
+    to verify the tie-handling text hasn't drifted.
+  - **Wording variance found live, not assumed**: Kalshi's moneyline
+    rules_primary sometimes says "Pro Football game", sometimes
+    "professional football game" for the same series - both accepted.
+    Total's Kalshi wording ("If Detroit and Buffalo collectively score...")
+    differs from CFB's generic "If the teams collectively score...".
+    Overtime's wording differs even more, and the SHAPE itself is
+    simpler: `KXNFLOT` is a SINGLE yes/no proposition (ticker suffix
+    always "-Y", no floor_strike/strike_type) - confirmed live, matching
+    MLB's `KXMLBEXTRAS` shape, NOT CFB's `KXNCAAFOT` ladder. `Normalized
+    Overtime`/`MatchedOvertime` here have no `line` field at all.
+  - **Better resolution alignment than MLB/CFB**: every NFL family uses
+    "within two days" / "48 hours" on BOTH venues - confirmed for all
+    five families, not just moneyline - unlike MLB/CFB's usual 2-day-vs-
+    2-week divergence (CFB only had this alignment for its one overtime
+    exception; NFL has it everywhere).
+  - **A known, accepted limitation, not a bug**: Kalshi's total-market
+    vs-clause sometimes drops the disambiguating letter for the two
+    ambiguous cities ("Dallas vs New York" instead of "...New York G")
+    even though the SAME real game's spread/team_total markets keep it.
+    A bare "New York"/"Los Angeles" is genuinely ambiguous (Giants/Jets,
+    Rams/Chargers) and correctly fails to resolve - that total market is
+    rejected, not guessed, which is the safe outcome.
+  - Spread has the identical pos/neg-reads-backwards gotcha as MLB/CFB,
+    confirmed live again, but the decode is simpler: Polymarket US names
+    the covering team by FULL "City Mascot" name consistently across
+    every family (unlike CFB's mixed mascot/school-name split), so it
+    resolves directly via `nfl_teams.resolve()` with no same-market
+    self-match trick needed.
+  Files: `bot/nfl_teams.py`, `bot/nfl_ingest.py`, `bot/nfl_matcher.py`,
+  `bot/nfl_resolution.py`, plus the `list_nfl_*` functions in
+  `bot/polymarket_client.py` and `compute_nfl_fees()`/`check_matched_nfl_
+  *()`/`best_nfl_*_combo()` in `bot/arb_scanner.py`. 526 tests (70 new).
+  Live-verified 2026-09-13: moneyline 30 Kalshi + 14 Polymarket US -> 14
+  matched, 0 rejects; total 228+433 -> 148 matched; spread 379+504 -> 346
+  matched; team total 383+382 -> 105 matched; overtime 15+14 -> 14
+  matched - 627 real matched markets total, zero non-benign rejects
+  anywhere.
+  **Wired into `bot/main.py`'s polling loop AND `bot/live_detector.py`'s
+  real-time streaming the same day** (Michael: "lets build the next
+  step", immediately following the ingest/match/math build above) —
+  monitor only, same reasoning as CFB and every MLB family past
+  moneyline. `bot/main.py`: `_poll_nfl_*` / `_process_matched_nfl_*`,
+  reusing the same existing `_snapshot_*` helpers CFB already proved
+  work unchanged for this shape. `bot/db.py`: five new SEPARATE tables
+  (`nfl_*_evals`) - `nfl_overtime_evals` has NO `line` column, unlike
+  `cfb_overtime_evals`, matching `NormalizedOvertime`'s NFL-specific
+  shape. `bot/live_detector.py`: `LiveNflGame`/`LiveNflTotal`/
+  `LiveNflSpread`/`LiveNflTeamTotal`/`LiveNflOvertime` join the SAME
+  shared dispatch maps and one pair of WebSocket connections as MLB/CFB —
+  sixteen market families on one pair of sockets now, not sixteen.
+  Live smoke-tested end-to-end (one real `bot.main` cycle across all
+  sixteen families, zero crashes; `_ingest_all()` dispatch checked for
+  Kalshi-ticker/Polymarket-slug collisions across all three sports). 15
+  new wiring tests in `test_live_detector_nfl.py`, same pattern as
+  `test_live_detector_cfb.py` - including a test asserting `MatchedOvertime`
+  genuinely has no `line` attribute, so a future accidental copy-paste
+  from CFB's ladder-shaped overtime would fail loudly instead of silently
+  carrying a meaningless field.
+  **A REAL BUG this live smoke test caught, immediately, that no unit
+  test had**: `bot/nfl_resolution.py`'s `total_resolution_mismatch_flags`/
+  `spread_resolution_mismatch_flags`/`team_total_resolution_mismatch_
+  flags` wrongly expected the 48h postponement clause in Kalshi's live
+  text - directly contradicting that same file's OWN documented finding
+  (confirmed live the day before while building NFL) that only
+  `KXNFLGAME`/`KXNFLOT` restate that clause; total/spread/team_total
+  never have. Running `bot.main` for real against live NFL markets
+  produced a resolution-drift "FLAGGED" warning on every single matched
+  NFL total/spread/team_total - not a handful, ALL of them, since the
+  expected text can never be there. The unit tests never caught this
+  because their hand-built fixtures used a placeholder `rules_primary`
+  ("x") and only exercised `rules_secondary` (which the tests DID
+  populate with the postpone clause, matching the wrong expectation
+  instead of catching it). Fixed by checking rules_primary's PAYOUT
+  PHRASING instead for those three families - exactly the pattern
+  `mlb_resolution.py`'s own totals/spread already use for the identical
+  "doesn't restate live" limitation - and rewriting the three tests to
+  use real `rules_primary` text so a regression would be caught again.
+  Re-verified live after the fix - and found a SECOND bug the same way,
+  immediately: `KXNFLGAME`'s own postponement clause has TWO live
+  wordings, confirmed by reading the real text - "resolve to a fair
+  price" for some games, "resolve to a fair MARKET price" for others
+  (the closer/live ones), the same games that also use the "professional
+  football" + bare-city wording variant found earlier at the ingest
+  layer. Only the first was expected, so every live NFL moneyline was
+  ALSO getting flagged "drifted" even after fixing bug #1. Fixed to
+  accept both. A comprehensive re-check after both fixes - every open
+  Kalshi market in all five families, not a spot check - came back
+  0/30 game, 0/228 total, 0/379 spread, 0/383 team total, 0/15 overtime
+  flagged. 543 tests total. No arb-edge conclusion drawn for NFL yet -
+  same staged discipline as CFB and MLB: an actual live game night is
+  what settles that, not the wiring itself. Lesson worth remembering,
+  twice over in one sitting: a module's own inline documentation of a
+  live-data finding can still drift out of sync with its actual regex,
+  and fixing the first bug a spot-check reveals doesn't mean a second
+  one isn't hiding right behind it - only a genuinely comprehensive
+  live re-check (every market, not a sample) earns the "fixed" claim.
+- **NFL 1st Half — a fourth NFL market WINDOW, added 2026-09-13** (Michael:
+  "can you expand nfl to more markets"). The NFL analogue of MLB's F5:
+  removes 2nd-half strategy/garbage-time variance from the bet. Researched
+  live BEFORE building anything, the same discipline as every other
+  addition here, and it paid off immediately - the naive design (mirror
+  full-game's combined total) would have been wrong. Confirmed live:
+  Kalshi lists SIX 1st-half-scoped series (`KXNFL1H`/`KXNFL1HSPREAD`/
+  `KXNFL1HTOTAL`/`KXNFL1HTEAMTOTAL`, plus 1H fulltime/TD props kept out of
+  scope) but Polymarket US only has THREE matching types -
+  `football_team_first_half_winner`/`_spread`/`_total` - and there is
+  **no Polymarket US counterpart to Kalshi's combined KXNFL1HTOTAL at
+  all**. The real trap, caught by reading actual market objects before
+  writing any decode logic, not assumed from the full-game naming
+  pattern: `football_team_first_half_total` LOOKS like it should mean
+  "combined game total" by analogy with full-game's
+  `football_team_full_game_total` (which genuinely is the combined
+  total), but confirmed live it is actually TEAM-scoped - every real
+  market under that type carries exactly one team, never a combined
+  figure. Full-game's naming convention ("_total"=combined,
+  "_points_..._total"=team) flips for 1st half ("_total"=team, no
+  combined type exists at all). So only Kalshi's KXNFL1HTEAMTOTAL pairs
+  with this Polymarket US type; KXNFL1HTOTAL is deliberately left
+  unmatched, not a gap to fix later. Also confirmed live and deliberately
+  NOT built: quarter-scoped series (`KXNFL1Q`/`KXNFL2Q`/`KXNFL3Q`/
+  `KXNFL4Q` and their spread/total analogues) and 2nd half - Polymarket US
+  does list `football_team_second_half_*` and per-quarter winner/spread
+  types, but 1st half alone already mirrors F5's proven role; quarters/2nd
+  half are candidates for a future pass, not silently skipped by mistake.
+  **1st half winner is a THREE-outcome proposition per game (away/home/
+  tie)**, confirmed live the same way MLB's F5 winner is (a half ties far
+  more often than a full game does) - Kalshi lists three tickers per
+  event (team suffixes plus `-TIE`, e.g. `KXNFL1H-26SEP14DENKC-KC` /
+  `...-TIE`), Polymarket US lists three markets per event (slugs suffixed
+  `-winner-1h-<team>` and `-winner-1h-draw`). Unlike MLB's F5 winner,
+  whose Polymarket US description names the specific outcome per market,
+  **NFL's 1st-half winner description is generic and byte-identical
+  across all three sibling markets** (confirmed live) - it describes the
+  whole 3-way group, not which specific outcome this one market is about.
+  So `normalize_polymarket_first_half_winner()` gets the outcome from the
+  slug suffix, cross-checked against the physical marketSide's own team
+  tag (both team-outcome markets carry that team on BOTH sides; the draw
+  market carries no team tag on either side, confirmed live) - never
+  trusted from the description alone, which can't distinguish the three
+  siblings. Spread and team total mirror the full-game families with "1st
+  half of the"/"in the first half" inserted into the wording - confirmed
+  live, not assumed identical (team total's Kalshi wording differs
+  slightly: "in the 1st half of the", spread: "in the 1st half of the").
+  Spread has the same pos/neg-reads-backwards gotcha as every other
+  spread family here, confirmed live again on a real 1st-half market
+  (decodes the same way, not a new variant).
+  **Resolution**: confirmed live that NONE of the three families restate
+  the 48h postponement clause in Kalshi's `rules_secondary` (same
+  LIMITATION as full-game spread/total/team_total - see that bullet's
+  note on why this matters) - all three check `rules_primary` payout
+  phrasing instead, the same pattern that had to be learned the hard way
+  for full-game NFL. Unlike MLB's F5 winner, 1st-half winner does NOT
+  need outcome-based branching in the resolution check: confirmed live
+  that Kalshi's `rules_secondary` is byte-identical across a team-outcome
+  market and the tie market in the same event (checked directly, not
+  assumed), and Polymarket US's description is likewise shared across
+  all three siblings - so `first_half_winner_resolution_mismatch_flags()`
+  uses ONE shared expected-text set for every outcome, simpler than F5
+  winner's team/tie split. Fees: confirmed live, not assumed -
+  `KXNFL1H`/`KXNFL1HSPREAD`/`KXNFL1HTEAMTOTAL` all report the same
+  `fee_multiplier: 1` as every other NFL series, and Polymarket US's
+  1st-half market objects all expose `feeCoefficient: 0.06`, identical to
+  every other NFL family - `compute_nfl_fees()` applies unchanged, no new
+  fee function needed.
+  Files: `bot/nfl_ingest.py` (`NormalizedFirstHalfWinner`/
+  `FirstHalfWinnersIngestResult`, `NormalizedFirstHalfSpread`/
+  `FirstHalfSpreadsIngestResult`, `NormalizedFirstHalfTeamTotal`/
+  `FirstHalfTeamTotalsIngestResult` - each its own dataclass and
+  match_key namespace, never shared with the full-game classes, same
+  precedent as MLB's F5 additions; `FIRST_HALF_TIE` constant;
+  `normalize_kalshi_first_half_winner()`/`normalize_polymarket_first_half_
+  winner()`/`..._spread()`/`..._team_total()`,
+  `ingest_first_half_winners()`/`ingest_first_half_spreads()`/
+  `ingest_first_half_team_totals()`). `bot/polymarket_client.py`:
+  `NFL_1H_WINNER_TYPE`/`NFL_1H_SPREAD_TYPE`/`NFL_1H_TEAM_TOTAL_TYPE`,
+  `list_nfl_first_half_winners()`/`_spreads()`/`_team_totals()`.
+  `bot/config.py`: `KALSHI_NFL_1H_WINNER_SERIES_TICKER`/
+  `_SPREAD_SERIES_TICKER`/`_TEAM_TOTAL_SERIES_TICKER`. `bot/nfl_matcher.py`:
+  `MatchedFirstHalfWinner`/`MatchedFirstHalfSpread`/
+  `MatchedFirstHalfTeamTotal`, `match_first_half_winners()`/`_spreads()`/
+  `_team_totals()`, plus their `first_half_winner_flags()`/
+  `first_half_spread_flags()`/`first_half_team_total_flags()`
+  re-callable functions (same stale-flags-safe pattern as every other
+  family here). `bot/nfl_resolution.py`:
+  `first_half_winner_resolution_mismatch_flags()`/`_spread_...()`/
+  `_team_total_...()`. `bot/arb_scanner.py`:
+  `check_matched_nfl_first_half_winner()`/`best_nfl_first_half_winner_
+  combo()` and the spread/team_total analogues, same `compute_nfl_fees()`.
+  59 new tests (602 total) across `test_nfl_ingest.py` (cross-venue
+  match_key agreement for all three, the team/tie collision-never-matches
+  case, the draw-slug-with-team-tag and team-slug-disagrees-with-side-tag
+  adversarial rejects, both spread orientations), `test_nfl_matcher.py`,
+  `test_nfl_resolution.py` (template-silent for team AND tie outcomes,
+  drift detection, the two-week-window-is-drift case), and
+  `test_arb_scanner_nfl.py`. Live-verified 2026-09-13 (real Sunday NFL
+  slate, mid-game): winner 18+18 -> 18 matched; spread 99+200 -> 99
+  matched; team total 409+109 -> 65 matched; zero non-benign rejects
+  anywhere (every reject was a market already past its 1st-half cutoff -
+  correctly rejected, not guessed). Wired into `bot/main.py`'s polling
+  loop the same day (`_poll_nfl_first_half_winners`/`_spreads`/
+  `_team_totals`, reusing the existing `_snapshot_f5_winner`/
+  `_snapshot_spread` helpers unchanged - winner and team total reuse the
+  yes/no-shaped `_snapshot_f5_winner`, same as CFB/NFL team_total and
+  overtime already do) and `bot/db.py` (three new SEPARATE tables -
+  `nfl_first_half_winner_evals`/`_spread_evals`/`_team_total_evals` -
+  same one-table-per-family reasoning as every market addition here).
+  Smoke-tested end to end against the live mid-game slate: a full
+  `poll_once()` cycle covering all three new families completed with
+  zero crashes and zero tracebacks. **Wired into
+  `bot/live_detector.py`'s real-time streaming 2026-09-13**, the same
+  day as the Quarters/2nd-Half build below, once a real, confirmed
+  coverage gap made it worth doing before another live game night rather
+  than after (see the "REAL COVERAGE GAP FOUND" note below the Quarters/
+  2nd Half bullet for the full story) — `LiveNflFirstHalfWinner`/
+  `LiveNflFirstHalfSpread`/`LiveNflFirstHalfTotal`/
+  `LiveNflFirstHalfTeamTotal` in `bot/live_detector.py`, same
+  duck-typed update_kalshi/update_polymarket/recompute protocol as every
+  other family on the shared socket pair. No arb-edge conclusion drawn
+  for this window yet, same as every other family that hasn't had a full
+  live game night analyzed against it.
+  **CORRECTION, same day**: the "no Polymarket US counterpart for
+  Kalshi's combined KXNFL1HTOTAL" conclusion above was wrong - re-
+  checking live data later in the day, once more games had populated
+  more market types, showed `football_game_first_half_total` (note
+  "_game_", not "_team_") IS the genuine combined-total type: both
+  physical marketSides carry team=None, and the description says
+  "<away> and <home> combine for over ... points" - exactly Kalshi's own
+  semantics. `NFL_1H_TEAM_TOTAL_TYPE` (team-scoped, already correct) and
+  `NFL_1H_TOTAL_TYPE` (combined, this fix) are genuinely different types
+  that happen to look alike by name. Added `NormalizedFirstHalfTotal`/
+  `FirstHalfTotalsIngestResult`, `normalize_kalshi_first_half_total()`/
+  `normalize_polymarket_first_half_total()`, `ingest_first_half_totals()`
+  (`bot/nfl_ingest.py`); `NFL_1H_TOTAL_TYPE`/`list_nfl_first_half_totals()`
+  (`bot/polymarket_client.py`); `KALSHI_NFL_1H_TOTAL_SERIES_TICKER`
+  (`bot/config.py`); `MatchedFirstHalfTotal`/`first_half_total_flags()`/
+  `match_first_half_totals()` (`bot/nfl_matcher.py`);
+  `first_half_total_resolution_mismatch_flags()` (`bot/nfl_resolution.py`);
+  `check_matched_nfl_first_half_total()`/`best_nfl_first_half_total_combo()`
+  (`bot/arb_scanner.py`); `nfl_first_half_total_evals` table +
+  `log_nfl_first_half_total_eval()` (`bot/db.py`); `_poll_nfl_first_half_
+  totals`/`_process_matched_nfl_first_half_total` (`bot/main.py`).
+  Live-reverified clean: 41 Kalshi + 15 Polymarket US -> 5 matched,
+  zero non-benign rejects, zero resolution false-positives. Lesson
+  matching the NFL resolution-bug pattern from step 15: a "confirmed
+  live" negative result is only as good as the live snapshot it was
+  checked against - a market type that hadn't populated yet for the
+  games on hand at the time looks identical to one that genuinely
+  doesn't exist, and only a later, fuller re-check told them apart.
+- **NFL Quarters (1st-4th) and 2nd Half — a fifth-through-ninth set of
+  NFL market WINDOWS, added 2026-09-13** (Michael: "can you add more
+  market to the nfl", after being offered a choice of scope and picking
+  "2nd Half + all 4 quarters" over the smaller "2nd Half only" option).
+  Same winner/spread/total shape 1st Half has, extended to every other
+  period-scoped window both venues expose - confirmed live BEFORE
+  writing any code (research-first discipline paid off immediately, see
+  below). **Built as ONE parametrized module, `bot/nfl_periods.py`,
+  instead of five more hand-written ~600-line families** - a deliberate,
+  one-time exception to this codebase's usual "duplicate, don't
+  abstract" style (every other family here, including 1st Half itself,
+  is its own hand-written copy on purpose, so each one's regex/tests are
+  independently verifiable and a bug in one can't silently propagate to
+  another). The exception was made because live verification showed the
+  wording across these five periods is uniform modulo a small, explicit,
+  fully-enumerated set of substitutions (the period phrase itself, and
+  an "(excluding overtime)" clause - see below) - five more copies would
+  have been the same regex fixed-in-one-forgotten-in-another risk this
+  style is supposed to prevent, not genuine independence. A `PERIODS`
+  dict holds each period's phrase/ticker/type metadata; every
+  normalize/match/resolution/arb function takes a `period` key and reads
+  from that table, so a wording bug shows up (and gets fixed) in exactly
+  one place for all five periods, not five separate places.
+  **Confirmed live, not assumed uniform:**
+  - Kalshi's real winner ticker is `<PERIOD>` (e.g. `KXNFL2Q`), NOT
+    `<PERIOD>WINNER` (e.g. `KXNFL2QWINNER`) - the `*WINNER` series exist
+    but are permanently empty for all four quarters and 2nd half, the
+    identical trap 1st Half's `KXNFL1HWINNER` had, confirmed live again
+    rather than assumed from that precedent.
+  - Winner is a THREE-outcome proposition (team/team/tie) for every
+    period, same shape and same reason as 1st Half (any bounded window
+    can end level) - Kalshi's `rules_secondary` confirmed byte-identical
+    in shape across sibling markets for every period checked (not just
+    1st Half), so no outcome-based branching is needed in the resolution
+    check anywhere in this family.
+  - Total is COMBINED on Polymarket US (`football_game_<period>_total`)
+    for every one of the five periods - unlike 1st Half, NONE of these
+    five periods has a matching per-period team-total series on Kalshi
+    at all, so there is no team-total shape here (1st Half's team total
+    stays 1st-Half-only).
+  - **A genuinely period-specific wrinkle, confirmed on BOTH venues, not
+    assumed**: 4th Quarter and 2nd Half explicitly EXCLUDE overtime -
+    Kalshi says "(excluding overtime)" inline in its rules text (in all
+    three shapes); Polymarket US adds a separate sentence, "Overtime is
+    not included if played." 1st/2nd/3rd Quarter have NEITHER phrase at
+    all (a plain quarter can't touch overtime, so there's nothing to
+    exclude) - confirmed by reading the real text, not inferred from the
+    two periods that need it. The resolution check requires this clause
+    ONLY for the two periods where it's confirmed present.
+  - Two more real, confirmed-live-not-assumed quirks the regexes had to
+    handle: a genuine double-space in some of Kalshi's rules text
+    ("...in the 1st Quarter&nbsp;&nbsp;of the...") handled with `\s+`/
+    `\s*` instead of a literal single space; and the winner's Kalshi
+    "yes"-clause case varying ("2nd Half" vs "2nd half" in different
+    market fields for the SAME period) handled with `re.I` throughout
+    rather than assuming one case.
+  - Fees: confirmed live, not assumed - all ten new Kalshi series
+    (5 periods x winner+spread+total) report the same `fee_multiplier: 1`
+    as every other NFL series, and Polymarket US's period market objects
+    all expose `feeCoefficient: 0.06` too, so `compute_nfl_fees()`
+    applies completely unchanged - no new fee function anywhere in this
+    module.
+  `bot/nfl_periods.py`: `PERIODS`, `NormalizedPeriodWinner`/
+  `NormalizedPeriodSpread`/`NormalizedPeriodTotal`, `PeriodIngestResult`,
+  the `normalize_kalshi_period_*`/`normalize_polymarket_period_*`/
+  `ingest_period_*` functions, `MatchedPeriodWinner`/`MatchedPeriodSpread`/
+  `MatchedPeriodTotal`, `match_period_*()` + their re-callable
+  `period_*_flags()` functions (same stale-flags-safe pattern as every
+  other family here), `period_*_resolution_mismatch_flags()` (reusing
+  `nfl_resolution.py`'s shared `_check_kalshi_text`/`_check_poly_text`
+  helpers rather than re-deriving them), `check_matched_period_*()`/
+  `best_period_*_combo()` (reusing `arb_scanner.compute_nfl_fees()`).
+  `bot/config.py`: fifteen new `KALSHI_NFL_<PERIOD>_<SHAPE>_SERIES_TICKER`
+  constants. `bot/polymarket_client.py`: `list_nfl_period_markets()`, one
+  generic public wrapper around the existing shared `_list_nfl_markets()`
+  body (rather than fifteen near-identical named functions). `bot/db.py`:
+  **THREE shared tables** (`nfl_period_winner_evals`/`_spread_evals`/
+  `_total_evals`, each with a `period` column) rather than fifteen
+  near-identical ones - the schema-level analogue of the code-level
+  decision not to duplicate five times, explicitly called out as a
+  deliberate departure from this codebase's usual one-table-per-family
+  rule, not an oversight. `bot/main.py`: three generic
+  `_poll_nfl_period_*` functions called in a `for period in nfl_periods.
+  PERIODS` loop inside `poll_once()`, instead of fifteen named poll
+  functions. 128 new tests in `tests/test_nfl_periods.py`, itself
+  parametrized across all five periods for the shared cases
+  (`pytest.mark.parametrize("period", ALL_PERIODS)`) so a wording
+  regression in any one period's fixture would fail that period
+  specifically - plus period-specific adversarial cases: the overtime-
+  exclusion clause firing as drift when stripped from either venue for
+  4Q/2H, and confirmed absent (not required, not incorrectly flagged) for
+  1Q/2Q/3Q; the team/tie match_key collision case; both spread
+  `cover_is_long` orientations - all repeated per period via the same
+  parametrization, not just checked once. Live-verified 2026-09-13
+  against a real Sunday NFL slate mid-game across all five periods and
+  three shapes: 1Q 6+6/22+42/20+18, 2Q 9+6/33+42/30+18, 3Q 18+18/67+125/
+  60+55, 4Q 18+18/65+125/60+53, 2H 18+18/93+201/82+46 (winner/spread/
+  total Kalshi+Polymarket counts) -> 435 real matched markets total
+  across all fifteen, zero non-benign ingest rejects, zero match-rejects,
+  zero resolution-check false positives anywhere - the parametrized
+  design's first real live test came back completely clean, no bugs
+  needed fixing after the initial live smoke-check phase (unlike CFB's
+  two spread bugs or NFL's own two resolution bugs at the full-game
+  layer) - attributed to front-loading verification of every period's
+  exact wording BEFORE writing the parametrized regexes, rather than
+  writing one period's code and assuming the rest matched. Wired into
+  `bot/main.py`'s polling loop the same day and smoke-tested end to end
+  (one real `poll_once()` cycle covering the full MLB+CFB+NFL pipeline
+  including all fifteen new families, zero crashes, zero tracebacks).
+
+  **REAL COVERAGE GAP FOUND AND FIXED, still 2026-09-13**: Michael
+  reported that manually checking PickTheOdds during a live game
+  sometimes shows a Kalshi/Polymarket gap sizeable and long-lived enough
+  to execute BY HAND — evidence this bot's own tooling was missing real,
+  executable windows, not just "the user is too slow." Root cause,
+  confirmed from `logs/main_*.log` timestamps: `bot/main.py`'s REST
+  polling loop had grown, family by family, from its original MLB-only
+  ~15-43s cadence to a ~2-minute full cycle across ~35 market families
+  (five consecutive cycle-start log lines 117-125s apart). Any family
+  watched ONLY by that loop could have a window open and fully close
+  between two polls without ANY part of this codebase ever seeing it —
+  and at that point `bot/live_detector.py`'s fast WebSocket path only
+  covered MLB's 6 + CFB's 5 + NFL full-game's 5 = 16 families (CFB and
+  NFL full-game were wired earlier the same day, per step 14), leaving
+  NFL 1st Half (4) and these nine period families with zero real-time
+  coverage. Fixed the same day: `LiveNflFirstHalfWinner`/
+  `LiveNflFirstHalfSpread`/`LiveNflFirstHalfTotal`/
+  `LiveNflFirstHalfTeamTotal` and `LivePeriodWinner`/`LivePeriodSpread`/
+  `LivePeriodTotal` (the last three parametrized over `period`, matching
+  `bot/nfl_periods.py`'s own one-module-not-five discipline, rather than
+  fifteen more near-duplicate Live classes) now join the SAME shared
+  dispatch maps and one pair of WebSocket connections as every earlier
+  family — all 35 market families across three sports now have real-time
+  coverage, not 16. 62 new wiring tests (`test_live_detector_nfl_first_
+  half.py`, `test_live_detector_nfl_periods.py` — the latter itself
+  parametrized across all five periods, same pattern as
+  `test_nfl_periods.py`). Live-smoke-tested the same way the original
+  moneyline build was: a real `_ingest_all()` run against live off-hours
+  data built all seven new classes at nonzero real size (`LiveNflFirst
+  HalfSpread` 16, `LiveNflFirstHalfTeamTotal` 22, `LiveNflFirstHalfTotal`
+  2, `LiveNflFirstHalfWinner` 3, `LivePeriodSpread` 97, `LivePeriodTotal`
+  40, `LivePeriodWinner` 24 — 552 live objects total across all 35
+  families, 596 Kalshi tickers, 552 Polymarket US slugs, zero crashes)
+  and `run()` itself built its dispatch maps and reached the point of
+  opening the two WebSocket connections cleanly before failing on a
+  missing Kalshi credential in this sandboxed environment (not a code
+  bug — the same credential dependency `--check` already documents).
+  897 tests total. No arb-edge conclusion drawn for any of these nine new
+  windows yet - same standing gate as every other NFL family and window;
+  this fix is about DETECTION coverage, not a claim that an edge exists.
+- `bot/kalshi_auth.py` — RSA-PSS request signing for Kalshi's authenticated
+  endpoints (the order-book WebSocket now; order placement later use the same
+  `auth_headers()`). Reads an RSA private key from `KALSHI_PRIVATE_KEY_PATH`
+  + key id from `KALSHI_API_KEY_ID` (both env vars; key file kept outside the
+  repo). Signs `timestamp_ms + METHOD + path` (path only, no host/query).
+- `bot/kalshi_orderbook.py` — pure local replica of ONE Kalshi market's book
+  from the `orderbook_delta` feed. Kalshi streams resting BIDS on both sides
+  (`yes` = bids to buy YES, `no` = bids to buy NO), never asks, so
+  `yes_ask_cents = 100 - best_no_bid` and the size there is that NO bid's
+  size. That inversion is the whole risk — `test_kalshi_orderbook.py` pins it
+  with concrete numbers. `seq` must increase by 1; a gap raises `SequenceGap`.
+- `bot/kalshi_ws.py` — async `orderbook_delta` stream. `KalshiOrderBookStream`
+  keeps a live `OrderBook` per ticker, detects per-`sid` seq gaps (drops the
+  socket + re-subscribes for a clean snapshot), reconnects with backoff,
+  fires `on_change(book, event)`. `python -m bot.kalshi_ws --check` = one-shot
+  credential test; `python -m bot.kalshi_ws` streams today's MLB markets and
+  writes every top-of-book change to `data/kalshi_ws_<date>.jsonl` (ms
+  timestamps + 3-level ladder) — the dataset for "are the in-game windows
+  real, fillable depth or a stale quote". NOT wired into `main.py` yet.
+  **The real wire shape differs from the docs** (found live 2026-09-10 mid
+  in-game capture): deltas carry `price_dollars`/`delta_fp` decimal-string
+  fields, not integer `price`/`delta`; snapshot price levels live under
+  `yes_dollars_fp`/`no_dollars_fp` (each a `[price_str, qty_str]` pair), not
+  `yes`/`no`. The wrong key names didn't crash — they silently produced an
+  empty book. `_translate_delta` / `_translate_book` in kalshi_ws.py do the
+  real-shape -> cents-int conversion `bot/kalshi_orderbook.py` expects;
+  `_handle()` also logs-and-skips (never crash-loops) on any further shape
+  surprise, and logs the very first snapshot in full so an incorrect
+  assumption shows up immediately instead of silently.
+- `bot/ws_capture.py` — `python -m bot.ws_capture data/kalshi_ws_*.jsonl`
+  reads those captures back: per-market book-move frequency, median gap
+  between moves, top-of-book depth, and the key metric — what fraction of
+  ask jumps SNAP BACK within a REST poll (`REST_POLL_S`=6s). Many fast
+  movers + low snap-back → real catchable in-game moves (streaming wins);
+  few movers or high snap-back → churny stale quotes, the fat gaps aren't
+  fillable. Analyzes each venue in ISOLATION — doesn't join Kalshi to PM US.
+- `bot/ws_crosscheck.py` — joins a matched Kalshi + Polymarket US capture
+  pair into one tick-level net-edge timeline per real game (reuses
+  `arb_scanner.compute_mlb_fees`), finds windows above `MIN_ARB_EDGE`, and
+  checks whether a 6s-spaced REST poller would ever have landed inside each
+  one. **Games are keyed by (date, away, home), not just (away, home)** —
+  MLB plays 3-4 game series, so the same team-pair ticker blob repeats
+  across days with unrelated markets; an early version of this file keyed
+  by team pair alone and silently spliced 3 different days' prices into one
+  fake "persistent" opportunity (see step 6 below — caught before being
+  reported, not after). `python -m bot.ws_crosscheck data/kalshi_ws_*.jsonl
+  data/polymarket_ws_*.jsonl`.
+- `bot/live_detector.py` — the live counterpart to `ws_crosscheck.py`:
+  runs the Kalshi + Polymarket US streams together for tonight's matched
+  markets and recomputes each match's edge the instant either book changes,
+  instead of analyzing a capture file after the game is over. Deliberately
+  does NOT re-derive ticker matching or fee math a third time — it reuses
+  the real `MatchedGame`/`MatchedTotal`/`MatchedSpread` objects from
+  `bot.mlb_ingest` + `bot.mlb_matcher` (the adversarially-tested production
+  matcher `bot/main.py` uses) and feeds live prices into their existing
+  `.sides[...].ask` fields, so every edge goes through the same,
+  already-tested `arb_scanner.best_combo()` / `best_total_combo()` /
+  `best_spread_combo()`. `LiveGame.recompute()` logs `WINDOW OPEN`/`WINDOW
+  CLOSE` (peak edge, duration) and appends the same events to
+  `data/live_windows_<date>.jsonl`. Detection only — never calls
+  `bot/executor.py`, places no orders. `python -m bot.live_detector`.
+  **Totals and spread wired in, 2026-09-11**: `LiveTotal`/`LiveSpread`
+  (plus `build_live_totals`/`build_live_spreads`) mirror `LiveGame`/
+  `build_live_games`, but simpler — each has only ONE Kalshi ticker and ONE
+  Polymarket US slug (the market on each venue is already a complete
+  two-sided instrument, unlike moneyline's two-tickers-per-game), so
+  `update_kalshi` sets both sides (`over`/`under` or `cover`/`no_cover`) at
+  once from `book.yes_ask()`/`book.no_ask()` instead of branching on which
+  team the ticker belongs to. `LiveSpread.update_polymarket` reads
+  `NormalizedSpread.cover_is_long` (a new field, set once at ingest time by
+  `normalize_polymarket_spread()`) to know which physical side prices
+  "cover" — needed because that flips per market on Polymarket US (see the
+  Spread architecture bullet); it does NOT re-decode this on every tick.
+  All three families now share ONE pair of WebSocket connections — `run()`
+  ingests+matches all three, merges their tickers/slugs into the same
+  `by_kalshi_ticker`/`by_pm_slug` dispatch maps (`LiveGame`, `LiveTotal`,
+  `LiveSpread` all duck-type the same `update_kalshi`/`update_polymarket`/
+  `recompute` protocol, so `_write_event`/the window state machine
+  (factored out into `_recompute_window`) don't care which kind they're
+  handling) — NOT three separate connection pairs. Verified against live
+  data 2026-09-11: `_ingest_all()` built 45 moneyline + 45 total + 59
+  spread live objects -> 194 Kalshi tickers + 149 Polymarket US slugs with
+  zero collisions between families. The credentialed WebSocket path itself
+  (auth, subscribe, reconnect) is unchanged code, already proven live for
+  moneyline (`--check` passed 2026-09-10) — this change only widens which
+  tickers/slugs get passed to it. **F5 winner/total/spread wired the same
+  day**: `LiveF5Winner`/`LiveF5Total`/`LiveF5Spread` (plus their
+  `build_live_f5_*` helpers) join the same shared dispatch maps and
+  connection pair — now SIX market families on one pair of sockets, not
+  six. `LiveF5Winner`'s sides are already named `yes`/`no` (Kalshi's own
+  contract naming), and — confirmed live — Polymarket US's `long` side is
+  ALWAYS the Yes outcome for F5 winner (both physical marketSides carry
+  the same team tag, unlike spread's complementary team-vs-team pair), so
+  no `cover_is_long`-style decode was needed there; `LiveF5Spread` does
+  need it, identically to `LiveSpread`. Verified live 2026-09-11:
+  `_ingest_all()` built 435 live objects across all six families -> 479
+  Kalshi tickers + 435 Polymarket US slugs, zero collisions.
+  **STALE-FLAGS BUG fixed 2026-09-11/12** (found during the first full
+  live game-night run — see the `bot/mlb_matcher.py` bullet above for the
+  concrete example that surfaced it): every `recompute()` now starts by
+  calling the matching family's `mlb_matcher.*_flags()` function fresh —
+  `game_flags()` / `total_flags()` / `spread_flags()` / `f5_winner_flags()`
+  / `f5_total_flags()` / `f5_spread_flags()` — and assigns the result to
+  `self.matched.flags` BEFORE evaluating the window, instead of leaving
+  `.flags` as whatever `match_*()` computed once when `_ingest_all()` ran
+  at startup. Live-verified the fix: forced a frozen-quote scenario
+  (Kalshi ask stuck, Polymarket ask drifted 15c away) on a real live
+  object and confirmed `recompute()` now flags it immediately. Regression
+  test: `test_recompute_derives_flags_from_live_prices_not_the_match_time_
+  snapshot` in `test_live_detector.py` — builds a game that matches CLEAN,
+  then pushes a live disagreement through `recompute()` and asserts a
+  DISAGREEMENT flag appears; this test would have caught the original bug.
+  **STALE-SIZE BUG fixed 2026-09-12/13** (found reviewing the second full
+  live game-night run, ~12.5h): every `Live*.__init__` now resets each
+  Kalshi side's `.ask_size` to `None`, because `mlb_ingest.py` seeds it at
+  startup from Kalshi's REST `yes_ask_size_fp` field — the SAME field
+  `bot/report.py` already warns is untrustworthy for MLB. Before this
+  fix, a side `update_kalshi()` hadn't touched yet could report that
+  stale, REST-inflated number as if it were a genuine live WS size. Live
+  evidence: across 26,868 logged events that night, exactly ONE
+  `kalshi_ask_size` value (74491.61) was non-integer — the tell, since a
+  real WS-derived size is always a whole number (`kalshi_ws.py`'s
+  `_qty()` rounds to int) while the REST field is a float. Every other
+  logged size that night, including plenty of genuinely large ones
+  (thousands of contracts), was a clean integer and is NOT this bug —
+  Kalshi order books can legitimately show more depth on some nights
+  than others; this fix only removes the one fabricated non-integer
+  value and closes off the startup window where it could recur.
+  Regression test: `test_init_discards_the_ingest_time_kalshi_ask_size`
+  in `test_live_detector.py`.
+  **WINDOW-MERGING BUG fixed 2026-09-13** (found investigating Michael's
+  "is 0 opportunities really right, or is something buggy" question):
+  `_recompute_window()` treated a window as one continuous span as long
+  as SOME combo kept clearing `MIN_ARB_EDGE`, even as the specific combo
+  (`direction`) driving it changed completely underneath - so a game
+  where the qualifying combo kept switching as the game evolved read as
+  one giant window that never closed, silently swallowing everything
+  that happened inside it. Concrete real example: `mlb|2026-09-12|
+  CIN@MIL` opened a window early (a flagged 8.8% DISAGREEMENT on a close
+  game) and then logged NOTHING else for the rest of a 5-hour game - not
+  because nothing happened, but because the window was still nominally
+  "open" (something kept clearing the threshold) when the process was
+  killed. Buried inside that unclosed window: a genuinely UNFLAGGED
+  (both venues agreeing), ~16-minute, +3.2% episode mid-game (kalshi CIN
+  @ $0.01 + Polymarket US MIL @ $0.955, `Bot 5th` -> `Top 6th`) that
+  never appeared in ANY live_detector report. Fixed: `_recompute_window`
+  now closes and immediately reopens a fresh window whenever `direction`
+  changes (even above threshold), and also closes (instead of leaving
+  stuck open forever) if `best_combo()` ever returns `None`. Verified
+  by replaying that game's real captured REST-poll price sequence
+  through the fixed logic: it now correctly splits into 2 distinct
+  episodes (the 17.5-min flagged one, the 16-min unflagged one) instead
+  of one opaque blob. Regression tests: `test_recompute_closes_and_
+  reopens_when_direction_changes_above_threshold` and `test_recompute_
+  closes_an_open_window_if_the_combo_disappears` in `test_live_detector.
+  py`. **Broader result of re-analyzing the whole night with this fix**
+  (all 6 wired MLB families, direction-aware episode splitting applied
+  to the real REST-poll data): 262 distinct episodes total; only TWO
+  were genuinely unflagged AND above `MIN_ARB_EDGE` at peak —
+  `CIN@MIL` (+3.2%, ~16min) and `BAL@TOR` (+3.9%, ~95s) — independently
+  cross-checked against `bot/report.py`'s own separately-computed
+  "2 clean executable episodes" count, which matches. Real, WS-confirmed
+  SIZE for both is still unknown (both fell inside this exact bug in the
+  live run, so their true depth was never captured, and the REST size
+  field for them is the already-documented unreliable one) - the honest
+  state of the "is there ANY real MLB in-game edge" question is now: yes,
+  rare (2 in one full night across 6 market types) genuinely
+  price-clean opportunities exist, but their fillable size is still
+  unconfirmed - that's what the NEXT live run with this fix should
+  settle, not a reason to assume they're real OR fake.
+  **STALE PER-VENUE INGEST-FLAGS BUG fixed 2026-09-14** (Michael, looking
+  at a tennis window that stayed `[FLAGGED]` for 90+ minutes on an
+  unmoving price: "i still think that tennis flagged one has bugs...
+  double check the codes... there is definitely edges that are
+  excuatable" - a specific, well-founded suspicion that turned out to be
+  right, and bigger than tennis). Root cause: every sport's `*_flags()`
+  function ends with `for record in (k, p): for note in record.flags:
+  flags.append(...)` — re-surfacing whatever ingest-time notes (e.g.
+  "SD: no live ask quoted") `mlb_ingest.py`/`cfb_ingest.py`/
+  `nfl_ingest.py`/`nfl_periods.py`/`tennis_ingest.py`'s `normalize_*`
+  functions wrote into `record.flags` the ONE TIME the record was first
+  built. `live_detector.py`'s `update_kalshi()`/`update_polymarket()`
+  correctly refresh `.sides[...].ask` on every live WebSocket tick, but
+  NEVER touch `.flags` itself - so a "no live ask quoted" note baked in
+  because the very first ingest call happened to catch that side with no
+  price yet (common during Polymarket US rate-limiting, or just an
+  unlucky first poll) sits there FOREVER, stapled onto an otherwise-
+  fresh, correct DISAGREEMENT flag on every single `recompute()`, even
+  hours after a real live price arrived. Confirmed with the concrete
+  tennis case: `tenniswtamatch|...|elina avanesyan-julia riera` carried
+  "polymarket_us: julia riera: no live ask quoted" on all 1028 logged
+  events across 90+ minutes, while that SAME record's own DISAGREEMENT
+  flag (computed from that side's genuinely-live 0.55 ask) proved the
+  price had been real the entire time - the two notes flatly contradicted
+  each other on every single row.
+  **This is NOT tennis-specific** - the identical
+  `for record in (k, p): for note in record.flags` tail exists in
+  `mlb_matcher.py` (8 places), `cfb_matcher.py` (5), `nfl_matcher.py` (9),
+  and `nfl_periods.py` (3), so the same staleness was always possible
+  everywhere; it simply became visible in tennis because tennis's ingest
+  happened to run during the tail end of a Polymarket rate-limit ban (see
+  the tennis architecture bullet), producing an unusually large fraction
+  of records with a false "no ask" note baked in at birth. Fixed
+  identically in all five matcher modules:
+  `_fresh_venue_notes(record)` re-checks each ingest-time note against
+  the record's CURRENT `.sides[...].ask` (via the note's own "`<side>`:
+  no (live) ask quoted" prefix) before letting it back into the flags
+  list, dropping it the moment a real price has arrived; every OTHER
+  ingest-time note (market-status text, tennis's own reschedule-flag,
+  etc.) is left completely alone, since only this one note category can
+  be proven stale from data the record already carries. 12 new/changed
+  tests across `test_tennis_matcher.py` and `test_mlb_matcher.py` (two
+  existing MLB tests had unknowingly encoded the OLD, buggy behavior as
+  "correct" — fixed to assert the real, intended behavior: the note
+  survives when still true, drops the instant it's stale). 988 tests
+  total.
+  **Quantified impact on the 2026-09-13 tennis run specifically**: re-
+  scoring that whole night's `data/live_windows_20260913.jsonl` (27,959
+  closed windows, all four sports) against the fix shows **317 windows
+  were flagged SOLELY by this stale note** — i.e. would have counted as
+  genuinely clean/agreeing the whole time. The true clean count for that
+  night is **331, not the 14** originally reported before this fix was
+  found — including real, sustained, well-collateralized cases the
+  original (buggy) read never surfaced at all: `nflteamtotal|commanders@
+  eagles|eagles+10.5` (+3.3% for 13.2s, size 3,500), `nflteamtotal|
+  ravens@colts|ravens+10.5` (+8.1% for 222s / ~3.7min, size 4),
+  `mlb|SEA@OAK` (+6.1% for 253s, size 5). This meaningfully strengthens
+  the "is there a real, catchable edge" question first raised by the
+  PickTheOdds observation in step 18 — it does not settle it (most of
+  the newly-clean windows still have either a sub-5-second lifespan or a
+  single-digit contract size, and none of the tests above hit both large
+  size AND multi-minute duration at once), but it confirms real,
+  multi-minute, thousands-of-contracts-deep clean windows were being
+  actively hidden by a bug, not just theorized about. The next live run
+  with this fix in place is what actually settles it - this session's
+  finding is "the bug was real and made things look worse than they
+  are," not "the edge is definitely tradeable."
+  **TRADE-FRESHNESS CHECK added 2026-09-14**, same day, investigating a
+  real DISAGREEMENT window from a fresh (post-fix) live run: Michael
+  asked "why is the gap so wide... if we are able to actually capture
+  these flagged moments, we can use that as trading opportunity." Pulled
+  the actual price history for the specific window (tennis WTA set
+  winner, carolina alves vs suzan lamens set 1): Kalshi's ask sat at
+  EXACTLY 0.24 for the entire 33-minute capture with a tight 1c spread
+  and 3,935 contracts of resting size — looked like real, live liquidity.
+  Cross-checked against Kalshi's own `GET /markets/trades` REST endpoint:
+  the last ACTUAL fill on that market was 11 HOURS before the capture
+  window even started. A tight spread and plausible size said nothing
+  about whether the quote was live — only real trade history did.
+  Polymarket's own `carolina alves` ask (frozen at 0.98 the whole time)
+  was independently proven dead the same way: internally inconsistent
+  with its own sibling side (0.98 + 0.70 = 1.68, impossible for a real
+  two-sided market) — a resting order nobody had refreshed.
+  Built a real-time version of this same check directly into
+  `live_detector.py` rather than something to run by hand after the
+  fact: **Kalshi's WS API has a separate `trade` channel**, confirmed
+  live (`{"type":"trade","msg":{"market_ticker","ts",...}}`, one message
+  per real fill) — added to the existing `orderbook_delta` subscription
+  on the SAME connection (`bot/kalshi_ws.py`'s `_on_trade()`), so no
+  second socket or extra auth handshake. **Polymarket needs no new
+  subscription at all**: every `marketData` message already carries
+  `stats.lastTradeSetTime`, confirmed live to be a genuinely different,
+  usually much OLDER timestamp than the message's own `transactTime`
+  (which moves on any book/mark update, trade or not) — parsed directly
+  in `bot/polymarket_orderbook.py`'s `apply()`.
+  `bot/live_detector.py`'s `_trade_freshness_notes(combo, kalshi_last_trade,
+  pm_last_trade, now)` looks up each leg's last-real-trade time via
+  `combo["leg_1_ref"]`/`combo["leg_2_ref"]` — already present on every
+  combo dict `arb_scanner.py` builds (the exact Kalshi ticker / Polymarket
+  slug used for that specific leg, not a coarser per-game guess) — against
+  `config.TRADE_FRESHNESS_SECONDS`, and appends a `STALE QUOTE: ...` note
+  to `.matched.flags` for any leg that fails, the same flag-don't-hide
+  pattern every other check here uses. **Deliberately short, not "the
+  last minute"**: Michael explicitly asked for the freshness window to be
+  "a lot shorter... a lot less than last minute" — set to 5s by default
+  (`TRADE_FRESHNESS_SECONDS` env var), reasoning from this project's own
+  "Realistic expectations" research already citing a ~3.6s median real
+  arb-window lifespan, so anything without a trade in the last several
+  seconds is well past being informative either way.
+  `run()` keeps two shared `{ref: last_trade_ts}` maps (`kalshi_last_trade`/
+  `pm_last_trade`) fed by the existing `on_kalshi_change`/`on_pm_change`
+  callbacks — no new callback wiring, no per-family ticker/slug mapping
+  needed anywhere, since the maps are keyed by the SAME ref strings
+  `leg_1_ref`/`leg_2_ref` already use. `recompute()`'s two new params
+  default to `None` on all 27 `Live*` classes (mechanically threaded
+  through, not hand-written 27 times), which makes the check a no-op
+  everywhere it isn't explicitly wired — every existing test keeps
+  passing unchanged. 19 new tests across `test_kalshi_orderbook.py`
+  (`record_trade()`), `test_kalshi_ws.py` (the `trade` channel's message
+  routing, and — the one real gotcha found writing these — its `sid`/`seq`
+  is a SEPARATE counter from `orderbook_delta`'s and must never be checked
+  against that channel's seq-gap tracking), `test_polymarket_orderbook.py`
+  (`lastTradeSetTime` parsing), and `test_live_detector.py`
+  (`_trade_freshness_notes` directly, plus an end-to-end `recompute()`
+  test proving the notes actually reach the logged event). 1022 tests
+  total. Live-smoke-tested: `python -m bot.kalshi_ws --check` subscribes
+  cleanly to both channels on one connection (`subscribed sid=1` for
+  orderbook_delta, `sid=2` for trade). **Not yet run for a full live game
+  night** — this closes a real blind spot (price alone can't tell a live
+  quote from a dead one) but doesn't itself prove any given fresh-traded
+  window is executable; that's still the same "prove it live" gate every
+  other finding here is held to.
+  **TWO MORE CHECKS added the same day**, Michael: "i want to keep fixing
+  so that as many opportunity (flagged or not) can be as excuatable as
+  possible" — asked to pick, in order: price-proximity, depth/sweep-cost,
+  persistence.
+  **Price-proximity** (extends the check above, doesn't replace it):
+  recency alone doesn't prove a quote is real — a trade 1s ago at a
+  totally different price says nothing about the CURRENT ask. Kalshi's
+  `trade` messages carry `yes_price_dollars` (that ticker's own yes-side
+  traded price, directly comparable to `.ask`); Polymarket's `stats.
+  lastTradePx` is on the LONG token specifically, so a caller checks the
+  quoted price against BOTH `lastTradePx` and its complement
+  (`1-lastTradePx`) rather than needing to know which physical side its
+  own leg is (a trade on the long side at P is the identical transaction
+  as one on the short side at 1-P). `_leg_trade_notes()` now does both the
+  recency AND proximity check per leg (up to two notes each — `STALE
+  QUOTE` / `STALE PRICE`), reusing the SAME `{ref: (ts, price)}` maps as
+  before, so this needed only kalshi_ws.py/kalshi_orderbook.py/
+  polymarket_orderbook.py to also carry price alongside timestamp, not
+  new plumbing. Default tolerance `TRADE_PRICE_PROXIMITY_CENTS` = 5¢ (an
+  engineering estimate, not derived from a study the way the 5s recency
+  window was).
+  **Depth/sweep-cost**: a "huge edge" can be one contract at the top of
+  the book — the headline price alone can't tell that apart from a real,
+  deep opportunity. `arb_scanner.sweep_cost(ladder, target_contracts)`
+  (new, sport-agnostic, pure — its own test file) walks a price/qty
+  ladder accumulating quantity and returns the size-weighted average price
+  to fill the target, or as much as the book actually has. `run()` now
+  also tracks `kalshi_ladder`/`pm_ladder` — Kalshi's from
+  `OrderBook.yes_ask_ladder()`, Polymarket's from the raw `bids`/`offers`
+  halves (orientation resolved the same "check which one matches the
+  quoted price" way as price-proximity, via `_pm_ask_ladder()`, since a
+  Polymarket ask can be either physical side). `_depth_notes()` flags
+  `THIN BOOK` when the book can't supply `SWEEP_TARGET_CONTRACTS` (default
+  10) at all, or when the size-weighted price is more than
+  `SWEEP_PRICE_SLIPPAGE_CENTS` (default 3¢) worse than top-of-book.
+  **Two real bugs caught live building this, both by testing against
+  actual data rather than trusting the logic by inspection**: (1)
+  `sweep_cost`'s first version treated a zero-quantity ladder level as
+  "book exhausted" and stopped there instead of skipping past it — caught
+  by the function's own test, not a live check; (2) a genuinely dangerous
+  one — `OrderBook.yes_ask_ladder()` returns prices in Kalshi's native
+  integer CENTS (bot/kalshi_orderbook.py works in cents throughout), but
+  every price this whole module compares against (`.ask`, `leg_1_price`,
+  `TRADE_PRICE_PROXIMITY_CENTS`'s dollar math) is DOLLARS — feeding a raw
+  cents ladder into `sweep_cost` and comparing the result against a
+  dollar-denominated quote would have produced a nonsense "58 dollars off"
+  slippage on literally every single Kalshi leg, silently flagging
+  everything THIN BOOK forever. Caught live testing the ladder against a
+  real Kalshi market (top price came back as integer `59`, not `0.59`) —
+  fixed by converting once, in `run()`, right where the ladder is read.
+  **Persistence gate**: unlike the two checks above (which only add
+  flags), this changes the window state machine itself — a brand-new
+  candidate window (nothing open yet, or the direction just changed)
+  doesn't actually open/get logged until it's survived
+  `config.PERSISTENCE_MIN_TICKS` consecutive qualifying recomputes in the
+  same direction, tracked as `live.pending_*` state separate from the
+  real, already-confirmed `live.window_*` state; the peak/combo that
+  finally gets logged is the best one seen across the pending ticks, not
+  just whatever the confirming tick itself showed. **Defaults to 1**
+  (confirm-on-first-tick = open immediately, today's existing behavior,
+  unchanged) deliberately — turning this up redefines what counts as "a
+  window" for every report this codebase has ever produced, so unlike the
+  other two checks' always-on numeric defaults, this one stays an
+  explicit opt-in (`PERSISTENCE_MIN_TICKS` env var), matching how DRY_RUN/
+  order-placement stay opt-in here. All three checks share ONE
+  `market_data` dict threaded through `recompute()` (a single param,
+  refactored from the two separate params the recency check first landed
+  with) rather than growing the signature again for each new check — the
+  27 `Live*` classes' `recompute()` signatures only needed touching once
+  more for this whole batch of three.
+  33 more new tests (1052 total): `test_arb_scanner_sweep_cost.py` (new,
+  sweep_cost standalone, including the zero-qty regression), plus
+  `_pm_ask_ladder`/`_depth_notes`/persistence-gate tests added to
+  `test_live_detector.py` (monkeypatching `config.PERSISTENCE_MIN_TICKS`
+  up from its default-1 to actually exercise the gating, since every
+  other test in the file relies on the default staying a no-op). Live-
+  smoke-tested: a real Kalshi ladder run through `sweep_cost` end-to-end
+  post-fix matches `yes_ask()`'s own dollar price exactly at the top
+  level. **None of these three has been run through a full live game
+  night yet** — same standing gate as the recency check above.
+  **FIRST FULL LIVE RUN, ~10 hours, 2026-09-14** (started unattended by
+  Michael 05:07-15:04, all four checks live): 844 events, 414 closed
+  windows, almost entirely tennis (412 of 414 - no MLB/CFB/NFL was
+  actually live most of that stretch). Only 10 windows came back with
+  ZERO flags across every check, old and new; of those, only 2 also
+  cleared a real size/duration bar (both on the same match, `carole
+  monnet` vs `sloane stephens`, +4.2% edge, size 7) - but that SAME match
+  produced 10 distinct clean windows over 35 minutes, repeatedly flipping
+  direction, 3-9% edges, one held nearly 12 minutes - the most consistent
+  repeatable signal this project has seen yet.
+  **Michael asked two pointed follow-up questions that both paid off**:
+  (1) "recheck all the flagged... make sure the arbitrage were set up
+  correctly, that one app is the opposite of the other" - verified BOTH
+  ways: read `arb_scanner.py`'s tennis combo functions directly (always
+  pairs `matched.player_a` against `matched.player_b`, never the same
+  player twice) and `tennis_ingest.py`'s ingest (player identity and
+  price are always read off the SAME physical market side together, with
+  an explicit reject if Kalshi's two sibling tickers or Polymarket US's
+  two physical sides ever disagree on identity) - then, separately,
+  DATA-checked all 414 closed windows: every DISAGREEMENT flag really
+  does name one of the two legs actually being traded (0 of 284 pointed
+  at an unrelated side), and every single flagged window traces to
+  exactly one of two honest reasons (missing ask, or DISAGREEMENT) - zero
+  windows flagged ONLY by the three newer checks with nothing else behind
+  them. (2) "are you sure disagreement are actually not tradeable?" - a
+  fair challenge to an assertion made too quickly. Rechecked rigorously
+  and updated the read: median size across the 284 disagreement-only
+  windows is 250 contracts (226 have size >=10 - not thin), and the SAME
+  converge-vs-persist method this project used for the original MLB
+  finding, applied to tonight's data, found a genuinely MIXED signal (4
+  of 21 recurring matches converged cleanly - real evidence of a lagging
+  book catching up - one going 8.8%->5.8%->settling at a stable 3.8%; 4
+  diverged; 8 flat) - not proof DISAGREEMENT windows are fake, and not
+  proof they're all real either. Honest position: DISAGREEMENT was never
+  meant to mean "false positive", it means "unresolved, verify before
+  trusting" - the size and convergence evidence for a meaningful chunk of
+  tonight's flagged set is stronger than "flagged" alone conveys, and the
+  only test that would fully settle it (does an order actually fill) is
+  beyond what a detection-only tool can determine.
+  **SAME-VENUE ARB CHECK, found and built the same conversation**: the
+  internal-consistency pass done to answer question (1) turned up a real,
+  independent finding - on a Kalshi tennis match-winner market (two
+  SEPARATELY quoted tickers, one per player), the two complementary asks
+  summed to only ~0.79-0.83 for over an HOUR (`carole monnet` + `sloane
+  stephens`, the same match from the clean-window finding above) - a
+  risk-free arb needing NO cross-venue settlement-correlation assumption
+  at all, unlike everything else in `arb_scanner.py`. New
+  `arb_scanner.same_venue_arb(record, fee_coef)` (sport-agnostic, its own
+  test file) checks any Normalized* record's own two sides for exactly
+  this - deliberately returns `None` when the two sides share one `.ref`
+  (a totals/spread-style yes/no pair on ONE Kalshi ticker is
+  mathematically linked by construction and would trivially show ~$1
+  every time, not a real finding). Wired into the five two-independent-
+  Kalshi-ticker classes (`LiveGame`/`LiveCfbGame`/`LiveNflGame`/
+  `LiveTennisMatch`/`LiveTennisSetWinner`) via a parallel, simpler window
+  state machine (`_recompute_same_venue`/`_open_same_venue_window`/
+  `_close_same_venue_window`, logged as `same_venue_open`/
+  `same_venue_close` events in the same JSONL) - simpler than the
+  cross-venue state machine because a same-venue combo has only ONE
+  possible direction, nothing to flip between. 17 new tests (1062 total).
+  Live-smoke-tested against all 727 currently-live objects across every
+  sport with zero errors; zero positive candidates at that moment
+  (expected - this was always a rare, situational finding, not a
+  standing condition). Not yet observed live a second time - whether the
+  carole/sloane case was a one-off or something that recurs on
+  thinly-traded matches is still open.
+  **`bot/paper_trade.py` — a manual "what if I had traded this" recheck
+  tool, added the same day.** Michael asked to simulate a fake trading
+  scenario; this reuses bot/executor.py's own recheck-decide-simulate
+  pattern (never places a real order — doesn't even import
+  `_place_kalshi_order`/`_place_polymarket_order`), generalized to work
+  off any logged same-venue combo (`python -m bot.paper_trade
+  data/live_windows_*.jsonl --game-key "..."`). **Real, live result**:
+  tested against 3 real same-venue findings from that night (BAL@NYM,
+  DET@TOR, broncos@chiefs) — all 3 came back "edge gone on recheck." Not
+  a bug: the recheck itself only takes ~300ms (measured live), but a
+  HUMAN has to notice the logged event and run the script, which took
+  minutes in practice — a direct, hands-on demonstration of this
+  project's own "~3.6s median real arb window" research finding. **Found
+  and fixed a real gap doing this**: logged events had never carried
+  `leg_1_ref`/`leg_2_ref` at all (only the human-readable direction
+  label) — true since `_write_event`/`_write_same_venue_event` were first
+  written, and would have made a recheck tool impossible without it.
+  Fixed in both writers, with a regression test, and the running session
+  restarted so new data would actually be usable.
+  **Fast-execution simulation, added the same day, extended from same-
+  venue to Michael's original cross-venue idea in the next step**:
+  Michael: "just make it a simulation. also make the execution as fast
+  as possible that is realistic based on bot actually trading." The key
+  design insight: a real bot reacting to its own WebSocket tick would
+  NOT waste time on a redundant REST recheck (the WS price is already
+  fresher than any REST call could return) — it would trade off the
+  in-memory price directly. So `simulate_same_venue_execution()`/
+  `simulate_cross_venue_execution()` (sharing one engine, `_simulate_
+  execution()`) model ONLY the one latency a real bot genuinely can't
+  avoid: actually getting an order to the exchange and back
+  (`config.SIMULATED_ORDER_LATENCY_MS`, defaulting to 300ms — an
+  ESTIMATE from the closest real, measured number this project has,
+  since real order placement isn't built). Fired the instant ANY window
+  opens (`_open_same_venue_window`/`_open_window`), via
+  `asyncio.ensure_future` guarded by `get_running_loop()` (so a sync
+  test calling `recompute()` directly safely no-ops instead of leaking a
+  Task nothing would ever drive forward). After the simulated latency,
+  re-derives a fresh combo from the SAME live object's CURRENT state
+  (kept moving by real WS ticks the whole time) and reports
+  `would_have_filled` or `missed` (`edge_gone` / `no_live_ask` /
+  `direction_changed` — the last one only reachable cross-venue, since a
+  same-venue combo's direction structurally can't flip). Logs its own
+  `simulated_execution` event kind, never confused with a real fill.
+  Cross-venue needed one real design problem solved: 27 different Live*
+  classes each know how to recompute their OWN specific combo (a
+  different `arb_scanner.best_X_combo`/`nfl_periods.best_period_X_combo`
+  function per family), but `_open_window` is one shared function that
+  doesn't know which one applies. Solved with `_COMBO_FN`, a single
+  {class: function} lookup table built once (not 27 separate copies of
+  the simulation, not a 27-way if/elif) — validated live against 610 real
+  currently-open objects across 22 different market families, zero
+  errors, zero mismatched functions.
+  **Real, live results, same night**: same-venue simulation, 55 windows
+  opened, 47 (85%) `would_have_filled` at realistic latency, average
+  fill edge 4.1%, across 9 real games — a dramatic contrast with
+  `paper_trade.py`'s 0-for-3 human-paced result, directly demonstrating
+  that speed (not whether the edge is "real") is the actual bottleneck.
+  Cross-venue simulation confirmed working live immediately on startup
+  (`would_have_filled` on real WTA tennis set-winner combos within
+  seconds of the process starting). 33 new tests (1089 total; the
+  same-venue-only version's tests were refactored, not duplicated, once
+  the shared `_simulate_execution` engine was extracted). **Still 100%
+  simulated — no real order has ever been sent, and DRY_RUN stays True.**
+  **First real numbers from that first cross-venue-enabled session**: 550
+  windows opened (511 cross-venue + 39 same-venue) across 49 games, EVERY
+  one got a simulated result. Both strategies landed at almost exactly the
+  same ~85% simulated fill rate at realistic latency (cross-venue: 436/511,
+  avg edge 7.0%, 45 distinct games; same-venue: 33/39, avg edge 3.8%,
+  3 games) — spot-checked the highest-edge cross-venue fill (43%) to rule
+  out the degenerate near-zero pattern from the earlier finding; legitimate
+  moderate prices (0.23-0.66), not an artifact. Naive flat-$50-per-trade
+  hypothetical P&L: ~$1,590 over 45 minutes — reported to Michael with
+  explicit, substantive caveats (not just a disclaimer): it assumes full
+  fills at whatever size was checked (the sim checked price/direction, not
+  depth, YET — see below), overstates diversification (many of the 550
+  are correlated sub-markets on the same handful of matches), and is still
+  best-case, zero-slippage-beyond-latency.
+  **Depth check folded into the fill simulation itself, same day,
+  immediately after that caveat was named out loud**: the first version's
+  "would_have_filled" only checked price and direction, silently meaning
+  "at whatever size happened to be quoted" - exactly the gap the
+  STALE QUOTE/THIN BOOK flags exist to catch on the DETECTION side (see
+  the recency/depth checks above) but had never been carried over to the
+  fill side. `_simulate_execution()` now takes an injected `check_depth`
+  callable alongside `get_fresh_combo`; `_same_venue_depth_check()`/
+  `_cross_venue_depth_check()` build one from `market_data`'s CURRENT
+  ladders (the SAME dicts `run()` already keeps mutating from real WS
+  ticks - reusing `_leg_depth_note()`/`_depth_notes()` directly, not
+  re-deriving the sweep-cost logic a second time), threaded through
+  `_open_window`/`_open_same_venue_window` -> `_schedule_*_execution` ->
+  `simulate_*_execution`. A non-empty result now reports
+  `missed`/`insufficient_depth` (carrying the specific note) instead of a
+  fill the real depth wouldn't have supported. 9 new tests (1098 total),
+  including one genuine end-to-end test using the REAL `asyncio.sleep`
+  (not the injected fake) to confirm `market_data` passed into
+  `recompute()` actually survives the full call chain down to the
+  scheduled task, not just that each piece works in isolation. Live-
+  smoke-tested against real current data with empty `market_data` (the
+  real state at process startup, before any WS ticks have arrived) -
+  confirmed the checks correctly skip (never falsely flag) rather than
+  crash or over-trigger on absent data. **Still not evidence of a
+  specific dollar figure** - only of whether a fast, depth-aware
+  automated bot could plausibly have captured what this session's
+  detection layer found.
+  **Depth-corrected real numbers, same night, right after the fix landed**:
+  the honest, undiluted read - cross-venue simulated fill rate dropped
+  from the earlier (depth-blind) 85% down to **37%**, with fully HALF of
+  all cross-venue opportunities that night failing specifically on
+  `insufficient_depth` (not `edge_gone`/`direction_changed`). Average
+  fill edge among the survivors actually ROSE to 11.0% - consistent with
+  a real depth filter: the windows that fail depth tend to be the
+  thinnest, priciest-looking (biggest apparent edge, smallest real size)
+  ones, so removing them concentrates the surviving sample toward
+  genuinely fillable, moderately-edged trades. Reported to Michael as
+  "the most important correction of the night" - the earlier 85%/$1,590
+  headline number materially overstated what a real bot could have
+  captured, exactly the optimism-creep this project's "Realistic
+  expectations" section warns against.
+  **Realistic sized fill, added 2026-09-15, the immediate follow-up**:
+  the depth check above is BINARY (does the FULL `config.
+  SWEEP_TARGET_CONTRACTS` fit within tolerance, yes/no) - discarding real
+  information every time it doesn't: a book with 9 clean contracts, not
+  10, got an identical flat "missed" as a book with 0, when a real bot
+  would just size down and take the 9. New `arb_scanner.realistic_fill
+  (leg_1_ladder, leg_1_fee_coef, leg_2_ladder, leg_2_fee_coef,
+  target_contracts)` computes the actual size BOTH legs can support
+  TOGETHER (the more-constrained leg wins - an arb needs matching
+  quantity on both sides) and the REAL size-weighted edge at exactly that
+  size, via a two-pass `sweep_cost()`: first to find the shared fillable
+  size from each leg's own sweep to `target_contracts`, then re-swept to
+  that SPECIFIC shared size on both legs (a leg's own unconstrained sweep
+  price at its individual max isn't the right price for the smaller
+  shared trade). Wired into `_simulate_execution()` via a new optional
+  `get_realistic_fill` parameter, called ONLY when `check_depth` already
+  found insufficient depth - attaches a `realistic_fill` dict
+  (`fillable_contracts`/`leg_1_avg_price`/`leg_2_avg_price`/
+  `realistic_net_edge`) to the record WITHOUT changing the outcome
+  classification itself (still reported `missed`/`insufficient_depth`,
+  since this simulation still fires at the FULL target size - the point
+  is only to stop discarding what a smaller, real order would have
+  gotten). `_same_venue_realistic_fill()`/`_cross_venue_realistic_fill()`
+  mirror the existing depth-check closures exactly; cross-venue's
+  Kalshi-leg fee coefficient is resolved via the EXISTING `paper_trade.
+  kalshi_fee_coef_for(game_key)` (already sport-generic by design, not
+  same/cross-venue-specific - reused as-is, not re-derived), Polymarket's
+  leg always `config.POLYMARKET_FEE_COEF` (confirmed uniform across every
+  family in this project). 7 new tests (1101 total, full suite verified
+  passing): 5 standalone `realistic_fill()` tests in `test_arb_scanner_
+  sweep_cost.py` (empty/zero-depth ladders, both legs deep, one leg
+  constrained, and the case that matters most - a constrained leg gets
+  RE-swept to the shared size rather than reusing its own unconstrained
+  sweep price) plus 2 `live_detector.py` integration tests (same-venue and
+  cross-venue) confirming the outcome classification is unchanged while
+  the new field is attached, using the exact same thin-book fixtures the
+  existing depth-check "missed" tests already use. Live-smoke-tested
+  against plausible real-shaped ladders before trusting it; the running
+  live session was restarted the same day to pick up the fix.
+  **A REAL BUG this feature's own output caught within its first hour
+  live, 2026-09-15/16** (found reviewing that hour's data for a scheduled
+  1-hour check-in, not by inspection): a `realistic_fill` record for a
+  real KC@HOU `mlbspread` computed `leg_1_avg_price=0.32` for a
+  "no_cover" leg whose own quoted ask was 0.71 - a huge, suspicious swing
+  for a 300ms window. Root cause: a single Kalshi ticker can price TWO
+  named legs at once on a two-sided single-ticker family (spread's
+  cover=yes/no_cover=no, totals' over=yes/under=no, and identically for
+  every *_total/*_spread/*_team_total family across MLB/CFB/NFL/tennis -
+  see `LiveSpread.update_kalshi`'s own comment). But `market_data[
+  "kalshi_ladder"]` was keyed ONLY by ticker, and `on_kalshi_change` had
+  only ever built `book.yes_ask_ladder()` into it (added 2026-09-14,
+  before this asymmetry was noticed) - so any depth/realistic-fill check
+  for the "no"-side leg (no_cover, under, ...) silently swept the WRONG
+  (yes-side) ladder, the only one that existed. The 0.32 in the bug
+  report WAS that same ticker's real "cover" (yes) price at that moment,
+  confirmed by reading the DISAGREEMENT flag text on the very same
+  window's `open` event logged one line earlier. Quantified impact on
+  that hour's real data: 81 of 450 (18%) logged `realistic_fill` records
+  had a Kalshi leg on the affected "no" side; the worst case (this exact
+  KC@HOU record) fabricated a swing from a real `net_edge` of +13.6% to a
+  `realistic_net_edge` of +36.5% - not just noisy, capable of flipping a
+  correctly-identified thin/unfillable window into a fake attractive one.
+  **Fix, not tennis/spread-specific - the same bug would eventually have
+  hit every two-sided single-ticker family**: `bot/kalshi_orderbook.py`
+  gained `no_ask_ladder()` (the NO-side analogue of the existing
+  `yes_ask_ladder()`, built from the YES bids the same way `no_ask()`
+  already derives its single-point price from `best_yes_bid_cents()`).
+  `market_data["kalshi_ladder"][ref]` is now `(yes_ladder, no_ladder)`,
+  not a bare ladder; a new `_kalshi_ask_ladder(entry, quoted_price)`
+  picks whichever side's TOP price actually matches the leg being
+  checked - the exact same "don't need to know the side, just check
+  which one fits" trick `_pm_ask_ladder` already uses for Polymarket's
+  long/short ambiguity, applied here for Kalshi's yes/no ambiguity
+  instead. Every call site that reads `kalshi_ladder` (`_depth_notes`,
+  `_same_venue_market_notes`, `_same_venue_depth_check`,
+  `_same_venue_realistic_fill`, `_cross_venue_realistic_fill`) now routes
+  through this picker rather than reading the dict directly. 7 new/
+  changed tests (1105 total): `no_ask_ladder()` pinned directly in
+  `test_kalshi_orderbook.py`; `_kalshi_ask_ladder` tested standalone
+  (matching side selection, missing/one-sided entries); a `_depth_notes`
+  regression test reproducing the exact bug shape (a 0.71-priced leg
+  against a mismatched 0.32 yes-ladder top must NOT be swept - only the
+  matching 0.71 no-ladder counts); every existing `kalshi_ladder` test
+  fixture across the file updated to the new tuple shape. Live session
+  restarted the same evening to run the fix.
+  **`realistic_net_edge` promoted from a diagnostic footnote to the real
+  pass/fail line, 2026-09-15/16**, prompted directly by reviewing the
+  first hour of live data with the ladder fix above: 94.5% of that
+  hour's `insufficient_depth` windows had a NEGATIVE `realistic_net_edge`
+  - not just a smaller profit, an outright loss if a bot had actually
+  bought the full target size (worst real case: a quoted 0.11 Kalshi ask
+  that looked like a genuine +3.85% edge cost 0.71 on average to actually
+  fill 10 contracts, turning it into a real -59.7% loss - the classic
+  "one-lot quote" trap this project has hit before, now precisely
+  quantified rather than just suspected). But a small minority were the
+  OPPOSITE case: the book genuinely can't supply the full
+  `config.SWEEP_TARGET_CONTRACTS`, yet the smaller size it CAN supply is
+  still priced well and still clears `MIN_ARB_EDGE` - a real bot would
+  just take that smaller, real trade rather than walk away, the same
+  "9 not 10" reasoning that motivated `realistic_fill` in the first
+  place, just discovered to also apply on the SIZE axis, not only price.
+  A single non-empty `depth_notes` check can't distinguish these two
+  cases; the realistic PRICE can. `_simulate_execution()` now always
+  computes `realistic_fill` when `check_depth` flags anything (not just
+  attaching it as a side note), and its `realistic_net_edge` - not the
+  original detected edge - decides the outcome:
+  `realistic_net_edge > config.MIN_ARB_EDGE` -> `"would_have_filled"` at
+  the REALISTIC size/price (`fill_size`/`fill_leg_1_price`/
+  `fill_leg_2_price`/`fill_net_edge` all reflect the smaller real trade,
+  never the original too-good top-of-book numbers); otherwise ->
+  `"missed"`/`"unprofitable_at_size"` - a genuinely more precise finding
+  than the old blanket `"insufficient_depth"`, since a real price WAS
+  computed and simply wasn't good enough. The old `"insufficient_depth"`
+  reason is kept as a narrower fallback for when a realistic price
+  can't be computed AT ALL (either leg's ladder is completely missing/
+  empty) - the one case where there's genuinely no depth information to
+  decide with. `depth_notes`/`realistic_fill` are both still attached to
+  the record regardless of which way the outcome lands, so the full
+  diagnostic trail survives even on a "would_have_filled" verdict.
+  10 changed/new tests (1107 total): the same-venue and cross-venue
+  "insufficient depth" tests were split into three each - reduced-size-
+  but-still-profitable (now `would_have_filled`), genuinely
+  `unprofitable_at_size` (a hard price jump past the first couple
+  contracts), and a fallback case with a leg's ladder missing entirely
+  (still `insufficient_depth`) - plus the one end-to-end
+  `asyncio.sleep`-based threading test updated to use an unprofitable-
+  shaped ladder so it still demonstrates a genuine miss surviving the
+  full scheduling chain. Live-smoke-tested against both real patterns
+  from tonight's actual data (the profitable-small-size PHI@WSH shape and
+  the unprofitable-large-jump DET@TOR shape) before trusting it - both
+  classified correctly. Live session restarted the same evening to run
+  the fix.
+  **FIRST FULL-NIGHT READ WITH EVERY FIX ACTIVE, 2026-09-16** (Michael
+  declined the Kalshi demo-environment order-placement check as the next
+  step ("it is weird"), so this session used the accumulated live data
+  instead — the previous "not yet run for a full live game night" gap
+  above). Analyzed `data/live_windows_20260915.jsonl` — the CURRENT
+  session, started 2026-09-15 18:20, so unambiguously after every fix in
+  this bullet (stale-flags, window-merging, stale-per-venue-ingest-flags,
+  trade-freshness, price-proximity, depth/sweep-cost) was already live,
+  unlike the 9/11-9/13 capture files, which straddle some of those fixes
+  being deployed mid-run. ~17h, all four sports/35 families on the shared
+  socket pair: 11,402 window closes (97.7% flagged - consistent with
+  every prior night), 11,909 `simulated_execution` verdicts (1,060
+  `would_have_filled`). Cross-referencing those against the window's OWN
+  flag state (not just the simulated fill outcome) matters here: 955 of
+  the 1,060 were on a FLAGGED window - the sweep-cost sim says the size is
+  there, but the quote itself is a live DISAGREEMENT/staleness candidate,
+  exactly the pick-off risk this whole flag system exists to catch.
+  **Only 10 were on a genuinely unflagged window - and all 10 were the
+  SAME underlying market recurring**: `mlb|2026-09-15|SF@STL`,
+  `kalshi:SF@0.94 + polymarket_us:STL@0.025`, ~3.2% net edge, kalshi WS
+  size ~7 contracts. Toggled between flagged (STALE QUOTE, no trade in
+  5-30s) and unflagged (a real trade just ticked through) repeatedly over
+  ~65 minutes near the end of a clearly-decided game before the market
+  closed - a thin, late-game, heavily-lopsided "cheap longshot leg", the
+  exact shape already named in Known Gaps step 6 and seen on prior
+  nights (CIN@MIL/BAL@TOR) - fresh confirmation with the now-fully-fixed
+  stack, not a new phenomenon. **One thing this session deliberately did
+  NOT do**: the older 9/11-9/13 files contain two much bigger-looking
+  numbers (a 26%-edge/56-minute MLB window and a 65.7%-edge/190s F5-
+  winner window) that were excluded from this analysis rather than
+  reported as new findings - the 65.7% figure exactly matches the
+  ALREADY-DIAGNOSED stale-flags-bug example earlier in this same bullet
+  (same night, same edge, same mechanism), and the other shares its
+  pre-fix timing, so both are almost certainly the same class of
+  artifact, not real signal. Separately, `data/ev_live_windows_
+  20260916.jsonl` (+EV in-game, only ~7h old at analysis time, started
+  this session) showed 0/30 closed windows unflagged - every one flagged
+  for single-book low-confidence sharp consensus - consistent with the
+  standing "no +EV edge proven yet" gate, small sample. **Bottom line**:
+  the now-fully-fixed detection stack, run for a genuinely full night,
+  still finds only rare, small, thin-size opportunities - not zero (the
+  bug-fix work was real and mattered), but nothing resembling a
+  dependable, sizeable edge. Order-placement verification is on hold
+  (Michael declined the Kalshi demo route) - this is the honest current
+  state of "is there anything to place an order on yet": still no.
+- `bot/live_report.py` — the after-the-fact digest for a
+  `live_detector` run, same two-step pattern as `report.py`/`ws_capture.py`/
+  `ws_crosscheck.py` (run live, then summarize). A "close" event already
+  carries everything about its window (peak edge, duration, the peak
+  combo's prices/size, flags); an "open" with no matching "close" means the
+  window was still running when the log ends. `python -m bot.live_report
+  data/live_windows_*.jsonl`.
+- `bot/polymarket_orderbook.py` — local replica of one PM US market's book
+  from a `marketData` WS message. Confirmed against live data (2026-09-10):
+  a WS message was diffed against REST `GET /markets/<slug>/book` for the
+  same market — identical shape, and it's a FULL snapshot each time (no
+  delta/seq protocol, unlike Kalshi). The book quotes the AWAY ("long")
+  token: `long_ask()` = away price, `short_ask() = 1 - long_bid` = home
+  price — the same complementary-price idea as Kalshi's YES/NO, verified
+  to the cent against a live REST bbo (`bestAsk`==`longQuote`,
+  `1-bestBid`==`shortQuote`). `qty` is contract count (confirmed against
+  the book's own `sharesTraded`/`notionalTraded`).
+- `bot/polymarket_ws.py` — Polymarket US market-data WS (SDK
+  `client.ws.markets()`, `wss://api.polymarket.us/v1/ws/markets`). Needs
+  the Ed25519 developer key (`POLYMARKET_US_KEY_ID` / `_SECRET_KEY`) — set
+  up and `--check` passed live 2026-09-10. `PolymarketOrderBookStream`
+  keeps a live `OrderBook` per market slug. `python -m bot.polymarket_ws`
+  writes one row per team per top-of-book change to
+  `data/polymarket_ws_<date>.jsonl`, in the SAME field names
+  `bot/kalshi_ws.py` uses (price in cents as `yes_ask_c`, sized
+  `yes_ask_qty`) so `bot/ws_capture.py` reads either venue's capture with
+  no changes.
+- `bot/ticker_parser.py` / `bot/auto_matcher.py` / `bot/event_mapping.py`
+  — **not on the live path.** `ticker_parser` is the old single-ticker
+  parser; `auto_matcher` the general non-sports matcher; `event_mapping`
+  the old hand-curated list. Kept for reference only.
+- `bot/risk_manager.py` — hard caps: max trade size, max daily loss
+  (kill switch), max concurrent positions. The executor cannot bypass it.
+- `bot/executor.py` — `execute_matched_opportunity()`: recheck both
+  contracts → send both legs → handle leg failure. Refuses outright to
+  touch a flagged `MatchedGame`. `_place_kalshi_order` /
+  `_place_polymarket_order` are `NotImplementedError` — Kalshi needs
+  API-key request signing (same signer as its WebSocket); Polymarket US
+  needs an Ed25519 key from polymarket.us/developer + the SDK's
+  `orders.create`.
+- `bot/db.py` — SQLite. `price_snapshots` + `opportunities` (arbs over
+  threshold) + **`game_evals`**: one row per matched game per cycle —
+  best-combo economics (`net_edge`, usually negative), Kalshi ask size,
+  all four asks, `game_period` (PM US live state), flags. The dataset for
+  the DRY_RUN decision. Override the path with `ARB_DB_PATH` to keep
+  separate runs apart. `total_evals` / `spread_evals` / `f5_winner_evals` /
+  `f5_total_evals` / `f5_spread_evals` (added 2026-09-11) are the same
+  shape for the other five market families, kept as SEPARATE tables rather
+  than folded into `game_evals` — matches every other market-family
+  addition in this codebase (its own ingest/match/arb functions, never
+  sharing a function or a table with moneyline) so this couldn't touch
+  `game_evals` or `bot/report.py`'s existing moneyline analysis.
+- `bot/report.py` — `python -m bot.report [--db ...]` reads `game_evals`:
+  edge distribution, contiguous-cycle "episodes", and **venue-disagreement
+  windows** classified converged (venues re-agreed → real lag) vs
+  persisted, with whether the cheap quote moved (live) or was frozen
+  (stale). Pre-game 1h run (2026-09-09, ~24k obs): best net edge ever
+  **-1.3¢**, zero positive, prices barely moved — pre-game arb is dead
+  after fees. In-game is the open question.
+  **DATA-QUALITY ISSUE found 2026-09-11/12, first full in-game run across
+  all six market families (~4.5h, 209 cycles, `data/gameday_2026-09-
+  11.db`): Kalshi's `yes_ask_size_fp` field (REST) is NOT a trustworthy
+  fillable-size signal FOR MLB SPECIFICALLY.** Root-caused, not just
+  flagged: checked the same field across other Kalshi categories
+  (NFL, NBA, Fed rate, CPI, NYC weather) and every one of them looks
+  completely normal (size-to-open-interest ratios ~0-13x); only the MLB
+  series (`KXMLBGAME`/`KXMLBTOTAL`/`KXMLBSPREAD`/`KXMLBF5*`) show the
+  problem, with MEDIAN ratios of 13-125x and worst cases over 1,000,000x.
+  Confirmed this is NOT a bug in this codebase's parsing: a live market's
+  `yes_ask_size_fp` matches its own `/orderbook` endpoint's resting
+  quantity at that exact price level to the decimal — the number really
+  is what the API returns, faithfully read. Most likely explanation
+  (not provable from outside, but the evidence fits): this environment's
+  MLB markets specifically carry synthetic/seeded liquidity depth that
+  doesn't represent real fillable size — plausible given this whole
+  project is MLB-focused. Whatever the exact cause, the practical
+  takeaway is settled: **trust `bot/live_detector.py`'s WebSocket-derived
+  sizes (median ~1-2 contracts that night — consistent with every prior
+  finding in this project), never this report's REST-derived ones.**
+  `report.py` now prints an explicit warning banner right under its
+  header on every run, and appends a caveat to the "N clean executable
+  episode(s)" verdict line specifically, so this can't be missed by
+  accident again — see `_SIZE_WARNING` in `bot/report.py`.
+- `bot/main.py` — the loop: each cycle `mlb_ingest.ingest()` →
+  `mlb_matcher.match_games()` → snapshot prices + `game_evals` for every
+  matched game → log + (DRY_RUN) simulate any arb. No hand-maintained list.
+  **Totals and spread wired in 2026-09-11** (`_poll_totals`/
+  `_poll_spreads`, same ingest → match → snapshot → `total_evals`/
+  `spread_evals` shape) but MONITOR ONLY — `bot/executor.py` only knows how
+  to recheck/send moneyline legs (it's built around
+  `polymarket_client.get_moneyline_bbo` and away/home orientation), so a
+  total/spread opportunity is logged (`opportunities` table, unchanged
+  schema, generic enough to hold any leg shape) but never handed to the
+  executor. Live smoke-tested end-to-end 2026-09-11 (one real cycle: 45
+  moneyline + 45 total + 59 spread evals written, 298 price snapshots, 0
+  crashes, 0 opportunities — matches the "no pre-game edge" result already
+  established for all three). **F5 winner/total/spread wired in the same
+  way, same day** (`_poll_f5_winners`/`_poll_f5_totals`/`_poll_f5_spreads`
+  → `f5_winner_evals`/`f5_total_evals`/`f5_spread_evals`), also monitor
+  only, also live smoke-tested (one real cycle: 44+69+92+69+115+46 = 435
+  evals written across all six MLB market families, 870 price snapshots,
+  0 crashes).
+- `tests/` — pytest suite (543 tests) + captured real API responses in
+  `tests/fixtures/`. Run `python -m pytest`. `test_mlb_ingest.py` /
+  `test_mlb_matcher.py` / `test_mlb_resolution.py` / `test_report.py` are
+  deliberately adversarial (non-open markets, same-city teams, date
+  disagreements, non-moneyline markets, doubleheaders, price disagreement,
+  underdog-price disagreement, rules drift, converge-vs-persist windows).
+  The totals sections of `test_mlb_ingest.py` / `test_mlb_matcher.py` /
+  `test_mlb_resolution.py` / `test_arb_scanner_mlb.py` add: bad rules text,
+  a line disagreeing between `rules_primary` and `floor_strike`, a
+  non-"greater" strike_type, and — the one that matters most — two
+  different lines on the same real game never getting matched. The spread
+  sections of the same four files add the analogous case for run lines (two
+  different TEAMS on the same line/game never getting matched), plus the
+  one specific to spread: Polymarket US fixtures built in BOTH physical
+  orientations (covering team on the long side, and on the short side) to
+  prove the pos/neg decode doesn't just default to "long is always Yes".
+  The F5 sections of the same four files add: the same pos/neg-both-
+  orientations case for F5 spread, a team-outcome-vs-tie-outcome collision
+  case for F5 winner (two different propositions on the same game must
+  never match even though they share a team pair and date), a slug/
+  description tie-vs-team disagreement reject, and resolution-check
+  templates tested separately for the team case and the tie case (the
+  expected wording genuinely differs between them). The team total/extras
+  sections add: both PM fixtures built for the home-team-anchored AND
+  away-team-anchored case (proving `long`-is-always-Yes holds either way,
+  since there's no pos/neg gotcha to lean on here), and a dedicated
+  extras case proving the resolution check wants "two days" specifically
+  and flags the more common "two weeks" phrasing as drift if it shows up
+  on this one market by mistake.
+  `test_cfb_teams.py` covers the name resolver: the St./State rule, its
+  one deliberate exception (Nicholls), every alias found empirically, and
+  a same-key collision check across similarly-named schools. `test_cfb_
+  ingest.py` / `test_cfb_matcher.py` / `test_cfb_resolution.py` /
+  `test_arb_scanner_cfb.py` mirror the MLB adversarial pattern for CFB's
+  five families, with the two CFB-specific gotchas covered directly:
+  spread's covering team decoded via mascot self-match in BOTH physical
+  orientations, and team total's description-names-the-school-not-the-
+  mascot case; plus overtime's ladder-vs-single-Polymarket-US-line
+  match_key test and its "two days, not two weeks" resolution check.
+  `test_live_detector_cfb.py` covers each `LiveCfb*` class's own
+  `update_kalshi`/`update_polymarket` wiring (spread's `cover_is_long`
+  decode in both orientations) - the shared window/stale-size/stale-flags
+  state machine is already covered by `test_live_detector.py`'s MLB tests
+  and isn't re-derived. `test_nfl_teams.py` covers the 32-team roster:
+  the bare-city/code-mascot/full-name alias agreement, the two ambiguous
+  cities (New York, Los Angeles) resolving via their disambiguating
+  letter while the bare city alone correctly stays unresolved, and
+  Polymarket US's abbreviation forms. `test_nfl_ingest.py` /
+  `test_nfl_matcher.py` / `test_nfl_resolution.py` /
+  `test_arb_scanner_nfl.py` mirror the same adversarial pattern for NFL's
+  five families, with NFL's own specifics covered directly: both the
+  "Pro Football"/"professional football" wording variants, the total
+  family's known-ambiguous-bare-city reject case, the tie-handling
+  resolution clause (missing from either venue gets flagged), and
+  overtime's no-`line`-field shape (asserted directly, so a future
+  accidental copy-paste from CFB's ladder-shaped overtime would fail
+  loudly).
+  `test_kalshi_orderbook.py` / `test_kalshi_auth.py` / `test_kalshi_ws.py`
+  cover the YES/NO ask inversion, PSS signing, and stream seq-gap routing.
+  `test_polymarket_orderbook.py` uses a real captured message as its
+  fixture; `test_polymarket_ws.py` / `test_ws_capture.py` cover stream
+  routing and the transient-vs-sustained move classifier.
+  `test_ws_crosscheck.py` covers ticker-to-game matching (including the
+  same-team-pair-different-day case that broke it once), the as-of join,
+  and window/REST-visibility detection. `test_live_detector.py` covers
+  live book updates feeding into a MatchedGame's `.ask` fields and the
+  window open/peak/close state machine, plus (added 2026-09-11) the totals/
+  spread analogues — including the spread case that matters most here too:
+  Polymarket US book updates applied in BOTH `cover_is_long` orientations,
+  so a bug that silently inverted which physical side is "cover" would
+  fail these tests, not just the happy path. `test_live_report.py` covers
+  open/close event pairing, including the still-open-at-log-end case.
+- **Tennis (ATP + WTA) — a FOURTH SPORT, added 2026-09-14** (Michael:
+  "can we expand it into tennis now since all the other markets are
+  close... expand into all the tennis market and double check with all
+  the fix and stuff"). Built through every layer this project has —
+  ingest, resolution review, matcher, fee/arb math, tests, the
+  `bot/main.py` polling loop, AND `bot/live_detector.py` real-time
+  streaming — in ONE pass, wiring streaming in the SAME cycle it was
+  built rather than deferring it (the lesson from the NFL 1st Half/
+  periods coverage-gap incident: a deferred streaming wire-in is exactly
+  what let that gap grow before anyone noticed). **Scope, stated
+  explicitly**: lawn tennis only (NOT table tennis — a completely
+  different Kalshi category despite the name), singles only (doubles is
+  out of scope this pass), six CORE families confirmed live to exist on
+  both venues: match winner (the anchor), game total, game spread, set
+  winner (per set, 1-5), set spread, total sets. Every prop/futures
+  market (aces, exact score, rankings, "player to reach round",
+  tournament-winner futures, per-tournament brackets) is deliberately out
+  of scope, the same way every sport here excludes props on its first
+  pass.
+  **CONFIRMED LIVE ASYMMETRY, not a bug**: WTA has NO Kalshi series for
+  game spread / set spread / total sets at all (`GET /series/
+  KXWTAGSPREAD` → 404, confirmed directly) even though Polymarket US
+  lists all six types for both tours — those three families simply never
+  produce a WTA match, expected and documented, not a code gap.
+  **Player-name resolution needed a THIRD design**, different from both
+  precedents: `bot/mlb_teams.py`'s hand-typed roster doesn't scale to
+  thousands of active players, and `bot/cfb_teams.py`'s abbreviation-
+  substitution rule doesn't apply (neither venue abbreviates tennis
+  player names systematically). `bot/tennis_players.py`'s `resolve()` is
+  a first-name+last-name reduction instead — confirmed live against
+  every ATP+WTA player name in currently-open Kalshi matches (39 of 42
+  resolved on an exact normalized match; the 3 that didn't were
+  INCONSISTENT middle-name handling in BOTH directions — "Nauhany
+  Vitoria Leme Da Silva" vs "Nauhany Leme Da Silva" drops a middle name,
+  but "Carolina Alves" vs "Carolina M. Alves" ADDS one — no single
+  "always drop" rule would cover both, but first+last handles all three
+  at once). Never trusts Kalshi's 3-letter ticker player code (e.g.
+  "-ZVE") as an identifier — a real surname-prefix collision risk — the
+  literal `rules_primary` sentence is always parsed for the full name
+  instead.
+  **Match winner's "&lt;p1&gt; vs &lt;p2&gt;" clause is SURNAMES ONLY,
+  confirmed live**, unlike every other family (which uses full names) —
+  so match winner (and set winner, which shares this shape) groups
+  Kalshi's two sibling per-player markets by `event_ticker`, mirroring
+  `mlb_ingest.normalize_kalshi_event()`'s grouping, rather than parsing
+  the second player from that clause.
+  **The pos/neg-reads-backwards spread gotcha strikes a fourth time,
+  confirmed live, same shape as MLB/CFB/NFL**: Polymarket US's game/set
+  spread slugs anchor on one player with a pos/neg suffix that does NOT
+  reliably mean "this market is about the anchor" — decoded the same
+  safe way as every prior sport, by parsing the literal `description`
+  text and comparing against the market's own physical sides
+  (`subject_is_long`, the tennis-specific name for `cover_is_long`).
+  **A genuinely new scheduling wrinkle no team sport has**: tennis
+  matches get bumped between days within a tournament far more routinely
+  than a fixed kickoff time (order-of-play changes, rain delays, the
+  preceding match running long) — confirmed live via a real match whose
+  Polymarket US event slug read "...-2026-09-13" (fixed at creation)
+  while its live `startTime` had moved to "2026-09-14T19:30:00Z", a full
+  calendar day later, confirmed as a genuine reschedule (not a UTC/ET
+  artifact) via the event's own two-day-apart `createdAt`/`updatedAt`
+  timestamps. Every other sport here hard-rejects a ticker/slug-vs-
+  actual-date disagreement; tennis does NOT (it would reject the large
+  majority of real open matches) — the current live date is used as
+  canonical, the original ticker/slug date only as a flag, never a
+  reject.
+  **THE MOST IMPORTANT FINDING OF THIS BUILD — a real, confirmed
+  resolution-rule mismatch, not a rare tail risk like MLB's rainout
+  handling**: when a player RETIRES mid-match, Polymarket US's
+  match-winner rule is a clean, deterministic "the opponent will be
+  recorded as the winner" (confirmed live from the market's own
+  settlement text). Kalshi's own `contract_url` for KXATPMATCH/
+  KXWTAMATCH is BROKEN — it points at a file literally titled
+  "ACHIEVEMENTS Amendment" in its own PDF metadata (confirmed via
+  `pdftotext`), not a tennis document at all. The closest verified
+  official document (Kalshi's TENNISSETWINNER contract-terms PDF,
+  downloaded and read directly, since the SDK/WebFetch couldn't extract
+  its text — `pdftotext` could) states retirement resolves to "the last
+  fair price AS DETERMINED AT THE SOLE DISCRETION OF THE EXCHANGE" — a
+  discretionary estimate, not a guaranteed $1.00. Every OTHER Kalshi
+  tennis PDF checked (TOTALGAMES/GAMEDIFF/WINMARGIN/TOTALSETS) uses the
+  same mechanism. Tennis retirements are NOT rare (real, ongoing
+  frequency across both tours, not a once-a-season rainout), so this is
+  NOT treated as accepted small tail risk the way MLB's postponement/tie
+  divergence is — **match winner should be treated as monitor-only
+  indefinitely**, a decision distinct from, and in addition to, the
+  standard "no sport has proven a real edge yet" gate every family here
+  is under. Confirmed, by contrast, that the OTHER five families (game
+  total, game spread, set winner, set spread, total sets) share the SAME
+  "settle definitively if already decided before the retirement, else
+  fair price" template on BOTH venues — only match winner is the
+  outlier. See `bot/tennis_resolution.py` for the full writeup;
+  `match_resolution_flags()` deliberately does NOT flag this per-match
+  (it's true of every match, so a permanent flag on 100% of rows would
+  be noise) — it only checks the KNOWN template hasn't drifted further,
+  same narrow job every other sport's resolution-drift checker does.
+  **A genuinely new per-set wrinkle**: Kalshi lists TWO markets per
+  (match, set) — one per player, sharing an event_ticker that embeds the
+  set number — while Polymarket US lists ONE market per (match, set),
+  anchored on one specific player (confirmed live: both physical
+  marketSides carry the SAME team tag, "long is always Yes" shape like
+  team_total elsewhere) — the other player's identity is bridged via the
+  event's own `teams` list (`_pm_players()`), the same bridge CFB/NFL use
+  for team-tagged-on-one-side-only families.
+  **Built as ONE parametrized module PER SHAPE (not per family x tour)**,
+  the same justified exception `bot/nfl_periods.py` established: ATP/WTA
+  wording was confirmed byte-parallel modulo player names, and Kalshi's
+  nine real series all follow one mechanical `KX<TOUR><SUFFIX>` naming
+  rule (verified against all nine, not assumed) — `bot/tennis_ingest.py`
+  parametrizes by `tour` throughout, and further shares ONE
+  implementation across `unit` ("games"/"sets") for the two totals and
+  two spread families, since the wire shape is identical either way.
+  `bot/db.py` uses FOUR shared tables (one per shape, `tour` + `unit`
+  columns) instead of twelve near-identical ones, matching
+  `bot/nfl_periods.py`'s own precedent for this kind of departure from
+  the usual one-table-per-family rule. `bot/live_detector.py`'s
+  `LiveTennisMatch`/`LiveTennisTotal`/`LiveTennisSpread`/
+  `LiveTennisSetWinner` (four classes covering all six families, same
+  reasoning) join the SAME shared dispatch maps and one pair of
+  WebSocket connections every earlier family already used.
+  Files: `bot/tennis_players.py` (name resolver), `bot/tennis_ingest.py`
+  (`TOURS`, `NormalizedMatch`/`NormalizedTotal`/`NormalizedSpread`/
+  `NormalizedSetWinner`, the `normalize_kalshi_*`/`normalize_polymarket_*`/
+  `ingest_*` functions), `bot/tennis_matcher.py` (`MatchedMatch`/
+  `MatchedTotal`/`MatchedSpread`/`MatchedSetWinner`, `match_*()` + the
+  re-callable `*_flags()` functions, same stale-flags-safe pattern as
+  every other sport), `bot/tennis_resolution.py` (the retirement-mismatch
+  writeup + the four drift-only checks). `bot/polymarket_client.py`:
+  `TENNIS_MATCH_TYPE`/`TENNIS_GAME_TOTAL_TYPE`/`TENNIS_GAME_SPREAD_TYPE`/
+  `TENNIS_SET_SPREAD_TYPE`/`TENNIS_TOTAL_SETS_TYPE`/
+  `TENNIS_SET_WINNER_TYPES`, `list_tennis_*()`. `bot/config.py`:
+  `POLYMARKET_US_TENNIS_ATP_SERIES_ID`/`_WTA_SERIES_ID` (16/17, confirmed
+  live via `client.series.list()` — no guessable id pattern the way MLB/
+  CFB/NFL have), `KALSHI_TENNIS_FEE_COEF`/`POLYMARKET_TENNIS_FEE_COEF`
+  (fee_multiplier 1 confirmed live for all nine real Kalshi series, same
+  full 0.07 base as CFB/NFL; Polymarket US `feeCoefficient: 0.06`,
+  identical to every other sport). `bot/arb_scanner.py`:
+  `compute_tennis_fees()`, `check_matched_tennis_match/_total/_spread/
+  _set_winner()`, `best_tennis_*_combo()`. 66 new tests (963 total) across
+  `test_tennis_players.py` (the first+last reduction on all three real
+  cases, a documented-not-hidden collision-risk test), `test_tennis_
+  ingest.py` (cross-venue match_key agreement for all four shapes, the
+  scheduling-quirk flag-not-reject regression, BOTH spread orientations,
+  set-1-vs-set-2 never colliding), `test_tennis_matcher.py`,
+  `test_tennis_resolution.py` (template-silent + drift-detected for both
+  match winner and the shared total/spread/set-winner template),
+  `test_arb_scanner_tennis.py`, and `test_live_detector_tennis.py`.
+  **Live-verified 2026-09-14** (real currently-open matches, not
+  fixtures): WTA match 21+62→11 matched, WTA game total 39+138→4 matched,
+  WTA set winner 42+42→22 matched, WTA game/set spread and total sets
+  correctly 0-matched (the confirmed Kalshi-WTA asymmetry above, not a
+  bug); zero non-benign ingest rejects, zero match-rejects across every
+  family checked. ATP was 0/0 across every family at verification time —
+  confirmed genuinely off-cycle (KXATPMATCH itself had 0 open markets,
+  not a code issue). A full `_ingest_all()` + `run()` dry run reached the
+  point of opening both WebSocket connections cleanly before failing on
+  a missing Kalshi credential in this sandboxed dev environment (not a
+  code bug, same as every other family's smoke test here).
+  **One honest limitation of this verification pass**: extensive live
+  testing during this build tripped Polymarket US's Cloudflare rate
+  limit (a temporary ban, confirmed via a direct `bbo()` call returning
+  a literal "you are being rate limited" page) partway through, which
+  had NOT cleared by the end of the session — so the live-verified match
+  counts above are real and solid (ingest/match/decode logic, confirmed
+  against real bid/ask data before the ban hit), but a full price-level
+  re-check across ALL six families with live asks flowing is still owed
+  once the ban clears — the next `python -m bot.main` or
+  `python -m bot.live_detector` run will surface it immediately if
+  anything was missed. No arb-edge conclusion drawn for tennis yet, same
+  standing gate as CFB/NFL.
+
+## Known gaps / next steps, in the order they were being tackled
+
+1–4. ~~team data / matcher rework / resolution+fees / pivot to PM US~~ — done.
+5. ~~Instrument the dry run + evaluation report~~ — done. Ran 1h pre-game
+   at ~6s polling: **no arb, ever** (best net -1.3¢ / 24k obs), and
+   pre-game prices barely move, so streaming wouldn't help the pre-game
+   case. **The pre-game cross-venue moneyline arb does not exist after
+   fees** — that's a settled result.
+6. **In-game — partial result (2026-09-09, 1h in-game run, ~4.8k in-progress
+   obs).** In-game is NOT dead like pre-game (best net +16.8¢; 476 rows above
+   break-even vs 0 pre-game). BUT: the fat edges (5-17¢) are ALL
+   venue-disagreement flags, and of the 21 profitable disagreement windows,
+   19 had the cheap quote FROZEN (gap closed by the other venue moving to it
+   → the cheap quote was stale/unfillable, a pick-off). Median window life
+   ~6s = one poll cycle. The only clean (venues-agree) edges were ~1-4¢ on
+   thin late-inning longshot legs — 3 games in an hour. Verdict: nothing
+   here is executable with ~6s REST polling. The open sub-question: are the
+   frozen cheap quotes truly phantom, or just faster than REST? → needs
+   streaming to answer.
+7. **Streaming — first real cross-venue result, 2026-09-10.** Both venues
+   built + credentialed (kalshi_ws.py / polymarket_ws.py, `--check` passed
+   live). First live capture (~44 min, mid-evening, mostly PRE-game markets
+   for games 1-3 days out + one game actually in progress, PIT@CWS) hit two
+   real bugs worth remembering:
+   - Kalshi's wire format didn't match the docs at all (`price_dollars`/
+     `delta_fp` decimal strings, not `price`/`delta` ints; snapshot levels
+     under `yes_dollars_fp`/`no_dollars_fp`, not `yes`/`no`). Wrong delta
+     field crashed loudly (good); wrong snapshot key name did NOT crash -
+     it silently produced an empty book. Fixed both in kalshi_ws.py against
+     real captured messages (now regression tests).
+   - `bot/ws_crosscheck.py`'s first version keyed games by (away, home)
+     only and merged 3 different days of the same team-pair's series into
+     one fake, "persistently disagreeing" combined game - producing a
+     huge, exciting-looking, totally fake edge. Caught by checking whether
+     any team-pair ticker blob spanned multiple dates (it did, for nearly
+     every matchup) before reporting the result. Fixed by keying on
+     (date, away, home).
+   **Result after both fixes, across 47 real games (46 pre-game + 1 live
+   in-progress, PIT@CWS):** the 46 pre-game games never cleared
+   `MIN_ARB_EDGE` even ONCE at tick resolution - reconfirms step 5's
+   pre-game finding, now at finer granularity and a 3-day/47-game sample
+   instead of 6s snapshots. The ONE live in-progress game found one
+   genuinely credible window: +3.2c net, 35s, ~968 contracts of resting
+   size - real money, would have cleared fees, AND a 6s REST poller would
+   also have landed inside it (not a streaming-exclusive catch). The same
+   game also showed much bigger-looking edges (+8.3c, +14.5c) that are
+   almost certainly not real: resting size of only 1-22 contracts, i.e., a
+   one-lot quote, not tradeable at any real scale.
+   n=1 live game was nowhere near enough to conclude anything, so instead
+   of capturing more files to analyze after the fact, built the live
+   version: `bot/live_detector.py` (2026-09-11) runs both streams together
+   and recomputes + logs each game's edge the instant it changes, using
+   the real production matcher (see Architecture) rather than a third
+   hand-rolled ticker parser. 152 tests. A startup smoke test against real
+   (off-hours, ~3am) data confirmed the matching/ticker-wiring works
+   end-to-end; Polymarket US had 0 open games at that hour (Kalshi still
+   had 45) — not a bug, just off-hours market availability, matches
+   the pattern already seen (PM markets seem to populate later than
+   Kalshi's). `bot/live_report.py` (2026-09-11) closes the loop with the
+   after-the-fact digest every other tool here has (run live, then
+   summarize) — 163 tests. NEXT: run `python -m bot.live_detector` during
+   actual live games, then `python -m bot.live_report
+   data/live_windows_*.jsonl` — replaces the two-terminal
+   capture+ws_crosscheck workflow for future game nights. Only build a
+   combined AUTOMATIC detector-to-execution path once several live nights
+   show the ~35s/$968/3.2c window is representative, not a one-off.
+8. **Real order placement — code built 2026-09-15/16, Polymarket half
+   live-verified 2026-09-16; Kalshi half still needs Michael's action.**
+   `_place_kalshi_order`/`_place_polymarket_order` in `bot/executor.py` are
+   now real implementations (built at Michael's explicit request, ahead of
+   step 6's "real edge" gate the same way CFB/NFL/tennis were — see the
+   "Not a numbered step" note below). Kalshi's built from two independently
+   cross-checked docs.kalshi.com fetches; Polymarket US's from the
+   installed `polymarket-us` SDK source directly. Security-reviewed (5 real
+   bugs found and fixed, including a naked-position exception-handling gap
+   and a repeated-execution dedup gap — see `RiskManager.executed_game_keys`
+   and `execute_matched_opportunity`'s per-leg try/except). 1158 tests.
+   **Still entirely gated behind `config.DRY_RUN=True`, untouched.**
+   Both functions were built UNVERIFIED against any live/sandbox call —
+   until this step, real credentials had never actually been used to send
+   a request, since even a "test" order sent to PRODUCTION risks real
+   money the moment DRY_RUN is off. Two verification tools follow the
+   executor's own docstring guidance on the safe next step:
+   - `bot/kalshi_demo_check.py` (built, NOT yet run) — points the REAL
+     `_place_kalshi_order` at Kalshi's separate demo environment
+     (`external-api.demo.kalshi.co`, mock funds) for one process only,
+     restoring config afterward. **Blocked on Michael**: needs a separate
+     signup at demo.kalshi.co and `KALSHI_DEMO_API_KEY_ID`/
+     `KALSHI_DEMO_PRIVATE_KEY_PATH` added to `.env` (config.py already has
+     the scaffolding) — this is an account-creation step outside what an
+     agent can do; nothing to build until those credentials exist.
+   - `bot/polymarket_preview_check.py` (built AND live-verified
+     2026-09-16) — reuses the REAL `_build_polymarket_order_request()`
+     (extracted from `_place_polymarket_order` as its own pure function
+     specifically so this script and production share the exact payload
+     logic, not a parallel copy) and feeds it into the Polymarket US SDK's
+     `orders.preview()` — confirmed via the installed SDK source
+     (`polymarket_us/resources/orders.py`, `POST /v1/order/preview`) to
+     evaluate a real order against the live matching engine WITHOUT
+     executing it, so it's safe to run with the same production
+     `POLYMARKET_US_KEY_ID`/`_SECRET_KEY` every other Polymarket process
+     here already uses — no new credentials needed, unlike the Kalshi
+     side. **Live result**: Polymarket's real engine accepted the exact
+     payload `_place_polymarket_order` builds (a real NFL moneyline
+     market, `intent=ORDER_INTENT_BUY_LONG`), returned
+     `state=ORDER_STATE_PENDING_NEW`, and correctly resolved `long` to the
+     AWAY team (`outcome: "Lions"`, `team.ordering: "away"` for DET@BUF) —
+     confirming the long=away convention this whole codebase relies on
+     holds at the real order layer too, not just market data. One real
+     infrastructure finding while running this: the project's OWN
+     always-on bots (`bot.main`/`live_detector`/`ev_main`/`ev_live`, all
+     polling Polymarket continuously) had already rate-limited (Cloudflare
+     429) the specific `markets.bbo()` endpoint by the time this ran — the
+     script works around it by reading the raw events listing for a market
+     slug (uncontended) and falling back to a placeholder price if a live
+     ask can't be fetched, since this script tests order CONSTRUCTION
+     validity, not a real edge. Independently re-verified live via
+     docs.kalshi.com search (2026-09-16, this session) that Kalshi's V2
+     `side` field really is `bid`(buy yes)/`ask`(sell yes at `1-price`)
+     with no separate action field, matching what was already built —
+     also surfaced `reduce_only` as a real V2 field (caps an order by
+     current position), the right primitive for step 9's unwind logic
+     below.
+9. **Leg-failure recovery — ALERT-ONLY built 2026-09-16, then AUTOMATED
+   UNWIND added on top the same day.** Asked Michael directly rather than
+   guessing (an unwind's actual behavior — cross the spread to guarantee
+   a fill vs. a limit attempt, retry policy, alert-only vs. auto-execute —
+   is a real risk-tolerance decision affecting his money, not just
+   plumbing, the same discipline this file already applies to flipping
+   DRY_RUN itself). His first answer: alert-only for now. So
+   `execute_matched_opportunity`'s two LEG FAILURE branches record the
+   full picture via `executor._record_naked_position()` ->
+   `db.log_naked_position()` into `bot/db.py`'s `naked_positions` table
+   (platform/ticker-or-slug/side/price/size for BOTH the leg that filled
+   and the leg that didn't) — a DB write failure is caught and logged but
+   never suppresses the LegFailure raise above it. `python -m bot.naked_
+   positions` lists every currently-open one in a directly-actionable
+   format and `--resolve <id>` marks one closed once Michael has done
+   that manually.
+
+   **Later the same day, a separate conversation with Michael** (after
+   order placement itself had just been verified end-to-end - see the
+   "Real order placement" section below) asked directly: "actually,
+   build automated unwind too" - explicitly reopening the earlier
+   answer, not overriding it silently. Built as a genuine ADDITION, not
+   a replacement: the naked_positions alert record is still written
+   first, unconditionally, exactly as before - automated unwind is the
+   fallback attempted on top of that alert, not instead of it.
+   `executor._unwind_kalshi_position()`/`_unwind_polymarket_position()`
+   finally use the two primitives identified but left unused when the
+   alert-only version was built:
+     - Kalshi has no dedicated "close position" endpoint, but Create
+       Order V2's `reduce_only` flag (confirmed live via docs.kalshi.com)
+       makes an ordinary opposing order safe to use for this - the
+       exchange itself caps the fill at whatever is ACTUALLY held, so
+       requesting more than needed (the unwind deliberately does, for
+       safety margin) can't flip a naked long into a naked short by
+       mistake. Reuses `_place_kalshi_order(ticker, "no", ...,
+       reduce_only=True)` directly (side="no" already means "sell yes"
+       in this function's own vocabulary) rather than a new order-
+       construction path. Priced off a FRESH `yes_bid` minus
+       `config.UNWIND_KALSHI_SLIPPAGE_CENTS` (default 5c) - deliberately
+       aggressive, since eliminating naked exposure fast matters more
+       than getting a good exit price.
+     - Polymarket US has a dedicated `orders.close_position()` endpoint
+       (confirmed via the installed SDK's own type stubs) that needs
+       only a market slug - no side/size computation to get wrong at
+       all. Bounded by a `slippageTolerance` built from a fresh bbo
+       (`config.UNWIND_POLYMARKET_SLIPPAGE_BIPS`, default 1000 = 10%,
+       generous on purpose) when that fetch succeeds, omitted (not
+       blocked) when it doesn't - attempting the close still matters
+       more than bounding its price precisely.
+   **Verified independently, not just trusted from either close
+   response** - `_unwind_polymarket_position()` immediately follows its
+   close with a real `portfolio.positions()` call
+   (`_remaining_polymarket_position()`) to confirm the position is
+   ACTUALLY flat afterward, the same "check a second, independent
+   source" discipline this project used to verify the real Kalshi order-
+   placement fill (see the balance-delta + positions-endpoint cross-
+   check in the "Real order placement" section) - a `None` result from
+   that check (couldn't be determined) is treated as NOT confirmed
+   closed, never guessed away. `_resolve_via_unwind()` orchestrates both
+   platforms identically: attempt the close, confirm it actually
+   flattened the position, record the REAL realized loss from the round
+   trip via `risk_manager.record_fill_result()` (bought at entry_price,
+   sold at exit_price - usually a small loss from spread + fees, not a
+   bug), and call the new `db.resolve_naked_position()` to mark that
+   alert row resolved automatically - so most leg failures should never
+   even need a human to look at `bot.naked_positions` anymore; what still
+   shows up there is genuinely stuck risk (the unwind itself failed or
+   only partially closed), exactly the case that tool was always for.
+   `held_count` for the unwind is always the REAL `fill_count` from the
+   entry order's own response, never re-derived from dollars/price - a
+   missing/falsy `fill_count` skips the unwind entirely (logs "UNWIND
+   SKIPPED") rather than guessing a size, the same fail-closed discipline
+   as everywhere else in this project. 39 new tests (1211 total,
+   including whatever the concurrent +EV-side session added the same
+   day - see "Concurrent sessions") covering both venues' price/size
+   computation, the positions-check confirming vs. NOT confirming a
+   close, DRY_RUN being a genuine no-op, and the full integration path
+   through `execute_matched_opportunity` for both a successful unwind
+   (risk_manager ends with the position closed, a real small loss
+   recorded) and a failed one (position stays open, exactly like the
+   original alert-only behavior). **Not yet exercised against a live or
+   demo fill** - there has never been a real leg failure to unwind, since
+   DRY_RUN being True means both legs of every real opportunity always
+   "fill" via `_dry_run_order`, so a genuine leg failure literally cannot
+   happen yet - same "verify before DRY_RUN ever flips" status every
+   other order-placement piece carries. `bot.main` (PID 88788, replacing
+   the process running since 9/13) restarted the same session to run
+   this code, smoke-tested clean with zero crashes. Also covers
+   unwinding the still-open leg when a game is postponed (see
+   `mlb_resolution` replay-window tail risk) — same treatment, no
+   separate code path needed since a postponement-driven naked position
+   looks identical to any other row in this table.
+10. **More MLB markets — DONE (2026-09-11).** All three MLB market families
+    (moneyline, totals, spread) now built end-to-end — ingest, resolution
+    review (against Kalshi's official contract-terms PDFs, not just live
+    API text), matcher, fee/arb math, polling loop, real-time streaming,
+    252 tests, each layer verified against live data before moving to the
+    next. Totals: best net edge -2.3¢ across every matched line, zero
+    positive. Spread: best net edge +0.55¢ across 59 matched lines,
+    essentially break-even. Both confirm the same pre-game conclusion
+    moneyline already showed — now true for all three market types, not a
+    moneyline-specific quirk. Spread needed one extra decoding step totals
+    didn't: Polymarket US ties both spread directions to one anchor team
+    via `pos`/`neg` naming that reads backwards from what the name
+    suggests (a market labeled with team X's `pos` line actually settles
+    on the OTHER team covering) — solved by parsing the market's literal
+    settlement `description` text directly instead of trusting the slug,
+    then matching the decoded team against the market's physical sides to
+    find which one to price (see the Spread architecture bullet above).
+    Wired into `bot/main.py`'s polling loop AND `bot/live_detector.py`'s
+    real-time streaming (both 2026-09-11) — monitor only in both, never
+    executed (see those architecture bullets for why). The staged order
+    moneyline itself followed is now complete for all three: ingest/match/
+    math live -> polling loop -> streaming. Only order placement (step 8)
+    remains un-built, and that's deliberately gated on real evidence of an
+    edge, which none of the three market types have shown yet.
+11. **First 5 innings (F5) — a fourth MLB market window — DONE, full
+    stack (2026-09-11).** Same three shapes again (winner/spread/total),
+    scoped to the first 5 innings — see the F5 architecture bullet above
+    for the full writeup, including the new 3-way (away/home/tie) shape F5
+    winner needed and the real `_KALSHI_EVENT_RE` digit bug this build
+    caught and fixed (silently broke the ticker-date cross-check for any
+    `KXMLBF5*` series). Wired into `bot/main.py`'s polling loop AND
+    `bot/live_detector.py`'s real-time streaming the same day, monitor
+    only in both (same reasoning as totals/spread). 323 tests. Pre-game
+    live check: all three F5 windows land in the same place as their
+    full-game counterparts (near break-even, the two apparent positive
+    edges seen live were both flagged venue DISAGREEMENT, not clean).
+    All SIX MLB market families (moneyline, totals, spread, F5 winner, F5
+    total, F5 spread) are now built through every layer this project has,
+    end to end. Only order placement (step 8) remains, still deliberately
+    gated on real edge evidence none of the six have shown yet.
+12. **Team total and extra innings — a fifth and sixth MLB market,
+    ingest/match/math/test layer DONE (2026-09-12).** Michael: "expand to
+    more market in mlb then branch out to nfl." See the architecture
+    bullet above for the full writeup, including the real "PM says two
+    days, not two weeks" resolution-rules surprise this build found and
+    confirmed live (not assumed) across every open extras market. 367
+    tests. NOT yet wired into `bot/main.py`'s polling loop or
+    `bot/live_detector.py`'s streaming — same next step every other
+    family went through: prove this layer live first (done), then wire
+    in. EIGHT MLB market families now exist at the ingest/match/math
+    layer; six of the eight (all but these two) are also wired through
+    the polling loop and real-time streaming.
+13. **College football (CFB) — a second SPORT, ingest/match/resolution/
+    math/test layer DONE (2026-09-12).** Michael: "lets do college
+    football and set all these up" — substituted for the NFL branch-out
+    mentioned in step 12 (noted, not blocked: the project's real gate is
+    proving in-game edge exists, which building more markets doesn't
+    satisfy — see the "Not a numbered step" note below, now also true of
+    CFB). See the architecture bullet above for the full writeup: the
+    name-based `bot/cfb_teams.py` resolver (built differently from
+    `bot/mlb_teams.py` on purpose — 260+ schools vs MLB's 30 makes a
+    hand-typed roster the wrong tool), the `_event_team_names()` bridge
+    for market families with no team-tagged physical side, the mascot-
+    vs-school-name description convention split, the `KXNCAAFOT` ladder
+    shape, and FOUR real bugs this build caught and fixed by testing
+    cross-venue `match_key` agreement and running against live data
+    rather than trusting an ingest-only smoke test (two of them both in
+    spread's covering-team decode — first the wrong marketSide field,
+    then discovering the description names the team by mascot OR school
+    name unpredictably). Five market families (moneyline, spread, total,
+    team total, overtime). 439 tests. Live-verified: 301+117 moneylines,
+    1882+1858 totals -> 674 matched pairs, 2201+3536 spreads -> 1,281
+    matched pairs, 1225+667 team totals -> 167 matched pairs, 79+68
+    overtimes -> 52 matched pairs — all with zero non-benign rejects.
+    At the time this step was written, not yet wired into `bot/main.py`'s
+    polling loop or `bot/live_detector.py`'s streaming — see step 14,
+    which did that wiring the next day.
+14. **CFB wired into the live path; NFL built ingest-through-arb-math —
+    both 2026-09-13.** Michael: "lets now do the nfl and finish up cfb".
+    CFB half: `bot/main.py`'s `_poll_cfb_*` functions and five new
+    SEPARATE `db.py` tables (`cfb_*_evals`), `bot/live_detector.py`'s
+    `LiveCfb*` classes joining the SAME shared MLB dispatch maps/socket
+    pair (eleven market families on one pair of sockets now) — see the
+    CFB architecture bullet above for the full wiring writeup, including
+    the live smoke test's off-hours 0-Polymarket-US-CFB-matches result
+    (expected, not a bug - PM CFB markets populate later than Kalshi's,
+    same pattern already seen for MLB). NFL half: same ingest -> match ->
+    math build CFB went through a day earlier, same 5-family shape,
+    landing with ZERO bugs needed on the first live pass (a sign the
+    accumulated MLB/CFB pattern knowledge is paying off) - but still
+    surfacing genuinely new things checking live data first caught: a
+    real team-name design mistake (a "match mascots only" first draft
+    broke immediately on Kalshi's bare-city-name convention, rewritten
+    before it reached a test file), the tie-handling resolution clause,
+    and NFL overtime's simpler single-yes/no shape vs CFB's ladder. See
+    the NFL architecture bullet above for the complete writeup. 526 tests
+    total. At the time this step was written, NFL was not yet wired into
+    either live path - see step 15, which did that the same day.
+15. **NFL wired into the live path — 2026-09-13.** Michael: "lets build
+    the next step", immediately following step 14's NFL build - the
+    natural next stage, mirroring exactly what step 14 had just done for
+    CFB. `bot/main.py`'s `_poll_nfl_*` functions, five new SEPARATE
+    `db.py` tables (`nfl_overtime_evals` has no `line` column, unlike
+    CFB's), `bot/live_detector.py`'s `LiveNfl*` classes joining the same
+    shared MLB/CFB dispatch maps and socket pair (sixteen market families
+    on one pair of sockets now). Live smoke-tested, zero crashes - and
+    this same smoke test immediately caught TWO real bugs in
+    `bot/nfl_resolution.py` that unit tests had missed (wrong postpone-
+    clause expectations for three families, plus a second live wording
+    variant on top of that); see the NFL architecture bullet above for
+    the full writeup. Both fixed and re-verified against every open
+    Kalshi market in all five families, not a sample. 543 tests total.
+    All three sports (MLB, CFB, NFL) are now fully wired
+    through ingest, matching, fee/arb math, the polling loop, AND
+    real-time streaming - only order placement (step 8) remains
+    unbuilt anywhere, still deliberately gated on real edge evidence none
+    of the sixteen market families across three sports have shown yet.
+16. **NFL 1st Half — a fourth NFL market WINDOW, ingest/match/resolution/
+    math/test layer AND polling-loop wiring DONE (2026-09-13).** Michael:
+    "can you expand nfl to more markets." See the NFL 1st Half
+    architecture bullet above for the full writeup: the real
+    `football_team_first_half_total` naming trap caught by reading live
+    market objects before writing any code (it's team-scoped, not the
+    combined-total analogue its name suggests - Kalshi's own combined
+    KXNFL1HTOTAL is deliberately left unmatched, not a gap), the 3-way
+    (away/home/tie) winner shape with a generic shared Polymarket US
+    description (simpler resolution check than MLB's F5 winner, which
+    needs outcome branching), and confirmation that quarter-scoped series
+    and 2nd half exist live but were deliberately not built this pass.
+    59 new tests (602 total). Live-verified 2026-09-13 against a real
+    Sunday NFL slate mid-game: winner 18+18 -> 18 matched, spread
+    99+200 -> 99 matched, team total 409+109 -> 65 matched, zero
+    non-benign rejects anywhere. Wired into `bot/main.py`'s polling loop
+    the same day (three new `_poll_nfl_first_half_*` functions, three new
+    SEPARATE `db.py` tables) and smoke-tested end to end with zero
+    crashes. Wired into `bot/live_detector.py`'s real-time streaming the
+    same day too — see step 18. No arb-edge conclusion drawn for this
+    window yet.
+17. **NFL Quarters (1st-4th) and 2nd Half, plus a correction to 1st
+    Half's combined total — 2026-09-13.** Michael: "can you add more
+    market to the nfl", offered a scope choice and picked the full
+    "2nd Half + all 4 quarters" build over the smaller "2nd Half only"
+    option. Corrected a real gap found while researching this step: the
+    1st Half combined total (`KXNFL1HTOTAL`) DOES have a Polymarket US
+    counterpart after all (`football_game_first_half_total`) - the
+    earlier "no counterpart" conclusion in step 16 was a live snapshot
+    that hadn't populated that market type yet, not a real absence; now
+    fixed and live-verified. See the two architecture bullets above for
+    the complete writeup, including the deliberate one-time exception to
+    this codebase's "duplicate, don't abstract" style: five periods
+    sharing confirmed-uniform wording (modulo an explicit, fully-
+    enumerated substitution table) are handled by ONE parametrized
+    module (`bot/nfl_periods.py`) instead of five more hand-written
+    families, with matching one-time exceptions in `bot/db.py` (three
+    shared, period-columned tables instead of fifteen) and
+    `bot/main.py` (a loop instead of fifteen named poll functions).
+    128 new tests, parametrized across all five periods so a wording
+    regression in any one period fails that period specifically, not
+    silently passing because a different period happened to be checked.
+    Live-verified 2026-09-13 against a real Sunday NFL slate mid-game:
+    435 real matched markets across the fifteen new period families plus
+    5 more for the corrected 1st-half total, zero non-benign rejects,
+    zero match-rejects, zero resolution-check false positives anywhere -
+    the parametrized design's first live pass came back completely
+    clean, no bugs needed fixing (unlike CFB's two spread bugs or NFL's
+    own two full-game resolution bugs), attributed to front-loading
+    verification of every period's exact wording before writing the
+    parametrized regexes rather than writing one period and assuming the
+    rest matched. Wired into `bot/main.py`'s polling loop the same day
+    and smoke-tested end to end (one real `poll_once()` cycle covering
+    the full MLB+CFB+NFL pipeline, zero crashes). Wired into
+    `bot/live_detector.py`'s real-time streaming the same day too — see
+    step 18. NFL now has ten market windows total (full game, 1st Half,
+    and five period windows) across up to four shapes each; no arb-edge
+    conclusion drawn for any of them yet.
+18. **Closed a real detection-coverage gap: NFL 1st Half and NFL
+    Quarters/2nd Half wired into `bot/live_detector.py`'s real-time
+    streaming — 2026-09-13**, prompted by Michael noticing PickTheOdds
+    occasionally shows a Kalshi/Polymarket gap sizeable and long-lived
+    enough to execute BY HAND, evidence this bot's own tooling was
+    missing real opportunities. Root cause: `bot/main.py`'s REST polling
+    loop had grown to a ~2-minute full cycle across ~35 market families
+    (confirmed from live log timestamps), while `bot/live_detector.py`'s
+    fast WebSocket path covered only MLB's 6 + CFB's 5 + NFL full-game's
+    5 = 16 families (CFB and NFL full-game were wired earlier the same
+    day, per step 14) — NFL 1st Half (4) and NFL's nine period families
+    had zero real-time coverage at all, so any window shorter than
+    ~2 minutes in one of those thirteen families could open and close
+    invisibly. See the
+    NFL Quarters/2nd Half architecture bullet's "REAL COVERAGE GAP FOUND
+    AND FIXED" note for the full writeup — new `LiveNflFirstHalfWinner`/
+    `LiveNflFirstHalfSpread`/`LiveNflFirstHalfTotal`/
+    `LiveNflFirstHalfTeamTotal` and `LivePeriodWinner`/`LivePeriodSpread`/
+    `LivePeriodTotal` (the last three parametrized over `period`,
+    mirroring `bot/nfl_periods.py`'s own one-module-not-five discipline)
+    now join the same shared dispatch maps and one pair of WebSocket
+    connections every earlier family already used. All 35 market
+    families across three sports now have real-time coverage. 897 tests
+    total (62 new). Live-smoke-tested: a real `_ingest_all()` run against
+    live off-hours data built every new class at nonzero real size (and,
+    as a side effect, also confirmed for the first time that CFB's own
+    `Live*` classes — wired earlier per step 14 but never yet checked
+    against a populated dispatch — build at nonzero real size too, see
+    the CFB architecture bullet), and `run()` reached the point of
+    opening both WebSocket connections cleanly before failing on a
+    missing Kalshi credential in this sandboxed dev environment (not a
+    code bug). **This closes a detection-coverage gap, not an edge
+    claim** — no arb-edge conclusion changes for any of these families;
+    the point is that if an edge exists in one of them, this codebase can
+    now actually see it happen instead of missing it between polls.
+
+19. **Tennis (ATP + WTA) — a FOURTH SPORT, built through every layer in
+    ONE pass — 2026-09-14.** Michael: "can we expand it into tennis now
+    since all the other markets are close... expand into all the tennis
+    market and double check with all the fix and stuff." See the tennis
+    architecture bullet above for the complete writeup: the new
+    first+last player-name resolver design, the confirmed WTA-vs-Kalshi
+    asymmetry (three families exist on Polymarket US but not Kalshi for
+    WTA), the surnames-only match-winner "vs" clause, the pos/neg spread
+    gotcha's fourth appearance, the new tournament-reschedule scheduling
+    quirk, and — most importantly — the confirmed match-winner
+    retirement-settlement mismatch that puts match winner under its OWN
+    standing monitor-only gate, separate from the usual "no edge proven
+    yet" gate. Six families (match winner, game total, game spread, set
+    winner, set spread, total sets), 66 new tests (963 total), wired into
+    BOTH `bot/main.py`'s polling loop AND `bot/live_detector.py`'s
+    real-time streaming in the SAME cycle it was built — deliberately not
+    deferring the streaming wire-in this time, applying the lesson from
+    step 18's coverage-gap discovery. Live-verified against real
+    currently-open WTA matches (11 match / 4 game-total / 22 set-winner
+    matched pairs, zero non-benign rejects); ATP was genuinely off-cycle
+    (0 open Kalshi matches) at verification time, not a bug. Extensive
+    live testing during this build tripped Polymarket US's Cloudflare
+    rate limit partway through and it had not cleared by session end, so
+    a full price-level re-check across all six families is still owed
+    once it clears — the ingest/match/decode LOGIC is already confirmed
+    correct against real bid/ask data from before the ban hit. No arb-edge
+    conclusion drawn for tennis yet, same standing gate as CFB/NFL.
+
+20. **Found and fixed a real, project-wide bug: stale per-venue
+    ingest-time flags never got cleared — 2026-09-14.** Michael, looking
+    at a tennis window flagged for 90+ minutes straight on an unmoving
+    price: "i still think that tennis flagged one has bugs... double
+    check the codes... there is definitely edges that are excuatable."
+    He was right, and it wasn't tennis-specific. See the `bot/live_
+    detector.py` architecture bullet above for the full writeup:
+    `update_kalshi()`/`update_polymarket()` refresh `.sides[...].ask`
+    live but never touch `.flags`, so an ingest-time "no live ask
+    quoted" note (common when the first poll catches a side with no
+    price yet, e.g. during Polymarket US rate-limiting) got re-surfaced
+    by every sport's `*_flags()` function FOREVER, even long after a
+    real price arrived - stapled onto an otherwise-correct, fresh
+    DISAGREEMENT flag. Fixed identically across `mlb_matcher.py`,
+    `cfb_matcher.py`, `nfl_matcher.py`, `nfl_periods.py`, and
+    `tennis_matcher.py` via `_fresh_venue_notes()`, which drops a
+    "no ask" note the moment the record's current price proves it false.
+    988 tests. Re-scoring the full 2026-09-13 tennis run against the fix
+    found the true clean-window count was 331, not the 14 originally
+    reported - 317 windows had been flagged SOLELY by this stale note,
+    including real multi-minute, thousands-of-contracts-deep cases the
+    buggy read never surfaced. This strengthens but does not settle the
+    "is there a catchable edge" question from step 18 - the next live
+    run with this fix in place is what actually answers it.
+
+Not a numbered step, but noted: NFL was built (step 14) ahead of the
+"prove in-game edge exists" gate the same way CFB was (step 13) - at
+Michael's explicit request, not because the gate was satisfied. Treat
+NFL's pre-game edge as absent until shown otherwise, exactly like MLB's
+settled pre-game result and CFB's still-open question. The same is true
+of tennis (step 19), built at Michael's request the same way.
+
+## Realistic expectations (important — don't let optimism creep back in)
+
+**This section describes the CROSS-VENUE ARB strategy specifically (the
+Kalshi-vs-Polymarket US hedged-pair strategy this whole file starts
+with) — it does NOT describe the +EV sharp-book comparison strategy
+below.** Michael corrected this scoping directly (2026-09-14): the two
+strategies have different, independently-assessed ceilings, and treating
+this section's caution as if it covered both was wrong.
+
+Research pulled during this project's planning consistently shows, FOR
+ARB: small edges (roughly 1-5% pre-fee), thin liquidity (many
+opportunities cap out around one executable contract), and short windows
+(a rigorous NBA study found single-market arb episodes lasting a median
+of 3.6 seconds, faster than the researchers' own data pipeline could
+reliably poll). Big trading firms mostly ignore this space specifically
+because the liquidity is too shallow to be worth their infrastructure —
+which also caps what a solo project can realistically earn from ARB.
+Treat cross-venue arb as a learning project with modest, uncertain
+upside (plausibly zero to a few hundred dollars a month if it works),
+not a path to significant income. Push back if a plan for THIS strategy
+implicitly assumes otherwise.
+
+**The +EV strategy's ceiling is a separate, higher assessment — grounded
+in Michael's own real results, not speculation.** Michael already earns
+real money running PickTheOdds (his existing manual/semi-manual
+sharp-book-comparison operation) — direct, lived proof that the
+underlying edge the `bot/ev_*` subsystem below is trying to automate is
+real and profitable for him personally, not a hypothetical this project
+is testing from zero. When discussing money or effort tradeoffs on the
++EV side specifically (a sharp-data subscription like SportsGameOdds
+Pro, engineering time, which books to prioritize), treat the high-ceiling
+framing as the credible one, not this section's arb-specific caution.
+This does NOT relax the engineering discipline the rest of this file
+holds every strategy to — the +EV pipeline still needs to prove out
+against real data (see that section's own "no +EV edge conclusion exists
+yet" status) before any of it is trusted or executed for real; it only
+means the a-priori ceiling assumption going in is high, not modest.
+
+## +EV sharp-book comparison — a SECOND, DIFFERENT strategy, added 2026-09-13
+
+Michael: "lets focus on positve ev trading only... compare the odds of
+kalshi and polymarket with sharp sportsbook such as pinnacle, circa, and
+these sharp books" — the OddsJam/PickTheOdds model, run against NFL + CFB
+(both already have full ingest/match code here). **This is a
+fundamentally different risk shape from every strategy above**: cross-
+venue arb is a hedged, locked profit if both legs fill; a +EV bet is a
+SINGLE, UNHEDGED position that wins or loses on that one game — a
+statistical edge that only pays off over many bets, the same shape as a
+casino's edge, not "wins no matter what." Built detection/monitoring only,
+same staged discipline as everything above — no order placement.
+
+**The "just use Pinnacle" plan didn't survive contact with real data,
+twice.** First: every provider researched (SportsGameOdds, OddsPapi, The
+Odds API) either doesn't confirm Pinnacle on a free tier or gates it
+behind a paid one — confirmed live: SportsGameOdds' free "Amateur" tier
+400s on `bookmakerID=pinnacle`/`circa`/`betonline` ("unavailable at your
+current subscription tier"); real Pinnacle access there needs the
+$299/mo Pro tier. Second, more fundamental: Michael's own experience
+running PickTheOdds (a combination of Pinnacle + Circa + BetOnline +
+Bookmaker) is that Pinnacle ALONE isn't reliable enough as the sole sharp
+reference, and which book is sharpest likely varies by market type (e.g.
+a book might be sharp on moneyline but soft on player props) — so the
+design target was never "trust one book," it's "empirically determine
+which book(s) to trust, per market type."
+
+- **`bot/devig.py`** — the no-vig fair-probability math everything else
+  here depends on (this subsystem's analogue of the core-risk section: a
+  wrong devig silently produces a false +EV signal the same way a bad
+  team-match silently produces a false arb). `american_to_implied_prob()`
+  converts one side's American odds to its own vig-included probability
+  (rejects anything not a real American price — 0, or strictly between
+  -100/+100). `devig_market()` takes a market's full odds (2-way or N-way)
+  and proportionally rescales every side's implied probability to sum to
+  exactly 1.0 — the standard baseline method (not Shin's/power devigging,
+  which correct for a longshot bias but aren't needed for the near-even
+  moneyline/spread/total markets this project targets). Returns `None`
+  rather than guessing on any malformed/missing side. Adversarially
+  tested: symmetric vig devigs to exactly 50/50, three-way markets sum to
+  1.0, one bad price taints the WHOLE market rather than silently
+  devigging the other side against garbage.
+
+- **`bot/book_backtest.py`** — before trusting ANY book as "sharp," this
+  measures each one's own CALIBRATION empirically: for each (book, market
+  type), de-vig its pre-game price into a probability, bucket by that
+  probability across many completed games, and score the gap to the
+  REALIZED outcome frequency with a Brier score (mean squared error vs.
+  the 0/1 outcome — lower = better calibrated). This is the standard
+  closing-line-value method bettors already use to validate a line
+  source, run here per market type since sharpness isn't assumed uniform
+  across moneyline/spread/total. `python -m bot.book_backtest` pulls
+  completed NFL+CFB games from SportsGameOdds and ranks the free tier's 9
+  retail books (DraftKings/FanDuel/Caesars/BetMGM/ESPN Bet/Bovada/
+  WilliamHill/Unibet/PointsBet — Pinnacle/Circa/BetOnline are NOT in this
+  ranking, they're tier-gated). First real run (317 completed games,
+  mostly CFB): Unibet came out best-calibrated on moneyline (0.021) and
+  spread (0.182); BetMGM best on total (0.214) — explicitly flagged as
+  illustrative, not conclusive: CFB blowouts inflate apparent calibration
+  (easy to predict, not evidence of sharpness), and several cells have
+  thin samples (n=18-34). Re-run as more games complete; this is a
+  standing tool, not a one-time verdict.
+
+- **`bot/sharp_odds_client.py`** — thin read-only wrapper around the
+  SportsGameOdds v2 REST API (`https://api.sportsgameodds.com/v2`, auth
+  via `x-api-key` header). Confirmed live: free tier is rate-limited to
+  10 req/min (tripped a real 429 pulling NFL+CFB back to back) — `_get()`
+  paces every request to `MIN_REQUEST_INTERVAL_S` (6.5s) and retries once
+  on a 429 with backoff. CFB's leagueID is `"NCAAF"`, not `"CFB"` —
+  confirmed live (both other guesses 400'd). Every odds entry can carry a
+  `fairOdds` field: SportsGameOdds' OWN de-vigged consensus (confirmed
+  live to genuinely sum to 1.0), described in their docs as a regression/
+  consensus across their book panel, NOT literally "Pinnacle's number" —
+  this project does NOT use that field, building its own consensus
+  instead (see sharp_ingest.py) for full auditability of which books fed
+  it. Historical per-bookmaker odds (`byBookmaker`) are populated for
+  RECENT completed games but come back EMPTY for games from previous
+  seasons — confirmed by comparing a Sept 2026 game against a Feb 2024
+  one; the backtest's usable sample only grows as this project keeps
+  polling week to week, there's no deep history to backfill from on this
+  tier.
+
+- **`bot/sharp_ingest.py`** — normalizes SportsGameOdds' raw odds into
+  `NormalizedSharpGame`/`NormalizedSharpTotal`/`NormalizedSharpSpread`,
+  deliberately parallel to `nfl_ingest.py`/`cfb_ingest.py`'s own
+  `Normalized*` shapes (same `match_key`/`game_key` format strings,
+  literally imported and reused, not re-implemented) so a sharp record
+  joins against a Kalshi/Polymarket US record with a plain dict-key
+  lookup — see `bot/ev_matcher.py`. Team names resolved through the
+  EXISTING `nfl_teams.resolve()`/`cfb_teams.normalize_team()` (SportsGame-
+  Odds' `team.names.long` field confirmed live to be the same full "City
+  Mascot"/school-name form those resolvers already handle) — never a new
+  alias table. **`SHARP_BOOKS` is currently `sharp_odds_client.
+  FREE_TIER_BOOKS`** (the 9 free retail books) **— swap it for
+  `("pinnacle", "circa", "betonline")` the moment that subscription
+  exists; no other code in this module changes.** Builds its OWN
+  consensus rather than trusting SportsGameOdds' `fairOdds`: de-vigs EACH
+  available book's own quote independently via `bot/devig.py`, then
+  averages every book's fair probability into one consensus per outcome
+  (an unweighted mean for now — every per-book probability is KEPT in
+  `SharpQuote.per_book`, so upgrading to book_backtest-informed weights
+  later is a config/aggregation change, not a re-ingest).
+  **A real bug found running this against live data, before any test
+  existed**: different books can and do quote a DIFFERENT line under the
+  same spread oddID (a real NFL game showed 7 books agreeing on +7.5 and
+  Bovada alone at +8.5) — home's and away's lines are also OPPOSITE SIGNS
+  by design (+7.5/-7.5), so the first version's single shared
+  `reference_line` check silently zeroed out every book on whichever side
+  didn't match it, rejecting 100% of real spread markets (0 records from
+  242 candidate events). Fixed by keying `reference_lines` per outcome,
+  not one shared scalar; `test_spread_uses_the_correct_per_side_
+  reference_line` in `test_sharp_ingest.py` pins the regression. Live-
+  reverified after the fix: 460 NFL spread records (was 0), moneyline 242
+  records/0 rejects, total 230/12 benign no-common-line rejects. CFB has
+  a much higher benign-reject rate (thin book coverage on smaller
+  matchups, e.g. 58 moneyline records/77 rejects) — expected, not a bug.
+  Team_total and overtime are explicitly OUT of scope for this pass
+  (thinner, unproven sharp-book coverage) — add them later the same way
+  MLB's team_total/extras were added after the core three families were
+  solid.
+
+- **`bot/ev_matcher.py`** — ONE shared function, `match_against_sharp
+  (venue_records, sharp_records, venue, sport, family)`, called twice per
+  family (once with Kalshi's records, once with Polymarket US's) rather
+  than four near-duplicate matchers — generic join plumbing (group by
+  `match_key`, reject on ambiguity/team-set mismatch, same discipline
+  every venue-vs-venue matcher already uses), not a market-family rule,
+  so sharing it doesn't cross CLAUDE.md's line about keeping market
+  families independent. `sharp_flags()` (re-callable, same stale-flags-
+  safe pattern as `mlb_matcher.game_flags()`) flags a venue side missing
+  liquidity or a sharp consensus backed by fewer than
+  `config.MIN_SHARP_BOOKS_FOR_CONFIDENCE` (2) books.
+
+- **`bot/ev_scanner.py`** — the +EV analogue of `arb_scanner.py`.
+  `compute_edge(ask, fair_prob, fee_coef) = fair_prob - ask -
+  fee_coef*ask*(1-ask)` — the exact one-leg analogue of arb_scanner's
+  `net_edge = 1 - combined - fees`, reusing the SAME quadratic fee
+  coefficients already verified for Kalshi/Polymarket US NFL/CFB.
+  `check_ev_opportunities()`/`best_ev_opportunity()` mirror `arb_scanner`'s
+  `check_matched_game()`/`best_combo()` shape exactly (ignore `.flags` on
+  purpose — the caller decides loggable-only vs actionable).
+
+- **`bot/ev_main.py`** — the +EV polling loop, run as its OWN SEPARATE
+  PROCESS from `bot/main.py` (`python -m bot.ev_main`), the same reasoning
+  `bot/live_detector.py` already established for running alongside
+  `bot/main.py` instead of inside it: SportsGameOdds' free-tier 10 req/min
+  limit is fundamentally incompatible with `main.py`'s ~15s Kalshi/
+  Polymarket cycle (one full NFL+CFB ingest already takes minutes to stay
+  under it) — `config.EV_POLL_INTERVAL_SECONDS` defaults to 300s, its own
+  cadence. Each cycle: ingest venue records (reusing the SAME production
+  `nfl_ingest.py`/`cfb_ingest.py` the arb path uses), ingest the sharp
+  consensus, match each venue independently against it, score every side,
+  log an eval row every cycle (`ev_db.py`'s `<sport>_<family>_ev_evals`
+  tables, own tables per family, same reasoning as every other market-
+  family addition — the `opportunities` table's two-leg-shaped columns
+  don't fit a single-venue-vs-reference row) plus an `ev_opportunities`
+  row for anything clearing `config.MIN_EV_EDGE`. Monitor only.
+
+- **`bot/ev_executor.py`** — the single-leg analogue of `bot/executor.py`,
+  built on Michael's explicit direction (2026-09-13) to build the FULL
+  pipeline (recheck → confirm edge still clears threshold → DRY_RUN
+  simulate) but stop short of the real order-placement HTTP calls, given
+  the +EV strategy is even earlier-stage than arb was when THAT call got
+  made (still free-tier retail-book consensus, no Pinnacle/Circa/
+  BetOnline yet, one day of backtest data). `_place_kalshi_order`/
+  `_place_polymarket_order` are REUSED from `bot/executor.py`, not
+  duplicated — exactly ONE place in this codebase ever gets real order
+  placement wired up. `_refetch_venue_record()` re-runs the SAME
+  production ingest function (not a bespoke second "get one fresh price"
+  path) so the recheck reuses already-tested decode logic — spread's
+  `cover_is_long` backwards-reading gotcha included — instead of
+  re-deriving it a second time. A filled +EV order records an OPEN
+  position (`position_closed=False`), never a fabricated instant PnL —
+  unlike arb's two-leg fill, this is an unhedged bet that only resolves
+  when the game ends.
+
+**Status**: ingest → match → scan → executor-scaffolding built and
+tested (679 tests as of this write-up; 807 after the NFL quarters/2nd-
+half work landed the same day — see the arb-side "Known gaps" step 17),
+verified against live data at every layer.
+NOT yet run for a real accumulation period — no +EV edge conclusion
+exists yet, same "prove it live before trusting it" gate every other
+strategy here was held to. Next: let `bot/ev_main.py` run, review real
+`ev_evals` data, and separately decide on Pinnacle/Circa/BetOnline access
+(SportsGameOdds Pro $299/mo confirmed to include them; Owls Insight
+claims BetOnline/Bovada/Circa but its pricing page blocks automated
+fetches — check `owlsinsight.com/pricing` directly) once the free-tier
+consensus has proven the pipeline is worth paying for.
+
+**A real, hard finding from trying to actually run this (2026-09-13)**:
+the free "Amateur" tier's binding limit ISN'T its advertised 10 req/min
+rate (confirmed via the real `GET /account/usage/` endpoint — that
+counter sat at 0 the whole time we were blocked) — it's a
+**2,500-objects-per-MONTH cap**, and one day of building + testing this
+subsystem burned through it (hit 2,507). A persistent 429 that never
+clears even after 10 minutes of isolated, spaced-out single requests is
+the tell that it's this monthly cap, not the per-minute one — check
+`/account/usage/` directly (`rateLimits.per-month.current-entities` vs
+`max-entities`) rather than assuming which limit is actually binding.
+Added `bot/sharp_odds_client.py`'s `CircuitOpen`/`CIRCUIT_COOLDOWN_S`
+circuit breaker after watching a real run pay a ~60s futile retry cost
+independently for each of 6 market families against a wall already known
+to be up — one confirmed failure now short-circuits every subsequent
+call for 90s instead of each one retrying blind.
+
+- **`bot/ev_live.py`** — the in-game counterpart to `bot/ev_main.py`, the
+  same relationship `bot/live_detector.py` has to `bot/main.py`. Kalshi
+  and Polymarket US ride the REAL WebSocket streams (`bot/kalshi_ws.py` /
+  `bot/polymarket_ws.py`, reused exactly as `live_detector.py` uses
+  them — no new streaming code). The sharp-book side has NO WebSocket at
+  all (SportsGameOdds is REST-only), so it refreshes on its own periodic
+  cadence (`config.EV_LIVE_SHARP_REFRESH_SECONDS`, default 60s) instead —
+  a genuinely different design from every `Live*` class in
+  `live_detector.py`, all of which wire both their venues live. **A key
+  design difference, not a simplification**: `live_detector.py`'s
+  `Live*` classes always wrap BOTH venues (an arb pair needs both legs);
+  `LiveEvGame`/`LiveEvTotal`/`LiveEvSpread` each wrap exactly ONE
+  `bot.ev_matcher.MatchedVsSharp` — a +EV bet is a single unhedged
+  position, so `kalshi_away_ticker`/`kalshi_home_ticker`/`pm_slug` all
+  return `None` for whichever venue ISN'T `.matched.venue`, and
+  `run()`'s dispatch maps only register the one that applies. Spread's
+  `cover_is_long` decode is read from the already-decoded field, exactly
+  like `live_detector.py`'s `LiveSpread`/`LiveNflSpread` — never
+  re-derived. The window-tracking state machine
+  (`_recompute_ev_window`/`_open_ev_window`/`_close_ev_window`) is a
+  fresh implementation of `live_detector.py`'s already-proven
+  direction-change-reopens-the-window pattern (see that module's own
+  bullet for the real CIN@MIL bug this design avoids), not a reuse of
+  the literal functions, since the EV combo shape (`outcome`/`ask`/
+  `fair_prob`/`n_books`, single-leg) differs from arb's two-leg combo
+  shape those functions expect. **Real cost tradeoff, not a footnote**:
+  refreshing the sharp side every ~60s through even one 3-hour live game
+  can burn through a large fraction of the free tier's whole MONTHLY
+  budget (see the finding above) in one game night — this in-game path
+  is realistically a Pro-tier feature, and `EV_LIVE_SHARP_REFRESH_SECONDS`
+  should be set much longer than 60s if run on the free tier at all.
+  15 wiring tests (`test_ev_live.py`) cover each class's own
+  `update_kalshi`/`update_polymarket` (spread's `cover_is_long` in both
+  orientations) plus the new window state machine directly — NOT yet
+  live-verified end-to-end (blocked on the same monthly quota exhaustion
+  noted above), same "prove it once access is available" gate as
+  everything else un-run in this section. 833 tests total.
+
+**A real gap found during a "make sure everything is actually built and
+executable" verification pass (2026-09-13), not caught by the test suite
+passing or the modules importing cleanly**: `bot/ev_executor.py` had been
+built and fully tested, but nothing in `bot/ev_main.py`'s polling loop
+ever actually CALLED it — every qualifying +EV opportunity was logged and
+scored but never handed to the executor, so the DRY_RUN-simulated
+"automation" Michael explicitly asked for was dead code, reachable only
+by importing and calling it manually. Fixed: `ev_main.py`'s
+`_process_matched()` now calls `ev_executor.execute_ev_opportunity()` for
+every opportunity that clears `MIN_EV_EDGE`, the same "hand it to the
+executor, let the executor decide" pattern `bot/main.py`'s
+`_process_matched_game()` already uses for arb — `RiskManager()` is now
+instantiated in `ev_main.main()` and threaded through `poll_once()` ->
+`_poll_family()` -> `_process_matched()`, matching arb's threading
+exactly. Wiring this in surfaced a circular import (`ev_main` needs
+`ev_executor`, `ev_executor` needed `ev_main`'s `_VENUE_INGEST`) —
+resolved by extracting the shared `VENUE_INGEST`/`SHARP_INGEST`/
+`LOG_EVAL` dispatch tables into a new `bot/ev_registry.py` that
+`ev_main.py`, `ev_executor.py`, and `ev_live.py` all import from instead
+of each other. Caught by `test_ev_main.py`'s
+`test_process_matched_calls_the_executor_for_a_qualifying_opportunity` —
+a wiring-level test written specifically because "imports cleanly" and
+"tests pass" both stayed green the entire time this gap existed; only an
+explicit "does the loop actually call the thing" assertion would have
+caught it.
+
+**Split into TWO SEPARATE builds, 2026-09-13** (Michael: "lets seperate
+two build. one build is live ingame only bots that detects whcih game is
+actually in game through kalshi/polyamrket to only allow these game to
+ask polling. another is just pregame that does everything"). Prompted by
+a real, grounded finding: even SportsGameOdds Pro is REST-polling only
+(confirmed via their own docs — genuine push streaming exists, via
+Pusher protocol with an `events:live` feed, but it's gated to their
+custom-priced "AllStar" tier, not Pro), so a single combined pre-game +
+in-game design was always going to waste most of its request budget
+re-sweeping the full NFL+CFB league on every cycle even though only a
+handful of games are ever actually live at once.
+
+- **`bot/ev_liveness.py`** (new) — the shared "is this real-world game
+  currently in progress" signal both builds key off of. Trusts
+  Polymarket's OWN live period/state signal (already captured on every
+  Polymarket Normalized* record) when available; Kalshi's records never
+  populate this field at all, so a Kalshi-venue match always falls
+  through to a scheduled-kickoff + typical-game-duration time window —
+  by design, not a gap, since Kalshi structurally has no equivalent
+  signal to read. Polymarket's own API has shown real, repeated
+  degradation this session (429s), so its signal is never trusted as the
+  ONLY path — the time-window fallback means a game is never invisible
+  to both builds just because Polymarket's feed is having a bad day.
+
+- **`bot/ev_main.py` (pre-game build)** — unchanged in scope (still
+  sweeps the whole NFL+CFB league every `EV_POLL_INTERVAL_SECONDS`), but
+  `_process_matched()` now checks `ev_liveness.is_live()` FIRST and, if
+  true, skips logging/scoring/executing for that game entirely — just a
+  one-line handoff note. No eval row is written for a live game in this
+  build's tables from that point on; `bot/ev_live.py` owns it from there.
+
+- **`bot/ev_live.py` (in-game build) — fully redesigned, not just
+  renamed.** The old single-cadence design swept the ENTIRE league's
+  sharp data every refresh regardless of how many games were actually
+  live (wasteful, and the whole reason this split was requested). The
+  new design: an outer loop rebuilds the live-game roster every
+  `config.EV_LIVE_RESCAN_SECONDS` (a full sweep + `ev_liveness.is_live()`
+  filter — still needed periodically, since detecting a NEWLY-live game
+  needs fresh league-wide Kalshi/Polymarket data, which a targeted query
+  can't provide on its own), then for the games actually confirmed live,
+  runs Kalshi/Polymarket WebSocket streams (unchanged, still instant) PLUS
+  a MUCH faster, TARGETED sharp refresh
+  (`config.EV_LIVE_SHARP_REFRESH_SECONDS`, now defaulting to 20s instead
+  of 60s) that polls SportsGameOdds for ONLY those specific games via
+  `sharp_odds_client.get_events_by_ids()` — one event object bundles a
+  game's moneyline/spread/total together, so ONE cheap request per cycle
+  refreshes every family for every live game at once, not a per-family
+  league sweep. Each rescan tears down and rebuilds the WebSocket
+  subscriptions with the fresh roster (`kalshi_stream.stop()` +
+  cancelling the PM stream's task) — a brief reconnect gap is an accepted
+  tradeoff for the much simpler engineering of "restart with a fresh
+  roster" over fine-grained dynamic subscription add/remove.
+  `bot/sharp_odds_client.py` gained `get_events_by_ids()` for this (the
+  `eventIDs` comma-separated query param — no leagueID needed, an
+  eventID is already globally unique).
+
+**Speed reality check, established BEFORE building this** (worth staying
+honest about, not just because the split was implemented): even this
+targeted design tops out at whatever `EV_LIVE_SHARP_REFRESH_SECONDS` is
+set to — realistically 10-20s sustained on Pro tier, based on measured
+~0.25s per request and the small number of requests a targeted eventIDs
+query needs. That is NOT fast enough to catch the ~3.6-second median
+arb-window lifespan this project's own research already flagged as
+typical in this space (see "Realistic expectations" below) — only
+SportsGameOdds' gated AllStar push tier (or PickTheOdds' own paid,
+company-scale infrastructure — their FREE tier is 15-60s, matching this
+project's estimate almost exactly; only their PAID tier claims "instant")
+could plausibly do that. This split makes the in-game path meaningfully
+cheaper and faster than the old design, and correctly scoped to just the
+games that matter — it does not, and was never going to, turn REST
+polling into genuine real-time push.
+
+56 new/changed tests across `test_ev_liveness.py` (new, 11 tests),
+`test_ev_main.py` (+1, the handoff), `test_ev_live.py` (+6, the new
+targeting layer: per-event re-normalization, dispatch-map venue
+isolation, and the liveness filter itself), `test_sharp_odds_client.py`
+(+2, `get_events_by_ids()`). 983 tests total. Not yet live-verified
+end-to-end (still blocked on the same monthly SportsGameOdds quota
+exhaustion noted above) — `_build_live_candidates()` was smoke-tested
+against real Kalshi/Polymarket data and degrades gracefully when the
+sharp side is unavailable, same bar every other piece here was held to.
+
+**Tennis added to the +EV path (match winner only) — 2026-09-14**
+(Michael: "can you add the tennis market too... so I can test it more
+often" — tennis matches happen far more often than NFL/CFB's weekly
+cadence, so this is about test FREQUENCY, not proving a new edge).
+**Built with an explicit exception to this project's own "verify against
+live data before trusting it" discipline, made deliberately, not by
+accident**: the SportsGameOdds account-wide monthly quota was already
+exhausted when this was requested (confirmed again live: still
+2,507/2,500, blocking even a bare `GET /leagues/` metadata call, not
+just `/events/`) — so there was no way to check tennis's real leagueID,
+oddID keys, or event-team-schema against a live payload. Michael chose
+"build it now anyway, verify later" over waiting, so this is flagged
+UNVERIFIED at every guessed point rather than presented as confirmed —
+see `sharp_odds_client.py`'s `LEAGUE_IDS` comment and
+`sharp_ingest.py`'s `normalize_sharp_tennis_match()` docstring for
+exactly what's a guess (the ATP/WTA leagueID strings, and reusing NFL/
+CFB's literal `points-away-game-ml-away`/`points-home-game-ml-home`
+oddID keys) vs. what's already proven (`bot/tennis_players.py`'s
+resolver and `bot/tennis_ingest.py`'s Kalshi/Polymarket US venue ingest
+are the SAME code already live-verified during the tennis arb build —
+only the NEW sharp-book comparison layer is unverified). Every guess is
+designed to fail CLOSED (a clean per-event reject, 0 records) rather
+than silently produce a wrong number if wrong — the same property CFB's
+first leagueID guess ("CFB", wrong on the first try before "NCAAF" was
+found) already had.
+
+Scoped to match winner only (Kalshi/Polymarket US's `game`-equivalent,
+tennis's anchor family) — total/spread aren't included this pass, the
+same staged-build discipline used everywhere else in this project
+(moneyline before totals/spread, over and over). ATP and WTA are kept as
+two separate `sport` strings (`"tennis_atp"`/`"tennis_wta"`) threaded
+through every dict in this subsystem, rather than adding a `tour`
+parameter to every function signature — matches how
+`bot/tennis_ingest.py` already bakes the tour into its own `match_key`
+format string, so this was the path of least new surface area, not a
+new design choice.
+
+**Two real, generic bugs found and fixed while wiring this in — both
+would have silently mispriced the Polymarket US side of ANY non-team
+sport added later, not just tennis, and neither was tennis-specific
+guesswork**: `bot/ev_matcher.py`'s `match_against_sharp()` and
+`bot/ev_live.py`'s `LiveEvGame.update_polymarket()` /
+`bot/ev_executor.py`'s `_polymarket_side_for_outcome()` all hard-assumed
+the NFL/CFB convention that the venue record's `.away`/`.home` fields
+exist and that Polymarket's "long" side is always `.away`. Tennis's
+`NormalizedMatch` has no home team at all (`.player_a`/`.player_b`,
+alphabetically sorted — see `bot/tennis_ingest.py`), so neither
+assumption holds. Fixed generically, not with a tennis-specific branch:
+`ev_matcher._away_home_date()` falls back from `.away`/`.home`/
+`.game_date` to `.player_a`/`.player_b`/`.match_date` via `getattr`
+(NFL/CFB records always take the first branch — zero behavior change
+there); `LiveEvGame.update_polymarket()` and
+`_polymarket_side_for_outcome()` both now read each `Side`'s own
+`price_source` field (already set to `"pmus_long_quote"`/
+`"pmus_short_quote"` at ingest time by every sport's Polymarket
+normalizer, confirmed by grepping `nfl_ingest.py`/`tennis_ingest.py`
+directly) instead of assuming `.away` is long — provably identical
+output for NFL/CFB (their away side's `price_source` is always
+`"pmus_long_quote"`), and now actually correct for tennis instead of
+silently swapping which player's ask feeds which physical side. Caught
+by reading the actual code paths a tennis match would traverse, not by
+running anything live (couldn't, given the quota block) — the same
+"trace it by hand before trusting it" step this project falls back to
+whenever live verification isn't available.
+
+`bot/db.py`: ONE shared `tennis_match_ev_evals` table (with a `sport`
+column) for both tours, matching `bot/nfl_periods.py`'s /
+`bot/tennis_ingest.py`'s own precedent for this kind of near-duplicate
+situation rather than two more copy-pasted tables.
+`bot/ev_registry.py`: `("tennis_atp"|"tennis_wta", "match")` entries in
+`VENUE_INGEST` (via `functools.partial(tennis_ingest.ingest_matches,
+tour)`, since that function needs the tour bound) and `LOG_EVAL`, plus a
+`"match"` entry in `SHARP_INGEST` — `bot/ev_main.py` and `bot/ev_live.py`
+needed ZERO changes to pick these up, since both already iterate
+`VENUE_INGEST` generically (the two-build split from the previous
+section was already written generically enough to extend without
+touching either loop). `bot/ev_scanner.py`: tennis fee-coefficient
+entries reusing the ALREADY-VERIFIED `KALSHI_TENNIS_FEE_COEF`/
+`POLYMARKET_TENNIS_FEE_COEF` constants from the tennis arb build (not
+re-derived). `bot/ev_liveness.py`: generous typical-duration fallbacks
+for both tours (ATP 4h to cover rare best-of-5 slam matches, WTA 3h),
+used only when Polymarket's own live-state signal is unavailable.
+
+26 new tests across `test_sharp_ingest.py` (hand-built fixtures matching
+the guessed shape — prove the plumbing, not the guess),
+`test_ev_matcher.py` (the `.player_a`/`.player_b` fallback, including a
+team-set-mismatch adversarial case through that same fallback),
+`test_ev_scanner.py` (fee-coefficient wiring for both tours/venues),
+`test_ev_executor.py` (`price_source`-based long/short lookup, including
+a deliberate trap where `.away` and the real long side disagree, to
+prove the fix isn't just coincidentally right), `test_ev_registry.py`
+(new — every `VENUE_INGEST` key has a matching `LOG_EVAL`/`SHARP_INGEST`
+entry, the same class of wiring gap the ev_executor incident above
+already found once), and `test_ev_live.py` (`"match"` resolves to
+`LiveEvGame` in `_LIVE_CLASS`). 1,006 tests total. Smoke-tested exactly
+the way every other addition here has been: one real `bot.ev_main.
+poll_once()` cycle covering the FULL registry including both tennis
+entries completed with zero crashes — Kalshi/Polymarket US tennis venue
+ingest genuinely ran (hit Polymarket's own pre-existing, unrelated 429s,
+not a new bug), SportsGameOdds' sharp side failed closed through the
+existing circuit breaker exactly as designed, and `tennis_match_ev_evals`
+was confirmed created in a real SQLite file. **What this smoke test does
+NOT prove**: whether any real tennis sharp data will actually ingest
+successfully once quota/Pro access returns — that's the one piece still
+gated on live access, flagged as such everywhere above, not glossed
+over.
+
+**SportsGameOdds Pro activated, `SHARP_BOOKS` swapped to the real sharp
+books, and every previously-UNVERIFIED tennis guess confirmed correct —
+2026-09-15.** Michael provided a new API key; confirmed live via
+`GET /account/usage/` before trusting it: `"tier":"pro"`, 300 req/min,
+**unlimited monthly objects** (the 2,500-object/month cap that blocked
+this whole session's testing is gone — that was a free-tier-only limit).
+`.env`'s `SPORTSGAMEODDS_API_KEY` updated. `bot/sharp_ingest.py`'s
+`SHARP_BOOKS` changed from `sharp_odds_client.FREE_TIER_BOOKS` to
+`("pinnacle", "circa", "betonline", "bookmakereu")` — confirmed live that
+`bookmakereu` is the real bookmakerID for Bookmaker.eu (found by listing
+every key under one real event's `byBookmaker` dict; SportsGameOdds' own
+docs don't enumerate every ID) — matching Michael's actual PickTheOdds
+book combination exactly, not a guess at which four to pick.
+
+**Every guess flagged UNVERIFIED when tennis was added the day before
+(2026-09-14, built without live access) turned out correct on the first
+real check, 2026-09-15**: `GET /leagues/?sportID=TENNIS` returned exactly
+`ATP`/`WTA` (the guessed leagueID strings); a real WTA event confirmed
+the `teams.away`/`teams.home` schema, `.names.long` real player names,
+and the `points-away-game-ml-away`/`points-home-game-ml-home` oddID keys
+all matched what `normalize_sharp_tennis_match()` already assumed.
+`python -m bot.sharp_ingest` run for real against live Pro data: NFL 17
+moneyline/18 total/30 spread records, CFB 51/56/106, tennis_wta 12 match
+records (tennis_atp: 0 — genuinely off-hours, confirmed by checking
+`GET /leagues/` returned real ATP/WTA league objects, just no open ATP
+events at that moment, the same "not every source has data at every
+hour" pattern already documented elsewhere in this project) — zero
+unresolved-name rejects anywhere. The reject counts look high at first
+glance (e.g. NFL moneyline 17 records / 221 rejects) — checked directly,
+not assumed benign: every sampled reject was a real game still 5-10+
+days out where NONE of the four required sharp books (pinnacle/circa/
+betonline/bookmakereu) had posted a line yet, only soft/regional books
+had — sharp books simply price closer to game time, a real and expected
+pattern, not a bug. Updated every "UNVERIFIED"-flagged docstring/comment
+in `sharp_odds_client.py` and `sharp_ingest.py` to reflect this.
+
+**One real regression this surfaced, caught by the full test suite, not
+missed**: `test_ev_live.py`'s `_sgo_event()` fixture had defaulted to
+`books=("draftkings", "fanduel")` — once `SHARP_BOOKS` no longer
+includes those, `_refresh_one_event_family()`'s calls into
+`normalize_sharp_*()` (which use the real `SHARP_BOOKS` default, not a
+test-injected list) started returning empty consensuses for every
+fixture-built event, failing 3 tests immediately. Fixed by changing the
+fixture's default books to `("pinnacle", "circa")`, matching the real
+set. A clean illustration of why this codebase runs the full suite after
+every change that touches shared config, not just the tests that look
+related.
+
+**Also updated, now that the real rate limit is known rather than
+assumed**: `sharp_odds_client.py`'s `MIN_REQUEST_INTERVAL_S` was paced
+to the free tier's 10 req/min (6.5s between requests) even though Pro's
+real limit — confirmed live via `/account/usage/` — is 300 req/min;
+paced down to 0.2s/request (5 req/s, well under the real cap, leaving
+headroom for a concurrent manual session sharing the same key). This
+directly speeds up `bot/ev_live.py`'s targeted per-event sharp refresh,
+which was the whole point of the earlier "10-20s sustained on Pro"
+estimate in the two-build-split section above — that estimate was
+conservative specifically because the old pacing hadn't been revisited;
+worth re-measuring the real sustained refresh rate once `ev_live.py` runs
+against actual live games. `CIRCUIT_COOLDOWN_S` (90s) was left unchanged
+— with no monthly cap left to trip, a 429 now can only come from a
+genuine per-minute burst, and 90s is still a cheap, reasonable safety
+margin for that case, not the multi-week wall it used to guard against.
+
+**Status, updated**: the +EV pipeline is no longer blocked on data
+access. Next real step (not yet done): let `bot/ev_main.py` run for a
+real accumulation period against genuine Pinnacle/Circa/BetOnline/
+Bookmaker consensus data, then review with `python -m bot.ev_report` —
+the same "prove it live before trusting it" gate every other feature in
+this codebase has been held to, now finally reachable for this
+subsystem. See the "+EV project ceiling" note: this strategy's ceiling
+is assessed as high, grounded in Michael's own real PickTheOdds
+profitability — see the "Realistic expectations" section above.
+
+**A real, serious bug found within minutes of the first-ever live run
+against real sharp data — 2026-09-15.** `bot/ev_main.py` was started for
+real for the first time this session (Pro tier active). Within the first
+cycle it logged a nonsense "+EV opportunity": Kalshi's Broncos@Chiefs
+moneyline ask had crashed to $0.01 (the game was already in the 4th
+quarter — Denver was losing badly) while the pre-game Pinnacle/Circa/
+BetOnline/Bookmaker consensus still said ~26% fair value, producing a
+fake "+24.9% edge" and a DRY_RUN order. **Root cause**: `bot/ev_liveness.
+py`'s `is_live()` relies on Polymarket's own `live_state` field (only
+ever present on a Polymarket-venue match) with a time-window fallback for
+Kalshi-venue matches — but `bot/nfl_ingest.py`'s Kalshi-side normalizers
+left `start_utc` at its dataclass default of `None` everywhere, so that
+fallback silently could never activate. Combined with Kalshi never
+setting `live_state` either, `is_live()` returned `False`
+UNCONDITIONALLY for every Kalshi-venue match, live or not — the exact
+failure mode CLAUDE.md's core-risk section and the live_detector.py
+stale-flags/stale-size incidents already warn about: comparing a moving
+live price against stale reference data.
+
+**The first fix attempt was ALSO wrong, and caught before landing —
+worth remembering as its own lesson**: populating `start_utc` from
+Kalshi's own `occurrence_datetime` field (the same field
+`bot/tennis_ingest.py` already reads for this purpose) seemed like the
+obvious fix and was applied first. Checking it against real data before
+trusting it (this project's standing discipline) immediately disproved
+it: `occurrence_datetime` for a real, verifiably-live Broncos@Chiefs game
+was `03:15 UTC`, while BOTH SportsGameOdds' own `status.startsAt` and
+Polymarket US's real `startTime` independently agreed on `00:15 UTC` —
+a consistent ~3 HOUR gap, confirmed across primetime AND 1pm-ET-slot
+games (not a one-off, not a DST artifact). Using it as a kickoff
+timestamp would have created a DIFFERENT, subtler bug: a time window that
+falsely reports "live" mostly AFTER a game has already ended, rather than
+during it. Reverted cleanly (`bot/nfl_ingest.py` and `bot/cfb_ingest.py`
+Kalshi normalizers now explicitly document why `start_utc` stays `None`,
+rather than silently reverting with no trace).
+
+**The actual fix**: SportsGameOdds' own `event.status.live` field
+(confirmed live: a plain boolean, backed by `started`/`ended`/
+`currentPeriodID`/`clock` detail, with `status.startsAt` matching
+Polymarket's real kickoff to the minute — a reliable, independent,
+THIRD-PARTY signal). `bot/ev_liveness.py`'s `_sharp_status_live_signal()`
+reads it straight off `matched.sharp_record.raw["event"]["status"]`
+(every `normalize_sharp_*()` function already stores the full raw event
+there — no new ingest call needed), checked AFTER Polymarket's own
+signal but BEFORE the now-mostly-decorative time-window fallback. Unlike
+either prior signal, this one works for a Kalshi-venue match too, since
+`sharp_record` is shared context on every `MatchedVsSharp` regardless of
+venue. Verified live against the exact match that exposed the bug:
+`is_live()` now correctly returns `True` for Kalshi's Broncos@Chiefs
+record. 1,082 tests still pass (no test needed new fixtures - the fix
+only changes fallback priority, and existing `is_live()` tests already
+exercise records without a sharp status).
+
+**Practical fallout**: `bot/ev_main.py` was killed as soon as this was
+caught (it had been running well under a minute) and restarted clean
+after the fix landed — a small number of bad eval/opportunity rows from
+that first minute may be sitting in `data/arb_bot.db` (the default
+`ARB_DB_PATH`, shared with the arb side). Harmless — DRY_RUN was on the
+whole time, so no real order was ever at risk — but worth knowing about
+if `bot/ev_report.py`'s early output looks inconsistent with everything
+after the restart.
+
+**A second real bug, found reviewing the FIRST real +EV report generated
+from live data — same day, 2026-09-15.** Michael: "CAN I SEE THE
+REPORT" / "YES DO THAT" (to fixing it). After the liveness bug above was
+fixed, the report still showed something suspicious: NFL spread
+"opportunities" had a median edge of +31.0% across 65 rows, CFB spread
++17.8% across 160 rows — far too large and far too SYSTEMATIC to be a
+real market inefficiency (a properly-set spread line is specifically
+designed to devig to close to a 50/50 coinflip, so a consistent 20-40
+point gap on nearly every row is a signal something's wrong with the
+DATA, not the market). Checked one concretely (Colts +6.5, a week out)
+rather than assume: Kalshi's ask implied a 15% cover chance while
+Circa+BetOnline both priced it as a genuine 50/50 coinflip — and
+Kalshi's own `/markets` response for that EXACT contract reported
+`"liquidity_dollars": 0.0`, i.e. Kalshi's own API is directly saying
+there's no real market-maker behind that posted ask, only a stale/wide
+opening quote. This is the exact same "thin/synthetic liquidity" failure
+mode `bot/report.py` already found and warned about for MLB (see that
+architecture bullet's `_SIZE_WARNING` note) — just newly confirmed for
+NFL/CFB spread markets several days out.
+
+**Fix**: `liquidity_dollars` is now captured from Kalshi's raw market
+object onto every `GameSide`/`TotalSide`/`SpreadSide` in BOTH
+`bot/nfl_ingest.py` and `bot/cfb_ingest.py` (all nine and five Kalshi-side
+normalize functions respectively, not just the three families wired into
++EV — cheap, consistent with `ask_size` already being captured
+everywhere, and sets up team_total/overtime/first_half/period families
+for the same protection if they're ever added to +EV). Always `None` on
+Polymarket sides (by construction — Polymarket's own normalizers never
+set it), so the check below is a guaranteed no-op there, never a false
+flag. `bot/ev_matcher.py`'s `sharp_flags()` — the SAME re-callable
+flag-derivation function every match already runs through — now flags
+any side where `liquidity_dollars is not None and liquidity_dollars <=
+0`, using `getattr()` rather than direct attribute access since not
+every sport's Side dataclass has this field (tennis's doesn't) and this
+is shared, generic join plumbing across all of them. Verified live
+against the exact Colts +6.5 record that exposed this: now flagged
+`"'cover' has no real Kalshi market-maker liquidity (liquidity_dollars=
+0.0) - posted ask is likely not fillable"`, `tradeable() -> False`.
+`bot/ev_report.py`'s warning banner rewritten to match reality (it was
+still saying "FREE-TIER retail books only," stale since the Pro-tier
+swap above) and now explains that `check_ev_opportunities()` logs by
+design even on a flagged row — the per-`(sport,family,venue)` breakdown's
+`clean(no flags)` column, not the raw opportunity count, is the honest
+fillability signal. 11 new regression tests in `test_ev_matcher.py`,
+including one proving the check is a genuine no-op for tennis's Side
+type (would have crashed with direct attribute access instead of
+`getattr`). 1,093 tests total. `bot/ev_main.py` killed and restarted
+again with this fix live.
+
+**The pattern worth remembering from this whole day**: real sharp data
+access didn't just unblock testing — it immediately surfaced two
+independent, real bugs (the liveness gap and this liquidity gap) that
+had been sitting invisible the entire time this subsystem ran on
+synthetic/free-tier data, because neither bug could produce a visibly
+WRONG number until the reference data was itself real and trustworthy.
+Both were caught by treating a suspicious result (a too-good-to-be-true
+edge, a too-systematic pattern) as a signal to investigate the DATA
+before trusting the CONCLUSION — the same discipline this project's
+core-risk section has held every matching layer to from the start, now
+paying off on the scoring layer too.
+
+**CORRECTION, same day: the `liquidity_dollars` fix above was itself
+wrong.** After an 18h clean run, EVERY Kalshi row across every NFL/CFB
+family showed `clean(no flags)=0` — literally zero, not "mostly
+flagged", itself a signal to double-check rather than trust. Checked
+directly against known-liquid Kalshi categories (`KXFED`, `KXHIGHNY`):
+`liquidity_dollars` reads `0.0000` there too, on markets with real
+$10K+ volume. The field is dead/always-zero on this account, not a real
+signal — reverted cleanly (removed from `GameSide`/`TotalSide`/
+`SpreadSide` in both `nfl_ingest.py`/`cfb_ingest.py`, all 14 Kalshi-side
+normalizers, and from `ev_matcher.sharp_flags()`). The REAL version of
+that concern — Kalshi's REST ask *size* being unreliable for NFL/CFB
+spread/total, confirmed via the same size-to-open-interest ratio method
+that already caught this for MLB (ratios up to ~870,000x vs under 120x
+on a genuinely liquid baseline) — is now a report-level warning in
+`bot/ev_report.py`, not a per-row auto-flag with a guessed threshold.
+
+## FIRST clean-data +EV checkpoint, 2026-09-16 (Michael: "this is the +ev
+project. not arb-bot lets do +ev stuff")
+
+Ran `python -m bot.ev_report` against the live `ev_main` DB and got
+burned by exactly the trap the arb-side session earlier this same day
+had just caught itself on: the default `data/arb_bot.db` this restarted
+process writes to still contains the OLD, pre-liveness-fix rows from
+2026-09-14 19:42 (the Broncos@Chiefs +24.9% bug documented above) —
+`ev_report.py` has no `--since` filter, so the unfiltered report's "best
+observation" and top opportunities were dominated by that known-stale
+minute, not current data. Re-ran filtered to `ts >=` the CURRENT
+`ev_main` process's own start time (confirmed via `Get-CimInstance
+Win32_Process` — PID 88152, 2026-09-16 04:29, restarted after the prior
+PID 32888 died silently around 04:27, an external kill per the note
+above, not a code bug) — 7.6h, 61 cycles, 10,615 priced rows, ALL after
+every documented fix (liveness signal, liquidity-flag revert, spread
+reconstruction).
+
+**One real, credible, persistent signal**: `cfbgame|2026-09-19|byu-
+colorado state`, Kalshi ask $0.10 on Colorado State (the underdog),
+sharp fair value $0.127 from 4 real books (Pinnacle/Circa/BetOnline/
+Bookmaker.eu), ~2.0-2.1% net edge — logged on EVERY one of 29
+consecutive cycles across the full 7.6h window, completely unflagged,
+price never moved. Cross-checked against the OLDER (contaminated) DB
+segment too: this exact opportunity was already showing there as far
+back as 2026-09-15 18:30 — so this single mispricing has now held
+essentially unchanged for 17+ hours straight, the longest-lived clean
+signal found anywhere in this project (arb or +EV) to date.
+
+**Everything else that looked exciting was traced and ruled out, not
+just distrusted on sight**: every other row clearing 2% edge was
+`cfb spread polymarket_us` (5 total rows in the whole 7.6h window,
+edges +3.0% to +45.2%, each appearing only ONCE, never repeating).
+Traced one live end-to-end (`ev_matcher.match_against_sharp` output for
+`north carolina|3.5`): team/line alignment between venue and sharp
+record is genuinely correct, and the sharp fair_prob (~50.5%, built from
+real Pinnacle 0.507/Circa 0.50/BetOnline 0.511/Bookmaker.eu 0.502) is
+exactly the EXPECTED shape for a well-set spread line, not a bug. The
+market itself had `ask=None` (no live quote) moments later - these are
+thin/stale one-off ask ticks on illiquid, 4-days-out CFB spread markets,
+the same "huge number = thin quote, not real edge" pattern already
+established repeatedly on the arb side, now confirmed here too. Added
+as a new warning bullet in `bot/ev_report.py`'s banner so this doesn't
+get re-investigated as a suspected bug next time; 1165 tests still pass
+(no behavior change, only new `print()` lines).
+
+**Bottom line**: after real Pro-tier sharp-book data and every known
+bug fix, the +EV pipeline has found exactly ONE credible, multi-book,
+long-persisting mispricing (BYU-Colorado State, ~2%) in ~1.7 combined
+days of accumulation — modest, and still just one data point (a +EV
+strategy needs many independent bets over time to prove out
+statistically, unlike arb's per-trade guarantee), not proof the strategy
+works, but a genuinely clean, real signal, not noise. `config.DRY_RUN`
+untouched throughout.
+
+## A THIRD, much bigger finding the same day: Kalshi's spread ladder asks a genuinely different question than the sharp consensus
+
+Michael: "so how is it" → (median +28.9% NFL spread edge, +19.3% CFB,
+persistent across three separate runs) → "yes dig it in first". This
+was NOT a data-quality issue like the two above — it's a genuine
+**proposition mismatch**, confirmed live, not guessed:
+
+Kalshi's NFL/CFB spread markets are a LADDER of "does TEAM win by more
+than N points" contracts, one market per (team, N) — confirmed by
+pulling every rung of a real Colts@Chiefs ladder. For the FAVORITE,
+that phrasing genuinely IS the standard spread bet: "Chiefs wins by
+more than 6.5" == "Chiefs -6.5 covers" (Kalshi ask $0.52, a genuine
+~50% coinflip). For the UNDERDOG, it is NOT: "Colts wins by more than
+6.5" (ask $0.14) demands an outright blowout win — a completely
+different, much rarer bet than the standard "Colts +6.5 covers" (loses
+by fewer than 6.5, or wins by any margin — a genuine ~49.6% coinflip
+per Circa+BetOnline). Kalshi does not sell a direct "underdog covers"
+contract at all.
+
+**A second, related effect explains why the favorite side never even
+appeared in the report**: `sharp_ingest.py` stores SIGNED lines from
+the book's own reported spread (confirmed live: `chiefs: -6.5`,
+`colts: +6.5`), but `nfl_ingest.py`/`cfb_ingest.py`'s Kalshi spread
+records store only the UNSIGNED magnitude (parsed from "wins by more
+than 6.5", which has no sign). Kalshi's favorite match_key
+(`chiefs|6.5`) can never equal sharp's (`chiefs|-6.5`) — so the
+favorite side silently found "no sharp coverage" every time (treated by
+`ev_matcher.match_against_sharp()` as an ordinary, expected non-match,
+not an error). Only the underdog side ever accidentally matched
+(`colts|6.5` == `colts|6.5`), which is exactly why 100% of the observed
+"opportunities" were underdog-side, not an even mix.
+
+**The fix, `bot/ev_spread_reconstruct.py` (new module)**: the
+traditional signed "TEAM covers ±L" price for EITHER team is always
+derivable from the OTHER team's own raw Kalshi ticker at the same
+magnitude, because the two teams' game margins are exact negatives of
+each other: `team_A covers +L == team_B's own "no_cover" side` (Kalshi
+already quotes a real no_ask/no_bid directly, not a derived
+1-minus-yes-ask) and `team_A covers -L == team_A's own "cover" side,
+unchanged` (only its match_key's sign needed fixing). For each
+(game, |line|) pair with both teams' raw tickers present, the module
+emits all four signed combinations and lets `match_against_sharp()`'s
+existing "no sharp coverage is silently skipped" behavior do the actual
+filtering — no new join logic needed, reusing what's already tested.
+Wired in ONLY at `bot/ev_registry.py`'s `VENUE_INGEST` for
+`("nfl","spread")`/`("cfb","spread")` (new `_ev_ingest_nfl_spreads()`/
+`_ev_ingest_cfb_spreads()` wrappers) — the cross-venue ARB pipeline
+(`bot/main.py`/`bot/live_detector.py`) calls `nfl_ingest.ingest_spreads()`
+directly and is completely untouched; Polymarket US's spread side is
+also unchanged (it's already a genuine two-sided "covers" contract, not
+a ladder). Verified live on the exact Colts@Chiefs example: reconstructed
+Colts+6.5 cover price is $0.49, matching the sharp consensus's ~49.6% to
+within a cent (previously $0.14, a ~35 point fake gap). Re-ran the full
+NFL+CFB spread match+score pipeline end to end: median edge dropped from
++28.9%/+19.3% to **-1.1%/-1.2%**, max **+0.17%/-0.14%** — now landing in
+exactly the same near-break-even pattern already established for
+moneyline and totals, not an outlier family.
+
+A known, deliberately-deferred follow-up: a reconstructed record's `ref`
+points at the COUNTERPART team's ticker (the contract that would
+actually need to be traded — buying NO on it, not YES on the named
+team's own ticker) and carries a flag saying so. `bot/executor.py`'s
+`_place_kalshi_order` always sends "yes" today; if real Kalshi order
+placement is ever built (still deliberately unimplemented project-wide),
+it will need to special-case this flag. Not a live risk now — DRY_RUN's
+`_dry_run_order` never references side. 9 new tests in
+`test_ev_spread_reconstruct.py`, including a regression pin on the exact
+real Colts@Chiefs numbers. 1,116 tests total. `bot/ev_main.py` restarted
+again, clean, once more.
+
+## Real order placement — built 2026-09-15/16 (step 8's gate lifted)
+
+Michael, after being told real order placement wasn't built yet and the
++EV pipeline had found three real bugs in one day: "ok let it run and
+build the order placement. I dont want to waste my free trial. lets try
+move toward order placement as fast as possible." `_place_kalshi_order`/
+`_place_polymarket_order` in `bot/executor.py` are now REAL — built by
+two sessions working the same repo concurrently (see the "Concurrent
+sessions" memory note) that landed compatible, independently-researched
+implementations; reconciled rather than one overwriting the other.
+
+**Both are deliberately UNVERIFIED against a live/sandbox call** — this
+project's real credentials were never used to send an actual order while
+building this, on purpose: this Kalshi account carries a REAL balance
+(confirmed live via `GET /portfolio/balance` while researching the order
+schema — $561.49 + further balances across other exchange indices), so
+even a "test" order sent to production risks real money the moment
+`DRY_RUN` is off. **`config.DRY_RUN` was NOT touched — still `True`,
+still the one switch that actually lets either function fire, still
+Michael's call alone to flip (per this file's own standing rule).**
+
+**Kalshi** — schema confirmed from `docs.kalshi.com`'s Create Order V2
+reference, cross-checked across two independent fetches that agreed on
+every field and a full example body. One real discrepancy caught and
+deliberately NOT followed: the docs report the production host as either
+`external-api.kalshi.com` or `api.elections.kalshi.com` depending on
+which page is asked — live-tested BOTH against a harmless authenticated
+`GET /portfolio/balance` call with the real credentials (identical
+response from both), then kept using `config.KALSHI_API_BASE`
+(`api.elections.kalshi.com`), the host every read-only call in this
+project has already verified working, rather than trusting an
+unverified doc summary over already-proven behavior. The real schema has
+NO separate yes/no field: `side` is `"bid"` (buy YES) or `"ask"` (sell
+YES — economically buying NO), and `price` is ALWAYS quoted from the YES
+perspective. `_place_kalshi_order(ticker, side, price, size)` keeps this
+codebase's own "yes"/"no" vocabulary (matching `GameSide`/`TotalSide`/
+`SpreadSide.ask` everywhere else) and translates it into that wire
+format internally, converting DOLLARS to a whole contract count.
+
+**A real correctness bug this surfaced and fixed alongside it**: the
+spread-reconstruction fix from the section above deliberately deferred
+fixing which real Kalshi side ("yes" vs "no") a reconstructed record
+actually trades through, since nothing called `_place_kalshi_order` for
+real yet. Building real order placement made that deferral live-relevant
+immediately — added an explicit `kalshi_side` field to `GameSide`/
+`TotalSide`/`SpreadSide` (defaults `"yes"`, correct for every existing
+case; explicitly `"no"` on every Kalshi `no_cover`/`under` side, and
+correctly re-pinned by `ev_spread_reconstruct.py`'s swap for reconstructed
+records — a reconstructed "cover" price trades through the OTHER team's
+`no_cover` contract, so it must send `"no"`, not `"yes"`). `bot/
+ev_executor.py`'s Kalshi branch now reads `getattr(fresh_side,
+"kalshi_side", "yes")` instead of hardcoding `"yes"`.
+
+**Polymarket US** — schema read directly from the INSTALLED `polymarket-
+us` SDK's own type stubs (`polymarket_us.types.orders.CreateOrderParams`/
+`CreateOrderResponse`, confirmed as real `TypedDict`s via
+`typing.is_typeddict()`, not summarized docs) — genuine ground truth.
+`PolymarketUS(key_id=..., secret_key=...)` is the exact client-
+construction pattern `bot/polymarket_ws.py` already uses successfully
+with these same credentials. Response parsing computes a proper
+VOLUME-WEIGHTED average fill price across every `FILL`/`PARTIAL_FILL`
+execution (not just the last one), and closes the client in a `finally`
+block.
+
+**A real, safety-relevant gap found and fixed the same day, independent
+of order placement's own schema work**: `bot/main.py`'s polling loop
+calls `execute_matched_opportunity()`/`execute_ev_opportunity()` again
+every cycle for every game/outcome still clearing threshold — with no
+dedup, a persistent multi-cycle opportunity (already documented
+elsewhere in this project as the common case, not rare) would get
+executed AGAIN each cycle, stacking repeated real positions on ONE game
+instead of diversifying across `MAX_CONCURRENT_POSITIONS`. Fixed with
+`RiskManager.has_executed()`/`.mark_executed()` (a plain per-run set,
+deliberately no expiry — the conservative starting choice, not a
+permanent limit) — marked BEFORE sending, unconditionally, so even a
+leg failure or a mid-send exception still blocks a retry next cycle.
+Wired into both `bot/executor.py`'s `execute_matched_opportunity()` and
+`bot/ev_executor.py`'s `execute_ev_opportunity()` (keyed on
+`match_key|outcome` there, not `match_key` alone, since one +EV match
+can have several genuinely distinct outcomes worth separate bets).
+
+**Test coverage added, since none existed for any of this before
+2026-09-16**: `tests/test_executor.py` (14 tests, fully mocked — no real
+HTTP/SDK calls, verifying request construction, the yes/no <-> bid/ask
++ price-inversion translation, count/quantity math, and the
+volume-weighted Polymarket fill-price calc against a hand-built
+multi-execution example) and `tests/test_risk_manager.py` (13 tests —
+first coverage ever for `can_trade()`'s limits, the kill switch, and the
+new dedup methods). 1,143 tests total.
+
+**What's still actually needed before `DRY_RUN` could responsibly flip,
+unchanged from the standing plan**: Kalshi's own demo environment
+(`external-api.demo.kalshi.co`, confirmed live via docs.kalshi.com,
+needs its own separate demo credentials) is the right next place to
+actually exercise `_place_kalshi_order` for real, not production;
+Polymarket US's SDK also exposes `orders.preview()` (dry-runs a real
+order against the live matching engine without executing it) — worth
+using the same way. Neither has been tried yet. And per the standing
+rule repeated throughout this file: real accumulated evidence that the
+now-doubly-corrected pipeline finds genuine, repeatable edges — not
+just "the code runs without crashing" — is still the actual gate, not a
+formality to skip because the code is ready.
+
+**Both safe verification paths above done, 2026-09-16 — one exercised
+live, one built and ready.**
+
+**Polymarket US `orders.preview()` — exercised live and passed.** Called
+against a real, live open NFL market (`aec-nfl-det-buf-2026-09-17`,
+Lions long ask $0.33, quantity 1, IOC) using the EXISTING production
+`POLYMARKET_US_KEY_ID`/`_SECRET_KEY` — safe to do with real credentials
+specifically because `preview()` is documented and confirmed to never
+execute, unlike `orders.create()`. Confirmed genuinely unexecuted from
+the response itself, not just trusted from the docs: `id: ''`,
+`avgPx: {value: '0.0000'}`, `state: 'ORDER_STATE_PENDING_NEW'`,
+`insertTime: None`, `lastTransactTime: None`. More importantly, it
+ACCEPTED the exact same `CreateOrderParams` body shape
+`_place_polymarket_order()` already builds (same field names: `intent`,
+`type`, `price.value`/`price.currency`, `quantity`, `tif`) — a real,
+live confirmation that the schema reverse-engineered from the SDK's own
+type stubs (see that function's docstring) is actually correct against
+Polymarket's real API, not just internally self-consistent with the
+stubs. This substantially de-risks the Polymarket side of real order
+placement specifically.
+
+**Kalshi's demo/sandbox environment — set up and ready, not yet run**
+(needs Michael to sign up first, which is a manual step neither an
+agent nor this session can do on his behalf). Confirmed live via
+docs.kalshi.com/getting_started/demo_env: demo REST host
+`https://external-api.demo.kalshi.co/trade-api/v2`, a genuinely SEPARATE
+account signup at `https://demo.kalshi.co/` (Kalshi's own walkthrough:
+`https://help.kalshi.com/en/articles/13823775-creating-and-using-a-demo-account`),
+mock funds, and credentials that do NOT cross over from production
+("credentials are not shared between environments" — Kalshi's own
+docs). Kalshi's docs also warn demo market prices/behavior may not
+reflect real markets — this path verifies the ORDER-PLACEMENT CODE PATH
+works, not whether a real edge exists; that's still the separate,
+standing gate this whole file holds every strategy to.
+`bot/config.py` gained `KALSHI_DEMO_API_BASE`/`_API_KEY_ID`/
+`_PRIVATE_KEY_PATH` (env-var-backed, entirely separate from the
+production `KALSHI_API_KEY_ID`/`_PRIVATE_KEY_PATH` — never mixed
+automatically anywhere in this codebase). New
+`bot/kalshi_demo_check.py` (`python -m bot.kalshi_demo_check`):
+confirms demo auth via `/portfolio/balance`, finds one open demo market
+with a real two-sided ask between $0.10-$0.90, then calls the REAL
+`bot.executor._place_kalshi_order()` itself — not a reimplementation —
+with `config.KALSHI_API_BASE`/`_API_KEY_ID`/`_PRIVATE_KEY_PATH`
+temporarily repointed at the demo host/credentials for that one process
+only, restored in a `finally` regardless of outcome — so what gets
+exercised the moment Michael has demo credentials is the EXACT code
+path production would run, not a parallel copy that could silently
+drift from it. Because Python config state is per-process, running this
+script can never affect a concurrently running `bot.main`/
+`bot.live_detector`/`bot.ev_main` process, even though they share the
+same `config` module source. Run once already with no demo credentials
+set, to confirm it fails closed with a clear, actionable message
+("Missing demo credentials...") rather than crashing or silently
+no-opping — the same fail-closed discipline this project holds every
+other external-data path to. 1,158 tests passing (full suite re-run
+after these changes; the pre-existing count had grown to 1,143 since
+this section was last written, unrelated to today's changes).
+
+**Also found and fixed while checking on things this session**:
+`bot.ev_main`'s background process (PID 32888 from the previous
+session) had stopped sometime around 04:27 on 2026-09-16 with no Python
+traceback in its log — the signature of an external kill (terminal
+closed, machine sleep) rather than a code bug. `bot.main` and
+`bot.live_detector` were both still running fine. Restarted cleanly
+(new PID, fresh log file) — same standing "let it keep accumulating
+real data" instruction from every prior session.
+
+**Kalshi demo run completed the same day, 2026-09-16 — the order-
+placement code path is now verified end to end against real Kalshi
+infrastructure, mock money only.** Michael signed up at demo.kalshi.co
+and provided a demo key id + RSA private key directly in chat; the
+private key was saved to `C:\Users\Michael\.kalshi\kalshi_demo_key.pem`
+(same directory convention as the production key, outside the repo) and
+`KALSHI_DEMO_API_KEY_ID`/`KALSHI_DEMO_PRIVATE_KEY_PATH` added to `.env`
+— never printed back in full anywhere after being saved.
+
+Two real, confirmed characteristics of this demo environment, not code
+bugs:
+  - **The demo account starts with $0 mock balance** — confirmed via a
+    real `/portfolio/balance` call (`balance_dollars: '0.0000'`), and via
+    Kalshi's own help article ("Your demo account won't have funds
+    preloaded, so follow the tutorial to add mock funds using a test
+    payment method" — a test debit card, Google Pay, Plaid-sandbox ACH,
+    or a testnet crypto faucet, all through the demo.kalshi.co UI).
+  - **Every demo market's order book is genuinely empty** — scanned
+    10,000+ open demo markets across every page and found ZERO with a
+    quoted `yes_ask` (all `None`). Not a pagination or filter bug in
+    `bot/kalshi_demo_check.py` (checked directly with a raw, unfiltered
+    request) — the demo book appears to have no resting liquidity
+    account-wide right now.
+
+Neither blocker stopped real verification: placed a genuine
+$0.50-probe IOC order via the UNMODIFIED `bot.executor._place_kalshi_order()`
+(config temporarily repointed at the demo host/credentials, same
+pattern as before) against a real demo market with no ask at all.
+Kalshi's real API accepted it, returned a genuine `order_id` and
+correctly round-tripped `client_order_id`, evaluated it against the
+(nonexistent) book, and canceled it immediately per its IOC semantics
+(`fill_count: '0.00'`, `remaining_count: '0.00'`) — parsed correctly by
+the SAME code into `status: 'unfilled'`. Balance was confirmed unchanged
+before/after (`$0.0000` both times) — no phantom money movement on an
+order that never filled. This exercises the ENTIRE code path (RSA-PSS
+signing, request body construction, response parsing, status
+classification) against Kalshi's real order-matching engine — the one
+piece a schema read from docs alone could never confirm.
+
+`bot/kalshi_demo_check.py`'s `_find_tradeable_market()` updated to match
+reality: still prefers a market with a real quoted ask between
+$0.10-$0.90 (would demonstrate an actual fill, the moment demo
+liquidity exists), but falls back to a fixed $0.50 probe order on any
+open market when none has a quote — logging plainly that this is
+"order-mechanics-only, can't demonstrate a real fill" rather than
+silently treating a probe-cancel as equivalent to a genuine fill test.
+1,158 tests still passing.
+
+**What's still needed for an actual FILL, not just a well-formed
+accepted order**: Michael funding the demo account with mock money
+through demo.kalshi.co's own UI (test card/Plaid/crypto faucet — none
+of this is API-scriptable in a way this session attempted, since it's a
+one-time manual account-setup step, the same category as the account
+signup itself), AND either real resting liquidity showing up on some
+demo market naturally, or Michael placing two opposing orders himself
+(a buy and a sell on the same market) to generate a genuine, observable
+fill end to end. Still zero bearing on config.DRY_RUN, which stays
+`True`, and zero bearing on whether a real edge exists anywhere in this
+project — this only ever verified the ORDER-PLACEMENT MECHANICS.
+
+**Same day, immediately after: one real, deliberately-unfillable order
+placed on PRODUCTION itself, at Michael's explicit choice.** Michael
+asked directly "why not just do on the actual account" after the demo
+run above. Explained the real difference (production holds Michael's
+real ~$713 balance — confirmed live via `/portfolio/balance`, up from
+the ~$561 figure recorded earlier in this file — so a fill there is a
+real position, not a log line) and gave him three concrete options
+before acting (unmarketable probe / tiny real fill / keep working
+demo) — real money risk is exactly the class of action this file's own
+standing rule says requires his explicit choice, not an agent's
+judgment call. He picked the unmarketable probe.
+
+Found a real, liquid, currently open production market
+(`KXMLBGAME-26SEP182215SFLAD-SF`, SF Giants moneyline, real
+`yes_ask_dollars: 0.2600`) and placed a real IOC "yes" order through the
+UNMODIFIED `bot.executor._place_kalshi_order()` — no monkeypatching,
+this ran against production config exactly as it already was — at
+$0.01, 25 cents below the real ask, a margin no normal market move
+could cross. Balance was read via a real authenticated
+`/portfolio/balance` call both immediately before and immediately after:
+`$713.5819` both times, byte-for-byte identical. The order itself came
+back with a genuine `order_id`, `fill_count: '0.00'`, correctly parsed
+into `status: 'unfilled'` — Kalshi's real production matching engine
+evaluated it against the real book and canceled it exactly as IOC
+semantics require.
+
+This is the strongest verification this code path has had: real
+signing, real request construction, real response parsing, against
+Michael's actual account, with zero dollars ever at risk by
+construction (not just "small" risk — a $0.01 bid 25 cents under a
+$0.26 real ask cannot fill under any normal market move). Complements,
+doesn't replace, the demo verification above — demo is still the right
+place for anything that might actually need to fill (a real fill test,
+size-scaling checks, etc.), since production carries real financial
+consequences the moment an order is priced to actually match. Still
+zero bearing on `config.DRY_RUN` (untouched, still `True`) and zero
+bearing on whether a real edge exists anywhere in this project.
+
+**Real FILL verification, same day, 2026-09-16 — the last untested
+code path, now proven.** Asked to keep pushing toward real-fill
+verification, next investigated whether a single account (demo OR
+production) could ever generate a genuine fill against itself — checked
+Kalshi's own Create Order V2 API reference directly: `self_trade_
+prevention_type` has exactly two values, `taker_at_cross` (cancels the
+INCOMING order on a self-match) and `maker` (cancels the RESTING order
+instead) — there is no third option that allows a self-cross. Kalshi
+structurally prevents wash trading regardless of settings, so no
+config trick could ever produce a self-fill on one account — a real,
+useful finding, not just an obstacle. Also confirmed no API exists for
+funding a demo account with mock money (website-only, via
+demo.kalshi.co). Given demo's book was confirmed completely empty (see
+above) and a second demo account was the only reliable way to get a
+controlled fill there, Michael instead chose to do a small REAL fill on
+production directly, explicitly, after being shown the tradeoffs.
+
+Found a real, liquid, currently open production market
+(`KXNCAAFGAME-26SEP26HCUUNT-HCU`, "Houston Christian wins", a real CFB
+game closing 2026-09-28) with a genuine $0.04 ask and 75 contracts of
+real resting size. Placed 1 contract at $0.04 through the UNMODIFIED
+`bot.executor._place_kalshi_order()` — no special-casing, the exact
+function that would run in production. Result: `status: 'filled'`,
+`fill_price: 0.04`, a real `average_fee_paid: '0.0027'`. Verified
+independently, not just trusted from the order response: balance before
+($713.5819) minus balance after ($713.5392) = $0.0427, exactly matching
+$0.04 (contract) + $0.0027 (fee) to the tenth of a cent; and
+`GET /portfolio/positions` independently confirmed a real, standalone
+1-contract position in that exact market (`position_fp: '1.00'`,
+`market_exposure_dollars: '0.040000'`, `fees_paid_dollars: '0.002700'`).
+Three independent sources (order response, balance delta, positions
+endpoint) all agree — this is a real, executed trade, not a
+misinterpreted response.
+
+This closes the LAST unverified piece of the order-placement code path:
+signing and unfilled/canceled responses were already proven (demo +
+the unmarketable production probe above), and now the actual
+`status: 'filled'`/`avg_fill_price`-parsing branch is proven too,
+against Kalshi's real infrastructure, with real (if tiny — 4 cents plus
+a fraction-of-a-cent fee) money. `config.DRY_RUN` remains untouched,
+still `True`. **A real, small, currently-open position now genuinely
+exists in Michael's account** as a direct result of this verification —
+unlike the earlier probe, this one was never going to un-fill itself.
+Whether to close it out now (sell back near the current bid, at a small
+spread cost) or hold it to the game's actual resolution on 2026-09-28
+was left as Michael's decision, not decided unilaterally — **Michael
+chose to hold it to resolution.** So: as of 2026-09-16, Michael's real
+Kalshi account genuinely holds 1 real contract of
+`KXNCAAFGAME-26SEP26HCUUNT-HCU` ("Houston Christian wins"), cost basis
+$0.04 + $0.0027 fee, that will settle on its own when that CFB game
+closes (2026-09-28) — most likely worthless (Houston Christian was
+priced as a ~4% underdog at purchase), occasionally worth $1 if they
+win. No further action needed from anyone; it resolves itself. If a
+future session finds this ticker in a real portfolio/position query and
+doesn't recognize it, THIS is what it is — a deliberate, tiny,
+real-money verification trade, not a stray bug or an accidental
+execution.
+
+## First honest, fully-corrected edge read — 2026-09-16
+
+With order placement verified, Michael asked what actually moves this
+project closer to real arb trading. Answer: not more building — the two
+remaining pieces are (1) leg-failure/unwind logic, which doesn't exist
+yet (step 9), and (2) the standing "does a real, repeatable edge exist"
+question, which had never been re-answered with CURRENT data — every
+number in this file's history predates one or more of the stale-flags,
+Kalshi ladder-mixup, depth/trade-freshness/persistence, or
+realistic-fill fixes. Michael asked for that analysis.
+
+**Methodology, to avoid re-mixing pre-fix and post-fix data**: `data/
+live_windows_20260915.jsonl` is one continuous file spanning MULTIPLE
+`live_detector.py` restarts across the day (each fix required one) — so
+the file itself mixes pre-fix and post-fix events. Filtered strictly to
+`t >= 1789521608` (2026-09-15 18:20:08 local), the actual process-start
+timestamp of the CURRENTLY running `live_detector.py` (PID 65484,
+confirmed via `Get-Process`) — guaranteeing every event analyzed
+postdates every fix currently in the code, not just the ones documented
+by that point in the file. Yielded 17.8 hours of clean data (9/15 6:20pm
+- 9/16 ~1pm), the first stretch ever analyzed entirely under the fully-
+fixed pipeline.
+
+**Raw window count is still mostly noise, as expected**: 4,007 closed
+cross-venue windows, only 144 (3.6%) genuinely clean (zero flags) - this
+matches, doesn't contradict, the DISAGREEMENT-flag design intent.
+
+**The decision-relevant number is the depth+latency-aware
+`simulated_execution` result** (fires automatically on every window
+open, already built - see the `bot/live_detector.py` architecture
+bullet's fast-execution-simulation notes): of 4,027 cross-venue attempts,
+only **527 (13.1%) would actually have filled profitably at REALISTIC
+size** - median edge at real size +7.8%, median fillable size 10
+contracts (the sweep-target cap). Same-venue arb (structurally
+risk-free, no cross-venue settlement assumption) is rarer (125
+candidates) but fills more reliably: 34 (27.2%), median edge +3.3%,
+same median size.
+
+**The dominant failure mode, precisely quantified for the first time**:
+90% of all cross-venue misses (3,236 of 3,591) were `unprofitable_at_
+size` - the edge looked real at the quoted top-of-book price but became
+an actual LOSS (median realistic edge **-2.9%**) the instant real depth
+was checked. This is the "one-lot quote" trap this project has
+suspected since the very first MLB finding (step 6) and repeatedly
+re-confirmed since - now measured directly rather than inferred: nine
+times out of ten, an apparent cross-venue edge is not just smaller than
+it looks, it's a loser.
+
+**The concentration problem, also quantified for the first time**: the
+527 "would-fill" cross-venue results collapse to only **15 distinct
+real games** over 17.8 hours - naive per-fill notional (~$4,376 total)
+and naive per-fill PnL (~$589 total) both wildly overstate what's
+achievable, because one real game's moneyline/spread/total/F5 markets
+firing together is ONE correlated bet in four costumes, not four
+independent opportunities - directly confirming, with real numbers this
+time, the diversification caveat this file already raised about an
+earlier (pre-depth-fix, later-shown-to-be-inflated) $1,590/45-min
+estimate.
+
+**Bottom line, matching this file's own "Realistic expectations"
+section almost exactly, now with real evidence behind it rather than
+just prior research**: a real, repeatable edge DOES exist, but it's
+thin - concentrated in roughly 15-25 real underlying events a night
+across both strategies combined, filling profitably at real size only
+13-27% of the time depending on strategy, at modest (3-8%) edges. Not
+nothing, and not the earlier inflated headline either - squarely
+"modest, uncertain upside, plausibly a few hundred dollars a month," the
+exact ceiling this file has held throughout. This is ONE 17.8-hour
+sample (mostly MLB + WTA tennis, since that's what was live) - not yet
+enough nights to call this settled the way the pre-game moneyline result
+was settled, but it's the first number worth trusting since the fixes
+landed.
+
+**What this justifies doing next**: leg-failure/unwind logic (step 9)
+now has real evidence behind building it, rather than being speculative
+- a real, if modest, edge means a real leg-failure someday has real
+consequences worth having an automated response to, before `DRY_RUN`
+is ever reconsidered. Still not done as of this writing.
+
+## +EV: `EV_DRY_RUN` split from arb's `DRY_RUN`, and a sharp-book coverage experiment — 2026-09-16
+
+Michael: "lets move toward actual order as fast as possible. also run
+experiment on which sharp book to use." Two threads, same session.
+
+**`config.EV_DRY_RUN` is now a SEPARATE flag from arb's `config.DRY_RUN`.**
+Both `bot/executor.py`'s arb path and `bot/ev_executor.py`'s +EV path used
+to read the exact same `config.DRY_RUN` — meaning flipping it to move
+toward real +EV orders would have ALSO turned on real arb order
+placement, despite arb still having no proven edge (see the 17.8h finding
+right above this section) while +EV already found a real signal (the
+BYU-Colorado State convergence, same day - see the checkpoint above).
+Split cleanly: `bot/ev_executor.py`'s dry-run check now reads
+`config.EV_DRY_RUN` (default `True`, same safety default as `DRY_RUN`);
+`bot/executor.py` and arb's `DRY_RUN` are completely untouched. Also gave
++EV its OWN, smaller trade-size/risk caps —
+`EV_TRADE_SIZE_DOLLARS` (default $5, vs arb's $25 `MAX_TRADE_SIZE_DOLLARS`),
+`EV_MAX_DAILY_LOSS_DOLLARS` (default $25, vs arb's $100), and
+`EV_MAX_CONCURRENT_POSITIONS` (default 3) — reasoning: a +EV bet is
+UNHEDGED (loses the full stake outright if wrong, unlike an arb leg's
+few-cents-of-slippage failure mode), and as of this writing only ONE
+credible signal has ever been observed in ~2 days of real Pro-tier data,
+so starting small is deliberate. `bot/risk_manager.py`'s `RiskManager`
+now takes optional `max_trade_size_dollars`/`max_daily_loss_dollars`/
+`max_concurrent_positions` constructor overrides (all default to the
+existing global `config.MAX_*` constants when omitted — zero behavior
+change for `bot/main.py`'s arb `RiskManager()`); `bot/ev_main.py`'s
+`main()` constructs its own instance with the `EV_*` values instead. 12
+new tests (1172 total): `test_risk_manager.py` covers the override
+constructor directly, including that two differently-configured instances
+never share state; `test_ev_executor.py` proves the independence both
+directions (flipping arb's `DRY_RUN` alone does NOT enable a real +EV
+order; flipping `EV_DRY_RUN` alone, with arb's `DRY_RUN` left `True`,
+DOES call the real `executor._place_kalshi_order`). Live session
+(`bot.ev_main`) restarted the same day to run this.
+
+**Still `EV_DRY_RUN=True` as of this writing — this is built and ready,
+not yet flipped.** `bot/ev_live.py` (the in-game +EV path) was checked
+too: it never calls `ev_executor.execute_ev_opportunity()` at all — still
+detection-only, unaffected by any of this. So the only path that could
+ever place a real +EV order today is `bot/ev_main.py`'s pre-game loop,
+once `EV_DRY_RUN` is explicitly flipped.
+
+**Sharp-book coverage experiment (`bot/sharp_book_coverage.py`, new).**
+Michael's framing was "you don't always need all of them to increase the
+volume of trade available" — tested directly against real Pro-tier data
+by re-running every non-empty subset (15 total) of `SHARP_BOOKS`
+(pinnacle/circa/betonline/bookmakereu) through the SAME already-fetched
+event data (one API sweep per sport, not one per subset — SportsGameOdds
+returns every book's odds on one event fetch regardless of which books
+`SHARP_BOOKS` names), counting both raw records (>=1 book quoted) and
+"actionable" records (n_books>=2, the `MIN_SHARP_BOOKS_FOR_CONFIDENCE`
+gate `bot/ev_matcher.py`'s `sharp_flags()` actually enforces — anything
+under 2 gets flagged, and a flagged match is never traded).
+
+**The literal hypothesis doesn't hold under the current code's mechanics,
+and it's worth being precise about why**: `MIN_SHARP_BOOKS_FOR_CONFIDENCE`
+is an "any N of whichever of `SHARP_BOOKS` quoted" threshold, not "these
+specific N books" — so a smaller subset is a strict constraint on which
+pairs can count, and the full 4-book set mechanically can never produce
+LESS actionable volume than any subset of itself (confirmed: every
+size-4 row in the experiment output hit exactly 100%, the ceiling, in
+every sport/family tested). Removing a book from `SHARP_BOOKS` can only
+hold volume equal or reduce it — never increase it — under this design.
+`SHARP_BOOKS` was NOT changed.
+
+**What the experiment DID find, and it's genuinely useful**: Circa +
+BetOnline alone already captures ~80% of the full 4-book actionable
+volume in aggregate (217 of 273 actionable records, across NFL/CFB
+moneyline/total/spread + tennis match winner) — the marginal 3rd/4th
+book adds real but smaller volume on top. And, counter to the usual
+"Pinnacle is the gold-standard sharp book" assumption: Pinnacle was the
+WEAKEST solo contributor of the four (182 total records vs BetOnline's
+274) — traced to a real, non-bug mechanism, not a data problem: `bot/
+sharp_ingest.py`'s `_consensus()` only credits a book if its own quoted
+line matches SportsGameOdds' designated REFERENCE line for that oddID
+(`bookSpread`/`bookOverUnder`) — and Pinnacle, being the book that moves
+fastest/prices sharpest, disagrees with that soft-book-driven reference
+line noticeably more often than Circa/BetOnline/Bookmaker.eu do.
+Confirmed directly: for NFL spread, Pinnacle is PRESENT on 16/237 events
+but its line matches the reference on only 7/237 (44% of the times it's
+present); BetOnline is present on 33/237 and matches on 26/237 (79%).
+Same shape on CFB spread. So Pinnacle isn't unreliable — the current
+single-shared-reference-line matching design specifically discounts the
+book most likely to lead the market instead of follow it. Noted as a
+real limitation of the consensus method, not fixed this pass (the
+2-of-4 threshold already tolerates it fine for actionable volume; only
+worth revisiting if Pinnacle's OWN line, when it disagrees, turns out to
+be the more predictive one — an unproven question, not yet tested).
+
+**Tennis is the one place a smaller book set genuinely is equivalent to
+the full 4**: BetOnline and Bookmaker.eu had ZERO WTA match-winner
+coverage in this run (0 solo records each) — only Pinnacle+Circa ever
+quote WTA at all, so for tennis specifically, `SHARP_BOOKS` reduces to a
+2-book set in practice already, with no volume lost by that reality.
+
+**BYU-Colorado State update, same day**: the signal from the last +EV
+checkpoint (held at Kalshi ask $0.10 for ~38.7 hours, ~2.1% edge vs a
+4-book ~12.7% consensus) has since CONVERGED — ask moved 0.10 -> 0.11 ->
+0.12 over the last ~2 hours of this session, edge now ~0.03%, essentially
+fully priced. A clean, real demonstration of the exact mechanism this
+strategy depends on (a lagging market catching up to sharp consensus),
+not a fake/stale artifact — the sharp fair-value estimate barely moved
+(12.66%-12.77%) the whole time, only Kalshi's own ask did.
+
+## +EV IS NOW LIVE: `EV_DRY_RUN=False`, real money, $2/bet — 2026-09-16
+
+Michael, asked directly whether to flip `EV_DRY_RUN` now that it's split
+from arb's `DRY_RUN`: "Yes, flip it now." Asked directly about size
+(offered $5/bet, $25/day as a starting recommendation): "$1-2/bet" —
+landed on **$2.00/bet, $10.00/day** (`config.EV_TRADE_SIZE_DOLLARS`/
+`EV_MAX_DAILY_LOSS_DOLLARS`, kept at the same 5x bet-size-to-daily-cap
+ratio the original $5/$25 proposal had, not left looser just because the
+bet size shrank). `bot.ev_main` (PID logged in `logs/ev_main_live_pid
+.txt`) was restarted with this config live. **Arb's `DRY_RUN` is
+untouched, still `True`** — confirmed directly before restarting.
+
+**A real gap found and closed in the same motion, before the flip
+mattered**: `bot/ev_executor.py` had NO durable record of a fill at all —
+a filled order (real or dry-run) only ever produced a log line, so once
+it scrolled past there was no way to later ask "did that bet actually
+win, was it worth it". New `ev_fills` table (`bot/db.py`) — one row per
+filled order, capturing the FULL decision-time context (ask/fair_prob/
+n_books/fee/net_edge, plus `event_ref` = SportsGameOdds' own eventID for
+later resolution) and a `dry_run` flag so simulated and real fills stay
+distinguishable in the same table. `execute_ev_opportunity()` now calls
+`db.log_ev_fill()` right after a fill, wrapped the same fail-safe way
+`_record_naked_position()` already is (a DB write failure is logged but
+never suppresses the real fill result).
+
+**`bot/ev_bet_analysis.py` (new)** — Michael separately asked for "an ev
+bet analysis tool to see if the bet is actually profitable" and pasted an
+elaborate sketch (Postgres, FastAPI, Next.js, Celery, Monte Carlo
+simulation, Bayesian EV inference — a full research-platform design),
+explicitly asking for "a shortened and minimized version". Built as ONE
+script reusing what already exists — no new database, no new data
+source, no new dependency:
+  - **Resolution**: pulls each open fill's real final score from
+    SportsGameOdds (`sgo.get_events_by_ids()`, already used by
+    `bot/ev_live.py`) and grades win/loss/push using the SAME
+    `_game_points()` helper `bot/book_backtest.py` already built and
+    tested for scoring a BOOK's prediction against the real outcome —
+    imported and reused directly, not re-derived a second way. Handles
+    moneyline/match (winner comparison), spread (margin-vs-line, same
+    push-on-exact-tie handling as `book_backtest.py`'s own
+    `spread_predictions()`), and total (combined-vs-line). A game less
+    than 1 day past its recorded `game_date` is left alone (games run
+    long/get postponed a day); one still unresolved after 14 days is
+    marked `unresolvable` rather than retried forever.
+  - **Report**: realized vs. expected PnL (`net_edge * size_dollars`, the
+    same style of estimate `bot/executor.py`'s own arb PnL calc already
+    uses), a Brier score comparing predicted `fair_prob` against the real
+    0/1 outcome (literally reusing `book_backtest.py`'s own calibration
+    idea, now applied to judge THIS strategy's bets instead of a sharp
+    book's), and a plain normal-approximation 95% CI on realized PnL
+    using Python's stdlib `statistics` module — the minimized version of
+    the mega-doc's Monte Carlo/Bayesian "is this real or am I just
+    running bad" question. Explicitly prints a small-sample caveat below
+    n=30 rather than reporting false precision. Separates real fills from
+    dry-run fills into two buckets so the (still-empty) real track record
+    is never diluted by simulated history.
+  - **Deliberately NOT built**: a second database, a web dashboard,
+    execution-quality/CLV-by-holding-period tracking, Kelly sizing,
+    drawdown percentiles, cross-platform lead/lag analysis, strategy
+    tagging/thesis logging. All real ideas from the sketch Michael
+    shared — worth it once there are tens of resolved bets, not before.
+  - 17 new tests (`test_ev_bet_analysis.py`, all pure-function — grading
+    and pnl math only, no live network/DB calls) + 2 more in
+    `test_ev_executor.py` covering the `db.log_ev_fill` wiring itself
+    (called with the right args; a DB write failure doesn't suppress a
+    reported fill). 1191 tests total. Live-smoke-tested against the real
+    (currently empty) `ev_fills` table with zero crashes — `python -m
+    bot.ev_bet_analysis` also calls `db.init_db()` first specifically
+    because the already-running `bot.main`/`bot.ev_main` processes
+    called it once, before `ev_fills` existed in the schema, so the live
+    DB file needed the new `CREATE TABLE IF NOT EXISTS` to actually run
+    once before this table existed.
+
+`python -m bot.ev_bet_analysis` is also still runnable by hand anytime for
+a fresh read. Nothing has filled yet as of this writing (the flip only
+just landed); the first real answer to "is this actually profitable" is
+still pending real fills AND their games finishing.
+
+**Wired to run automatically, same day, right after Michael asked "next
+step"**: `bot/ev_main.py`'s own loop now calls `ev_bet_analysis.
+resolve_pending()` itself every `config.EV_RESOLVE_INTERVAL_SECONDS`
+(default 6h, its own cadence - deliberately much longer than the 300s
+poll interval, since checking whether a game finished doesn't need
+poll-cycle frequency) - closes the "someone has to remember to run this"
+gap: real fills now get graded on their own as games finish, with no
+person needing to remember. Wrapped in its own try/except so a bad
+resolve pass logs an error rather than killing the whole +EV loop, the
+same fail-soft pattern `poll_once()`'s own family loop already uses.
+1211 tests total. Live session restarted the same day to pick this up -
+died silently and was noticed/restarted mid-session (no traceback, the
+same external-kill signature - terminal/sleep, not a code bug - already
+seen and documented earlier this project); zero fills existed yet at
+that point, so nothing was lost.

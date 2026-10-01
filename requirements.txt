@@ -1,0 +1,14 @@
+requests>=2.31.0
+python-dotenv>=1.0.0
+# Kalshi order-book streaming (bot/kalshi_ws.py) and request signing
+# (bot/kalshi_auth.py, shared with future order placement).
+websockets>=13.0
+cryptography>=42.0
+# Official Polymarket US SDK. Market-data calls need no credentials;
+# trading (not built yet) needs an Ed25519 key from polymarket.us/developer.
+polymarket-us>=0.1.2
+# zoneinfo (stdlib) has no timezone database on Windows — this supplies one
+# so ET-date conversion in bot/mlb_ingest.py is correct year-round.
+tzdata>=2024.1; platform_system == "Windows"
+# test-only
+pytest>=8.0

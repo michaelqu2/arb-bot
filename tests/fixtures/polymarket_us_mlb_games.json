@@ -1,0 +1,1490 @@
+[
+ {
+  "event": {
+   "id": "106559",
+   "ticker": "mlb-sd-sf-2026-09-11",
+   "slug": "mlb-sd-sf-2026-09-11",
+   "title": "San Diego Padres vs. San Francisco Giants",
+   "startDate": "2026-09-12T02:15:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-12T02:15:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3022,
+     "name": "San Diego Padres",
+     "abbreviation": "sd",
+     "alias": "San Diego Padres",
+     "safeName": "Padres",
+     "league": "mlb"
+    },
+    {
+     "id": 3024,
+     "name": "San Francisco Giants",
+     "abbreviation": "sf",
+     "alias": "San Francisco Giants",
+     "safeName": "Giants",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-sd-sf-2026-09-11",
+   "question": "Who will win in the upcoming baseball event San Diego Padres vs San Francisco Giants scheduled for September 12, 2026 at 2:15 AM UTC?",
+   "description": "This market will settle to the winner of the San Diego Padres vs San Francisco Giants MLB game scheduled for 2026-09-11 at 10:15PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-12T02:15:00Z",
+   "endDate": "2026-09-26T02:15:00Z",
+   "startDate": "2026-09-08T04:00:41Z",
+   "marketSides": [
+    {
+     "description": "San Diego Padres",
+     "long": true,
+     "identifier": "aec-mlb-sd-sf-2026-09-11",
+     "teamId": 3022,
+     "team": {
+      "id": 3022,
+      "name": "San Diego Padres",
+      "abbreviation": "sd",
+      "alias": "San Diego Padres",
+      "safeName": "Padres",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "San Francisco Giants",
+     "long": false,
+     "identifier": "aec-mlb-sd-sf-2026-09-11",
+     "teamId": 3024,
+     "team": {
+      "id": 3024,
+      "name": "San Francisco Giants",
+      "abbreviation": "sf",
+      "alias": "San Francisco Giants",
+      "safeName": "Giants",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-sd-sf-2026-09-11",
+   "currentPx": {
+    "value": "0.5520",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.4950",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "79.4900",
+   "openInterest": "75.4900",
+   "bestAsk": {
+    "value": "0.5550",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.5500",
+    "currency": "USD"
+   },
+   "askDepth": 14,
+   "bidDepth": 14,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.4950",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.505",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:53:51.158051999Z"
+   },
+   "longQuote": {
+    "value": "0.5550",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.45",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106556",
+   "ticker": "mlb-tex-az-2026-09-11",
+   "slug": "mlb-tex-az-2026-09-11",
+   "title": "Texas Rangers vs. Arizona Diamondbacks",
+   "startDate": "2026-09-12T01:40:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-12T01:40:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3027,
+     "name": "Texas Rangers",
+     "abbreviation": "tex",
+     "alias": "Texas Rangers",
+     "safeName": "Rangers",
+     "league": "mlb"
+    },
+    {
+     "id": 3002,
+     "name": "Arizona Diamondbacks",
+     "abbreviation": "az",
+     "alias": "Arizona Diamondbacks",
+     "safeName": "Diamondbacks",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-tex-az-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Texas Rangers vs Arizona Diamondbacks scheduled for September 12, 2026 at 1:40 AM UTC?",
+   "description": "This market will settle to the winner of the Texas Rangers vs Arizona Diamondbacks MLB game scheduled for 2026-09-11 at 9:40PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-12T01:40:00Z",
+   "endDate": "2026-09-26T01:40:00Z",
+   "startDate": "2026-09-08T04:00:21Z",
+   "marketSides": [
+    {
+     "description": "Texas Rangers",
+     "long": true,
+     "identifier": "aec-mlb-tex-az-2026-09-11",
+     "teamId": 3027,
+     "team": {
+      "id": 3027,
+      "name": "Texas Rangers",
+      "abbreviation": "tex",
+      "alias": "Texas Rangers",
+      "safeName": "Rangers",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Arizona Diamondbacks",
+     "long": false,
+     "identifier": "aec-mlb-tex-az-2026-09-11",
+     "teamId": 3002,
+     "team": {
+      "id": 3002,
+      "name": "Arizona Diamondbacks",
+      "abbreviation": "az",
+      "alias": "Arizona Diamondbacks",
+      "safeName": "Diamondbacks",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-tex-az-2026-09-11",
+   "currentPx": {
+    "value": "0.3820",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.4500",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "284.0300",
+   "openInterest": "136.3800",
+   "bestAsk": {
+    "value": "0.4550",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.3100",
+    "currency": "USD"
+   },
+   "askDepth": 12,
+   "bidDepth": 15,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.4500",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.55",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:54:18.305290532Z"
+   },
+   "longQuote": {
+    "value": "0.4550",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.69",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106568",
+   "ticker": "mlb-sea-ath-2026-09-11",
+   "slug": "mlb-sea-ath-2026-09-11",
+   "title": "Seattle Mariners vs. Athletics",
+   "startDate": "2026-09-12T01:40:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-12T01:40:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3023,
+     "name": "Seattle Mariners",
+     "abbreviation": "sea",
+     "alias": "Seattle Mariners",
+     "safeName": "Mariners",
+     "league": "mlb"
+    },
+    {
+     "id": 3000,
+     "name": "Athletics",
+     "abbreviation": "ath",
+     "alias": "Athletics",
+     "safeName": "Athletics",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-sea-ath-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Seattle Mariners vs Athletics scheduled for September 12, 2026 at 1:40 AM UTC?",
+   "description": "This market will settle to the winner of the Seattle Mariners vs Athletics MLB game scheduled for 2026-09-11 at 9:40PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-12T01:40:00Z",
+   "endDate": "2026-09-26T01:40:00Z",
+   "startDate": "2026-09-08T04:01:37Z",
+   "marketSides": [
+    {
+     "description": "Seattle Mariners",
+     "long": true,
+     "identifier": "aec-mlb-sea-ath-2026-09-11",
+     "teamId": 3023,
+     "team": {
+      "id": 3023,
+      "name": "Seattle Mariners",
+      "abbreviation": "sea",
+      "alias": "Seattle Mariners",
+      "safeName": "Mariners",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Athletics",
+     "long": false,
+     "identifier": "aec-mlb-sea-ath-2026-09-11",
+     "teamId": 3000,
+     "team": {
+      "id": 3000,
+      "name": "Athletics",
+      "abbreviation": "ath",
+      "alias": "Athletics",
+      "safeName": "Athletics",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-sea-ath-2026-09-11",
+   "currentPx": {
+    "value": "0.5150",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.4150",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "566.6300",
+   "openInterest": "241.2400",
+   "bestAsk": {
+    "value": "0.6100",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.4200",
+    "currency": "USD"
+   },
+   "askDepth": 14,
+   "bidDepth": 14,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.4150",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.585",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:54:18.202644552Z"
+   },
+   "longQuote": {
+    "value": "0.6100",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.58",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106561",
+   "ticker": "mlb-cle-min-2026-09-11",
+   "slug": "mlb-cle-min-2026-09-11",
+   "title": "Cleveland Guardians vs. Minnesota Twins",
+   "startDate": "2026-09-12T00:10:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-12T00:10:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3007,
+     "name": "Cleveland Guardians",
+     "abbreviation": "cle",
+     "alias": "Cleveland Guardians",
+     "safeName": "Guardians",
+     "league": "mlb"
+    },
+    {
+     "id": 3017,
+     "name": "Minnesota Twins",
+     "abbreviation": "min",
+     "alias": "Minnesota Twins",
+     "safeName": "Twins",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-cle-min-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Cleveland Guardians vs Minnesota Twins scheduled for September 12, 2026 at 12:10 AM UTC?",
+   "description": "This market will settle to the winner of the Cleveland Guardians vs Minnesota Twins MLB game scheduled for 2026-09-11 at 8:10PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-12T00:10:00Z",
+   "endDate": "2026-09-26T00:10:00Z",
+   "startDate": "2026-09-08T04:00:54Z",
+   "marketSides": [
+    {
+     "description": "Cleveland Guardians",
+     "long": true,
+     "identifier": "aec-mlb-cle-min-2026-09-11",
+     "teamId": 3007,
+     "team": {
+      "id": 3007,
+      "name": "Cleveland Guardians",
+      "abbreviation": "cle",
+      "alias": "Cleveland Guardians",
+      "safeName": "Guardians",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Minnesota Twins",
+     "long": false,
+     "identifier": "aec-mlb-cle-min-2026-09-11",
+     "teamId": 3017,
+     "team": {
+      "id": 3017,
+      "name": "Minnesota Twins",
+      "abbreviation": "min",
+      "alias": "Minnesota Twins",
+      "safeName": "Twins",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-cle-min-2026-09-11",
+   "currentPx": {
+    "value": "0.5000",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.4500",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "275.6000",
+   "openInterest": "129.6000",
+   "bestAsk": {
+    "value": "0.5400",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.4600",
+    "currency": "USD"
+   },
+   "askDepth": 15,
+   "bidDepth": 12,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.4500",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.55",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:53:54.314922597Z"
+   },
+   "longQuote": {
+    "value": "0.5400",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.54",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106569",
+   "ticker": "mlb-cws-stl-2026-09-11",
+   "slug": "mlb-cws-stl-2026-09-11",
+   "title": "Chicago White Sox vs. St. Louis Cardinals",
+   "startDate": "2026-09-12T00:15:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-12T00:15:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3009,
+     "name": "Chicago White Sox",
+     "abbreviation": "cws",
+     "alias": "Chicago White Sox",
+     "safeName": "White Sox",
+     "league": "mlb"
+    },
+    {
+     "id": 3025,
+     "name": "St. Louis Cardinals",
+     "abbreviation": "stl",
+     "alias": "St. Louis Cardinals",
+     "safeName": "Cardinals",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-cws-stl-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Chicago White Sox vs St. Louis Cardinals scheduled for September 12, 2026 at 12:15 AM UTC?",
+   "description": "This market will settle to the winner of the Chicago White Sox vs St. Louis Cardinals MLB game scheduled for 2026-09-11 at 8:15PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-12T00:15:00Z",
+   "endDate": "2026-09-26T00:15:00Z",
+   "startDate": "2026-09-08T04:01:43Z",
+   "marketSides": [
+    {
+     "description": "Chicago White Sox",
+     "long": true,
+     "identifier": "aec-mlb-cws-stl-2026-09-11",
+     "teamId": 3009,
+     "team": {
+      "id": 3009,
+      "name": "Chicago White Sox",
+      "abbreviation": "cws",
+      "alias": "Chicago White Sox",
+      "safeName": "White Sox",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "St. Louis Cardinals",
+     "long": false,
+     "identifier": "aec-mlb-cws-stl-2026-09-11",
+     "teamId": 3025,
+     "team": {
+      "id": 3025,
+      "name": "St. Louis Cardinals",
+      "abbreviation": "stl",
+      "alias": "St. Louis Cardinals",
+      "safeName": "Cardinals",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-cws-stl-2026-09-11",
+   "currentPx": {
+    "value": "0.5270",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.4700",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "242.3200",
+   "openInterest": "116.3200",
+   "bestAsk": {
+    "value": "0.5300",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.5250",
+    "currency": "USD"
+   },
+   "askDepth": 14,
+   "bidDepth": 12,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.4700",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.53",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:52:41.079376373Z"
+   },
+   "longQuote": {
+    "value": "0.5300",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.475",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106565",
+   "ticker": "mlb-cin-mil-2026-09-11",
+   "slug": "mlb-cin-mil-2026-09-11",
+   "title": "Cincinnati Reds vs. Milwaukee Brewers",
+   "startDate": "2026-09-11T23:45:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-11T23:45:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3006,
+     "name": "Cincinnati Reds",
+     "abbreviation": "cin",
+     "alias": "Cincinnati Reds",
+     "safeName": "Reds",
+     "league": "mlb"
+    },
+    {
+     "id": 3016,
+     "name": "Milwaukee Brewers",
+     "abbreviation": "mil",
+     "alias": "Milwaukee Brewers",
+     "safeName": "Brewers",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-cin-mil-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Cincinnati Reds vs Milwaukee Brewers scheduled for September 11, 2026 at 11:45 PM UTC?",
+   "description": "This market will settle to the winner of the Cincinnati Reds vs Milwaukee Brewers MLB game scheduled for 2026-09-11 at 7:45PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-11T23:45:00Z",
+   "endDate": "2026-09-25T23:45:00Z",
+   "startDate": "2026-09-08T04:01:18Z",
+   "marketSides": [
+    {
+     "description": "Cincinnati Reds",
+     "long": true,
+     "identifier": "aec-mlb-cin-mil-2026-09-11",
+     "teamId": 3006,
+     "team": {
+      "id": 3006,
+      "name": "Cincinnati Reds",
+      "abbreviation": "cin",
+      "alias": "Cincinnati Reds",
+      "safeName": "Reds",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Milwaukee Brewers",
+     "long": false,
+     "identifier": "aec-mlb-cin-mil-2026-09-11",
+     "teamId": 3016,
+     "team": {
+      "id": 3016,
+      "name": "Milwaukee Brewers",
+      "abbreviation": "mil",
+      "alias": "Milwaukee Brewers",
+      "safeName": "Brewers",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-cin-mil-2026-09-11",
+   "currentPx": {
+    "value": "0.3750",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.3550",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "237.3200",
+   "openInterest": "186.7100",
+   "bestAsk": {
+    "value": "0.3800",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.3700",
+    "currency": "USD"
+   },
+   "askDepth": 17,
+   "bidDepth": 15,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.3550",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.645",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:53:10.082897143Z"
+   },
+   "longQuote": {
+    "value": "0.3800",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.63",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106557",
+   "ticker": "mlb-hou-tb-2026-09-11",
+   "slug": "mlb-hou-tb-2026-09-11",
+   "title": "Houston Astros vs. Tampa Bay Rays",
+   "startDate": "2026-09-11T23:10:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-11T23:10:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3011,
+     "name": "Houston Astros",
+     "abbreviation": "hou",
+     "alias": "Houston Astros",
+     "safeName": "Astros",
+     "league": "mlb"
+    },
+    {
+     "id": 3026,
+     "name": "Tampa Bay Rays",
+     "abbreviation": "tb",
+     "alias": "Tampa Bay Rays",
+     "safeName": "Rays",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-hou-tb-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Houston Astros vs Tampa Bay Rays scheduled for September 11, 2026 at 11:10 PM UTC?",
+   "description": "This market will settle to the winner of the Houston Astros vs Tampa Bay Rays MLB game scheduled for 2026-09-11 at 7:10PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-11T23:10:00Z",
+   "endDate": "2026-09-25T23:10:00Z",
+   "startDate": "2026-09-08T04:00:28Z",
+   "marketSides": [
+    {
+     "description": "Houston Astros",
+     "long": true,
+     "identifier": "aec-mlb-hou-tb-2026-09-11",
+     "teamId": 3011,
+     "team": {
+      "id": 3011,
+      "name": "Houston Astros",
+      "abbreviation": "hou",
+      "alias": "Houston Astros",
+      "safeName": "Astros",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Tampa Bay Rays",
+     "long": false,
+     "identifier": "aec-mlb-hou-tb-2026-09-11",
+     "teamId": 3026,
+     "team": {
+      "id": 3026,
+      "name": "Tampa Bay Rays",
+      "abbreviation": "tb",
+      "alias": "Tampa Bay Rays",
+      "safeName": "Rays",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-hou-tb-2026-09-11",
+   "currentPx": {
+    "value": "0.3400",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.3650",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "763.1800",
+   "openInterest": "572.0000",
+   "bestAsk": {
+    "value": "0.3500",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.3300",
+    "currency": "USD"
+   },
+   "askDepth": 15,
+   "bidDepth": 16,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.3650",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.635",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:52:59.097556513Z"
+   },
+   "longQuote": {
+    "value": "0.3500",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.67",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106560",
+   "ticker": "mlb-nym-nyy-2026-09-11",
+   "slug": "mlb-nym-nyy-2026-09-11",
+   "title": "New York Mets vs. New York Yankees",
+   "startDate": "2026-09-11T23:05:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-11T23:05:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3018,
+     "name": "New York Mets",
+     "abbreviation": "nym",
+     "alias": "New York Mets",
+     "safeName": "Mets",
+     "league": "mlb"
+    },
+    {
+     "id": 3019,
+     "name": "New York Yankees",
+     "abbreviation": "nyy",
+     "alias": "New York Yankees",
+     "safeName": "Yankees",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-nym-nyy-2026-09-11",
+   "question": "Who will win in the upcoming baseball event New York Mets vs New York Yankees scheduled for September 11, 2026 at 11:05 PM UTC?",
+   "description": "This market will settle to the winner of the New York Mets vs New York Yankees MLB game scheduled for 2026-09-11 at 7:05PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-11T23:05:00Z",
+   "endDate": "2026-09-25T23:05:00Z",
+   "startDate": "2026-09-08T04:00:48Z",
+   "marketSides": [
+    {
+     "description": "New York Mets",
+     "long": true,
+     "identifier": "aec-mlb-nym-nyy-2026-09-11",
+     "teamId": 3018,
+     "team": {
+      "id": 3018,
+      "name": "New York Mets",
+      "abbreviation": "nym",
+      "alias": "New York Mets",
+      "safeName": "Mets",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "New York Yankees",
+     "long": false,
+     "identifier": "aec-mlb-nym-nyy-2026-09-11",
+     "teamId": 3019,
+     "team": {
+      "id": 3019,
+      "name": "New York Yankees",
+      "abbreviation": "nyy",
+      "alias": "New York Yankees",
+      "safeName": "Yankees",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-nym-nyy-2026-09-11",
+   "currentPx": {
+    "value": "0.4420",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.4300",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "901.6600",
+   "openInterest": "337.9200",
+   "bestAsk": {
+    "value": "0.4550",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.4300",
+    "currency": "USD"
+   },
+   "askDepth": 15,
+   "bidDepth": 17,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.4300",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.57",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:54:39.059361409Z"
+   },
+   "longQuote": {
+    "value": "0.4550",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.57",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106563",
+   "ticker": "mlb-lad-mia-2026-09-11",
+   "slug": "mlb-lad-mia-2026-09-11",
+   "title": "Los Angeles Dodgers vs. Miami Marlins",
+   "startDate": "2026-09-11T23:10:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-11T23:10:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3014,
+     "name": "Los Angeles Dodgers",
+     "abbreviation": "lad",
+     "alias": "Los Angeles Dodgers",
+     "safeName": "Dodgers",
+     "league": "mlb"
+    },
+    {
+     "id": 3015,
+     "name": "Miami Marlins",
+     "abbreviation": "mia",
+     "alias": "Miami Marlins",
+     "safeName": "Marlins",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-lad-mia-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Los Angeles Dodgers vs Miami Marlins scheduled for September 11, 2026 at 11:10 PM UTC?",
+   "description": "This market will settle to the winner of the Los Angeles Dodgers vs Miami Marlins MLB game scheduled for 2026-09-11 at 7:10PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-11T23:10:00Z",
+   "endDate": "2026-09-25T23:10:00Z",
+   "startDate": "2026-09-08T04:01:06Z",
+   "marketSides": [
+    {
+     "description": "Los Angeles Dodgers",
+     "long": true,
+     "identifier": "aec-mlb-lad-mia-2026-09-11",
+     "teamId": 3014,
+     "team": {
+      "id": 3014,
+      "name": "Los Angeles Dodgers",
+      "abbreviation": "lad",
+      "alias": "Los Angeles Dodgers",
+      "safeName": "Dodgers",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Miami Marlins",
+     "long": false,
+     "identifier": "aec-mlb-lad-mia-2026-09-11",
+     "teamId": 3015,
+     "team": {
+      "id": 3015,
+      "name": "Miami Marlins",
+      "abbreviation": "mia",
+      "alias": "Miami Marlins",
+      "safeName": "Marlins",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-lad-mia-2026-09-11",
+   "currentPx": {
+    "value": "0.6500",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.6400",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "1142.5300",
+   "openInterest": "498.6800",
+   "bestAsk": {
+    "value": "0.6850",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.6150",
+    "currency": "USD"
+   },
+   "askDepth": 9,
+   "bidDepth": 15,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.6400",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.36",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:53:41.847816743Z"
+   },
+   "longQuote": {
+    "value": "0.6850",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.385",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106564",
+   "ticker": "mlb-kc-bos-2026-09-11",
+   "slug": "mlb-kc-bos-2026-09-11",
+   "title": "Kansas City Royals vs. Boston Red Sox",
+   "startDate": "2026-09-11T23:10:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-11T23:10:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3012,
+     "name": "Kansas City Royals",
+     "abbreviation": "kc",
+     "alias": "Kansas City Royals",
+     "safeName": "Royals",
+     "league": "mlb"
+    },
+    {
+     "id": 3004,
+     "name": "Boston Red Sox",
+     "abbreviation": "bos",
+     "alias": "Boston Red Sox",
+     "safeName": "Red Sox",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-kc-bos-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Kansas City Royals vs Boston Red Sox scheduled for September 11, 2026 at 11:10 PM UTC?",
+   "description": "This market will settle to the winner of the Kansas City Royals vs Boston Red Sox MLB game scheduled for 2026-09-11 at 7:10PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-11T23:10:00Z",
+   "endDate": "2026-09-25T23:10:00Z",
+   "startDate": "2026-09-08T04:01:12Z",
+   "marketSides": [
+    {
+     "description": "Kansas City Royals",
+     "long": true,
+     "identifier": "aec-mlb-kc-bos-2026-09-11",
+     "teamId": 3012,
+     "team": {
+      "id": 3012,
+      "name": "Kansas City Royals",
+      "abbreviation": "kc",
+      "alias": "Kansas City Royals",
+      "safeName": "Royals",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Boston Red Sox",
+     "long": false,
+     "identifier": "aec-mlb-kc-bos-2026-09-11",
+     "teamId": 3004,
+     "team": {
+      "id": 3004,
+      "name": "Boston Red Sox",
+      "abbreviation": "bos",
+      "alias": "Boston Red Sox",
+      "safeName": "Red Sox",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-kc-bos-2026-09-11",
+   "currentPx": {
+    "value": "0.3320",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.3650",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "486.1400",
+   "openInterest": "369.1400",
+   "bestAsk": {
+    "value": "0.3700",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.2950",
+    "currency": "USD"
+   },
+   "askDepth": 18,
+   "bidDepth": 11,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.3650",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.635",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:49:37.140718524Z"
+   },
+   "longQuote": {
+    "value": "0.3700",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.705",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106566",
+   "ticker": "mlb-phi-atl-2026-09-11",
+   "slug": "mlb-phi-atl-2026-09-11",
+   "title": "Philadelphia Phillies vs. Atlanta Braves",
+   "startDate": "2026-09-11T23:15:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-11T23:15:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3020,
+     "name": "Philadelphia Phillies",
+     "abbreviation": "phi",
+     "alias": "Philadelphia Phillies",
+     "safeName": "Phillies",
+     "league": "mlb"
+    },
+    {
+     "id": 3001,
+     "name": "Atlanta Braves",
+     "abbreviation": "atl",
+     "alias": "Atlanta Braves",
+     "safeName": "Braves",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-phi-atl-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Philadelphia Phillies vs Atlanta Braves scheduled for September 11, 2026 at 11:15 PM UTC?",
+   "description": "This market will settle to the winner of the Philadelphia Phillies vs Atlanta Braves MLB game scheduled for 2026-09-11 at 7:15PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-11T23:15:00Z",
+   "endDate": "2026-09-25T23:15:00Z",
+   "startDate": "2026-09-08T04:01:25Z",
+   "marketSides": [
+    {
+     "description": "Philadelphia Phillies",
+     "long": true,
+     "identifier": "aec-mlb-phi-atl-2026-09-11",
+     "teamId": 3020,
+     "team": {
+      "id": 3020,
+      "name": "Philadelphia Phillies",
+      "abbreviation": "phi",
+      "alias": "Philadelphia Phillies",
+      "safeName": "Phillies",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Atlanta Braves",
+     "long": false,
+     "identifier": "aec-mlb-phi-atl-2026-09-11",
+     "teamId": 3001,
+     "team": {
+      "id": 3001,
+      "name": "Atlanta Braves",
+      "abbreviation": "atl",
+      "alias": "Atlanta Braves",
+      "safeName": "Braves",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-phi-atl-2026-09-11",
+   "currentPx": {
+    "value": "0.4100",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.3850",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "266.4500",
+   "openInterest": "266.4500",
+   "bestAsk": {
+    "value": "0.4200",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.4000",
+    "currency": "USD"
+   },
+   "askDepth": 18,
+   "bidDepth": 13,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.3850",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.615",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:54:22.904409894Z"
+   },
+   "longQuote": {
+    "value": "0.4200",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.6",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ },
+ {
+  "event": {
+   "id": "106567",
+   "ticker": "mlb-bal-tor-2026-09-11",
+   "slug": "mlb-bal-tor-2026-09-11",
+   "title": "Baltimore Orioles vs. Toronto Blue Jays",
+   "startDate": "2026-09-11T23:07:00Z",
+   "endDate": "2026-09-11T23:59:00Z",
+   "startTime": "2026-09-11T23:07:00Z",
+   "seriesSlug": "mlb-2026",
+   "active": true,
+   "closed": false,
+   "archived": false,
+   "period": "NS",
+   "category": "sports",
+   "teams": [
+    {
+     "id": 3003,
+     "name": "Baltimore Orioles",
+     "abbreviation": "bal",
+     "alias": "Baltimore Orioles",
+     "safeName": "Orioles",
+     "league": "mlb"
+    },
+    {
+     "id": 3028,
+     "name": "Toronto Blue Jays",
+     "abbreviation": "tor",
+     "alias": "Toronto Blue Jays",
+     "safeName": "Blue Jays",
+     "league": "mlb"
+    }
+   ]
+  },
+  "moneyline": {
+   "slug": "aec-mlb-bal-tor-2026-09-11",
+   "question": "Who will win in the upcoming baseball event Baltimore Orioles vs Toronto Blue Jays scheduled for September 11, 2026 at 11:07 PM UTC?",
+   "description": "This market will settle to the winner of the Baltimore Orioles vs Toronto Blue Jays MLB game scheduled for 2026-09-11 at 7:07PM ET. Extra innings are included if played. If the game is delayed, postponed, or suspended and not rescheduled to a date within two weeks of the originally scheduled date, the market will settle to the last fair market price. Outcome sourced from MLB.",
+   "marketType": "moneyline",
+   "sportsMarketType": "baseball_team_full_game_winner",
+   "active": true,
+   "closed": false,
+   "gameStartTime": "2026-09-11T23:07:00Z",
+   "endDate": "2026-09-25T23:07:00Z",
+   "startDate": "2026-09-08T04:01:31Z",
+   "marketSides": [
+    {
+     "description": "Baltimore Orioles",
+     "long": true,
+     "identifier": "aec-mlb-bal-tor-2026-09-11",
+     "teamId": 3003,
+     "team": {
+      "id": 3003,
+      "name": "Baltimore Orioles",
+      "abbreviation": "bal",
+      "alias": "Baltimore Orioles",
+      "safeName": "Orioles",
+      "league": "mlb"
+     }
+    },
+    {
+     "description": "Toronto Blue Jays",
+     "long": false,
+     "identifier": "aec-mlb-bal-tor-2026-09-11",
+     "teamId": 3028,
+     "team": {
+      "id": 3028,
+      "name": "Toronto Blue Jays",
+      "abbreviation": "tor",
+      "alias": "Toronto Blue Jays",
+      "safeName": "Blue Jays",
+      "league": "mlb"
+     }
+    }
+   ]
+  },
+  "bbo": {
+   "marketSlug": "aec-mlb-bal-tor-2026-09-11",
+   "currentPx": {
+    "value": "0.4270",
+    "currency": "USD"
+   },
+   "lastTradePx": {
+    "value": "0.4250",
+    "currency": "USD"
+   },
+   "settlementPx": {
+    "value": "0.0000",
+    "currency": "USD"
+   },
+   "sharesTraded": "25.8400",
+   "openInterest": "25.7400",
+   "bestAsk": {
+    "value": "0.4300",
+    "currency": "USD"
+   },
+   "bestBid": {
+    "value": "0.4250",
+    "currency": "USD"
+   },
+   "askDepth": 13,
+   "bidDepth": 12,
+   "lastPriceSample": {
+    "longPx": {
+     "value": "0.4250",
+     "currency": "USD"
+    },
+    "shortPx": {
+     "value": "0.575",
+     "currency": "USD"
+    },
+    "ts": "2026-09-09T11:52:56.991435977Z"
+   },
+   "longQuote": {
+    "value": "0.4300",
+    "currency": "USD"
+   },
+   "shortQuote": {
+    "value": "0.575",
+    "currency": "USD"
+   },
+   "state": "MARKET_STATE_OPEN"
+  }
+ }
+]

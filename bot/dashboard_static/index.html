@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>+EV Bet Analysis</title>
+<style>
+  :root {
+    --bg: #0b0d12; --bg-alt: #12151c; --panel: #171a22; --panel-2: #1c202a;
+    --border: #262b38; --text: #e8eaf0; --muted: #8891a6; --muted-2: #5c6479;
+    --green: #34d399; --green-dim: #1a5c47; --red: #f5657a; --red-dim: #5c1c28;
+    --accent: #5b9dff; --accent-dim: #1e3a63; --gold: #f4c15c;
+  }
+  * { box-sizing: border-box; }
+  html, body { background: var(--bg); }
+  body {
+    margin: 0; padding: 28px; color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px; line-height: 1.4;
+    background: radial-gradient(ellipse 1200px 500px at 20% -10%, rgba(91,157,255,0.08), transparent),
+               radial-gradient(ellipse 1000px 500px at 100% 0%, rgba(52,211,153,0.06), transparent),
+               var(--bg);
+  }
+  h1 { font-size: 21px; margin: 0 0 2px; letter-spacing: -0.01em; }
+  h2 {
+    font-size: 13px; margin: 0 0 14px; color: var(--muted); font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; gap: 7px;
+  }
+  h3 { margin: 0; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .topbar {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    margin-bottom: 22px; flex-wrap: wrap; gap: 12px;
+  }
+  button {
+    background: linear-gradient(180deg, #6aa8ff, var(--accent)); color: #fff; border: none;
+    padding: 9px 16px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+    box-shadow: 0 2px 8px rgba(91,157,255,0.25);
+  }
+  button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+  button.ghost {
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text); box-shadow: none;
+  }
+  .section { margin-bottom: 26px; }
+  .panel {
+    background: linear-gradient(180deg, var(--panel), var(--bg-alt));
+    border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+  }
+  .banner {
+    padding: 12px 18px; border-radius: 10px; font-weight: 600; margin-bottom: 22px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .banner.ok { background: rgba(52,211,153,0.1); color: var(--green); border: 1px solid rgba(52,211,153,0.28); }
+  .banner.bad { background: rgba(245,101,122,0.1); color: var(--red); border: 1px solid rgba(245,101,122,0.28); }
+
+  /* Hero stats */
+  .hero-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 22px; }
+  .hero-card {
+    background: linear-gradient(160deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+  }
+  .hero-card .hero-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
+  .hero-card .hero-value { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .hero-card .hero-sub { font-size: 11.5px; color: var(--muted-2); margin-top: 4px; }
+
+  .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+
+  .pos { color: var(--green); } .neg { color: var(--red); } .muted { color: var(--muted); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  .card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card h3 { margin: 0 0 10px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; }
+  .card .row { display: flex; justify-content: space-between; margin: 5px 0; font-size: 13px; gap: 10px; }
+  .card .row .label { color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:hover td { background: rgba(255,255,255,0.025); }
+  .table-wrap { overflow-x: auto; }
+
+  .bucket-row { display: grid; grid-template-columns: 120px 1fr 100px; align-items: center; gap: 10px; margin: 7px 0; font-size: 12.5px; }
+  .bucket-bar-bg { background: #1a1e28; border-radius: 5px; height: 18px; position: relative; overflow: hidden; }
+  .bucket-bar { height: 100%; border-radius: 5px; }
+  .bucket-bar.pos { background: linear-gradient(90deg, var(--green-dim), var(--green)); }
+  .bucket-bar.neg { background: linear-gradient(90deg, var(--red-dim), var(--red)); }
+  .empty { color: var(--muted-2); font-style: italic; padding: 10px 0; font-size: 12.5px; }
+  .flex-gap { display: flex; gap: 18px; flex-wrap: wrap; }
+  .flex-gap > .panel { flex: 1; min-width: 320px; }
+  code { color: var(--accent); background: rgba(91,157,255,0.08); padding: 1px 5px; border-radius: 4px; font-size: 11.5px; }
+
+  /* Chart */
+  .chart-svg { width: 100%; height: auto; overflow: visible; }
+  .chart-line-realized { stroke: var(--accent); stroke-width: 2.25; }
+  .chart-line-expected { stroke: var(--gold); stroke-width: 1.75; stroke-dasharray: 5,4; }
+  .chart-line-clv { stroke: var(--green); stroke-width: 1.75; stroke-dasharray: 1,3; }
+  .chart-zero-line { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2,3; }
+  .chart-dot-realized { fill: var(--accent); }
+  .chart-dot-expected { fill: var(--gold); }
+  .chart-dot-clv { fill: var(--green); }
+  .axis-label { fill: var(--muted-2); font-size: 9.5px; }
+  .chart-legend { display: flex; gap: 18px; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .chart-legend .swatch { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
+
+  /* Calendar */
+  .calendar-months { display: flex; gap: 22px; flex-wrap: wrap; }
+  .cal-month-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+  .cal-weekday-header, .cal-grid { display: grid; grid-template-columns: repeat(7, 26px); gap: 4px; }
+  .cal-weekday-header { margin-bottom: 4px; }
+  .cal-weekday-header span { font-size: 9px; color: var(--muted-2); text-align: center; }
+  .cal-cell {
+    width: 26px; height: 26px; border-radius: 6px; display: flex; align-items: center;
+    justify-content: center; font-size: 9.5px; color: var(--muted); background: #171a22;
+    border: 1px solid var(--border);
+  }
+  .cal-cell.empty-cell { background: transparent; border: none; }
+  .cal-cell.cal-nodata { opacity: 0.35; }
+  .cal-cell.cal-pos { background: var(--green); color: #04150c; font-weight: 700; border-color: transparent; }
+  .cal-cell.cal-neg { background: var(--red); color: #24040a; font-weight: 700; border-color: transparent; }
+  .cal-cell.cal-flat { background: var(--muted-2); color: #0b0d12; border-color: transparent; }
+  .cal-legend { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11px; color: var(--muted); }
+  .cal-legend .cal-cell { width: 14px; height: 14px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div>
+    <h1>📊 +EV Bet Analysis</h1>
+    <div class="sub" id="lastUpdated">loading…</div>
+  </div>
+  <div>
+    <button class="ghost" id="resolveBtn" onclick="resolveNow()">Resolve pending fills</button>
+  </div>
+</div>
+
+<div id="healthBanner" class="banner ok">checking trading health…</div>
+
+<div class="section">
+  <div class="hero-grid" id="heroStats"></div>
+</div>
+
+<div class="section two-col">
+  <div class="panel">
+    <h2>💰 Bankroll — realized vs. expected vs. CLV-implied</h2>
+    <div id="chart"></div>
+    <div class="chart-legend">
+      <span><span class="swatch" style="background:var(--accent)"></span>Realized</span>
+      <span><span class="swatch" style="background:var(--gold);border-bottom:2px dashed var(--gold)"></span>Expected (decision-time edge)</span>
+      <span><span class="swatch" style="background:var(--green);border-bottom:2px dotted var(--green)"></span>CLV-implied ("if closing was right")</span>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>📅 Calendar</h2>
+    <div id="calendar"></div>
+    <div class="cal-legend">
+      <span class="cal-cell cal-neg"></span><span>loss day</span>
+      <span class="cal-cell cal-flat"></span><span>flat</span>
+      <span class="cal-cell cal-pos"></span><span>profit day</span>
+      <span class="cal-cell cal-nodata"></span><span>no bets</span>
+    </div>
+  </div>
+</div>
+
+<div class="panel section" id="openPanel">
+  <h2>🎯 Open positions</h2>
+  <div id="openBudget" class="sub" style="margin-bottom:10px"></div>
+  <div class="table-wrap"><table id="openTable"><thead>
+    <tr><th>Match</th><th>Outcome</th><th>Venue</th><th>Size</th><th>Fair prob</th><th>Edge</th><th>Source</th><th>Age</th></tr>
+  </thead><tbody></tbody></table></div>
+</div>
+
+<div class="section">
+  <h2 style="margin-bottom:10px">Results breakdown</h2>
+  <div class="cards" id="summaryCards"></div>
+</div>
+
+<div class="section flex-gap">
+  <div class="panel">
+    <h2>By decision-time edge band</h2>
+    <div id="edgeBuckets"></div>
+  </div>
+  <div class="panel">
+    <h2>By sharp-consensus fair prob</h2>
+    <div id="fairProbBuckets"></div>
+  </div>
+</div>
+
+<div class="panel section" id="liveDriftPanel">
+  <h2>⚡ Live short-horizon drift (replaces CLV for live bets)</h2>
+  <div class="sub" style="margin-bottom:12px">Pregame CLV = closing line right before kickoff. Live bets use a
+    different, honest metric instead: how the market moved at several fixed delays after
+    the bet — "did it move toward my side", not "who won". Brier score (in the Real —
+    live game card above) is the primary calibration signal for live bets; this is a
+    faster, lower-variance early-warning proxy.</div>
+  <div id="liveDrift"></div>
+</div>
+
+<div class="panel section">
+  <h2>⏱️ Live bets by game-time-elapsed at decision</h2>
+  <div class="sub" style="margin-bottom:12px">Early-game bets have little "convergence contamination" (the market
+    catching up to the final result rather than genuine skill); late-game bets have a
+    lot. If edge/calibration is concentrated early/mid rather than late, that's more
+    likely real skill.</div>
+  <div id="elapsedBuckets"></div>
+</div>
+
+<div class="panel section">
+  <h2>🏆 Results by sport / family</h2>
+  <div class="table-wrap"><table id="breakdownTable"><thead>
+    <tr><th>Sport</th><th>Family</th><th>N</th><th>W-L</th><th>Win%</th><th>Staked</th><th>Realized</th><th>ROI</th><th>Brier</th><th>Expected edge</th></tr>
+  </thead><tbody></tbody></table></div>
+</div>
+
+<div class="panel section" id="dynamicPanel">
+  <h2>🎛️ Dynamic (self-tuning) parameters</h2>
+  <div id="dynamicList"></div>
+</div>
+
+<div class="panel section">
+  <h2>🕘 Recent real fills</h2>
+  <div class="table-wrap"><table id="recentTable"><thead>
+    <tr><th>Match</th><th>Outcome</th><th>Fam</th><th>Src</th><th>Size</th><th>Ask</th><th>Fair</th><th>Odds</th><th>Edge</th><th>Result</th><th>PnL</th><th>CLV / Drift</th></tr>
+  </thead><tbody></tbody></table></div>
+</div>
+
+<script>
+const REFRESH_MS = 15000;
+
+function money(x, signed) {
+  if (x === null || x === undefined) return '—';
+  const s = (signed && x >= 0 ? '+' : '') + x.toFixed(2);
+  return '$' + s;
+}
+function moneyShort(x, signed) {
+  if (x === null || x === undefined) return '—';
+  const abs = Math.abs(x);
+  const sign = signed && x >= 0 ? '+' : (x < 0 ? '-' : '');
+  const val = abs >= 1000 ? (abs / 1000).toFixed(1) + 'k' : abs.toFixed(0);
+  return sign + '$' + val;
+}
+function pct(x, digits) {
+  if (x === null || x === undefined) return '—';
+  digits = digits === undefined ? 1 : digits;
+  return (x >= 0 ? '+' : '') + (x * 100).toFixed(digits) + '%';
+}
+function pctPlain(x, digits) {
+  if (x === null || x === undefined) return '—';
+  digits = digits === undefined ? 1 : digits;
+  return (x * 100).toFixed(digits) + '%';
+}
+function cls(x) { return x > 0 ? 'pos' : x < 0 ? 'neg' : 'muted'; }
+function fmtAge(h) {
+  if (h < 1) return Math.round(h * 60) + 'm';
+  if (h < 48) return h.toFixed(1) + 'h';
+  return (h / 24).toFixed(1) + 'd';
+}
+function esc(s) { return (s === null || s === undefined) ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function renderHealth(h) {
+  const el = document.getElementById('healthBanner');
+  el.className = 'banner ' + (h.keep_trading ? 'ok' : 'bad');
+  el.innerHTML = (h.keep_trading ? '✓ Trading OK — ' : '✗ TRADING HALTED — ') + esc(h.reason);
+}
+
+// --- Hero stats -------------------------------------------------------
+
+function heroCard(label, value, valueCls, subtext) {
+  return `<div class="hero-card">
+    <div class="hero-label">${label}</div>
+    <div class="hero-value ${valueCls || ''}">${value}</div>
+    ${subtext ? `<div class="hero-sub">${subtext}</div>` : ''}
+  </div>`;
+}
+
+function renderHero(summary, dailySeries, openPositions) {
+  const real = summary.real;
+  const days = dailySeries.length;
+  const lastCum = days ? dailySeries[days - 1].cumulative_realized_pnl : 0;
+  const lastExpCum = days ? dailySeries[days - 1].cumulative_expected_pnl : 0;
+  const lastClvCum = days ? dailySeries[days - 1].cumulative_clv_implied_pnl : 0;
+  const winRate = real.win_rate !== null ? pctPlain(real.win_rate, 1) : '—';
+  const clvSub = real.clv_implied_n
+    ? `n=${real.clv_implied_n}/${real.n} w/ known closing`
+    : 'no closing data yet';
+
+  document.getElementById('heroStats').innerHTML =
+    heroCard('Realized PnL', money(lastCum, true), cls(lastCum), `${real.n} resolved bets`) +
+    heroCard('Expected PnL', money(lastExpCum, true), cls(lastExpCum), 'decision-time, raw') +
+    heroCard('CLV-implied PnL', money(lastClvCum, true), cls(lastClvCum), clvSub) +
+    heroCard('ROI', real.roi !== null ? real.roi.toFixed(1) + '%' : '—', cls(real.roi), `$${real.staked.toFixed(0)} staked`) +
+    heroCard('Win rate', winRate, 'muted', `${real.wins}-${real.losses}-${real.pushes}`) +
+    heroCard('Brier score', real.brier !== null ? real.brier.toFixed(4) : '—', 'muted', 'lower = sharper') +
+    heroCard('Days tracked', String(days), 'muted', `${openPositions.open_count} open now`);
+}
+
+// --- Chart (cumulative realized vs expected PnL) -----------------------
+
+function renderChart(series) {
+  const el = document.getElementById('chart');
+  if (!series.length) { el.innerHTML = '<div class="empty">No resolved bets yet — the bankroll curve will appear here.</div>'; return; }
+
+  const width = 640, height = 260;
+  const pad = {top: 18, right: 16, bottom: 26, left: 64};
+  const w = width - pad.left - pad.right;
+  const h = height - pad.top - pad.bottom;
+
+  const realized = series.map(d => d.cumulative_realized_pnl);
+  const expected = series.map(d => d.cumulative_expected_pnl);
+  const clvImplied = series.map(d => d.cumulative_clv_implied_pnl);
+  const allVals = realized.concat(expected).concat(clvImplied).concat([0]);
+  const minV = Math.min(...allVals), maxV = Math.max(...allVals);
+  const range = (maxV - minV) || 1;
+
+  const x = i => pad.left + (series.length === 1 ? w / 2 : (i / (series.length - 1)) * w);
+  const y = v => pad.top + h - ((v - minV) / range) * h;
+
+  const pathFor = vals => vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const dotsFor = (vals, klass, extra) => vals.map((v, i) =>
+    `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3" class="${klass}"><title>${esc(series[i].date)}: ${money(v, true)}${extra ? esc(extra(series[i])) : ''}</title></circle>`
+  ).join('');
+
+  const zeroY = y(0);
+  const labelIdxs = series.length <= 6 ? series.map((_, i) => i)
+    : [0, Math.floor((series.length - 1) / 2), series.length - 1];
+  const xLabels = labelIdxs.map(i =>
+    `<text x="${x(i).toFixed(1)}" y="${height - 6}" class="axis-label" text-anchor="middle">${esc(series[i].date.slice(5))}</text>`
+  ).join('');
+
+  el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" class="chart-svg">
+    <line x1="${pad.left}" y1="${zeroY.toFixed(1)}" x2="${width - pad.right}" y2="${zeroY.toFixed(1)}" class="chart-zero-line"/>
+    <text x="${pad.left - 8}" y="${(pad.top + 4).toFixed(1)}" class="axis-label" text-anchor="end">${moneyShort(maxV, true)}</text>
+    <text x="${pad.left - 8}" y="${(pad.top + h).toFixed(1)}" class="axis-label" text-anchor="end">${moneyShort(minV, true)}</text>
+    <path d="${pathFor(expected)}" class="chart-line-expected" fill="none"/>
+    <path d="${pathFor(clvImplied)}" class="chart-line-clv" fill="none"/>
+    <path d="${pathFor(realized)}" class="chart-line-realized" fill="none"/>
+    ${dotsFor(expected, 'chart-dot-expected')}
+    ${dotsFor(clvImplied, 'chart-dot-clv', d => ` (n=${d.clv_implied_n})`)}
+    ${dotsFor(realized, 'chart-dot-realized')}
+    ${xLabels}
+  </svg>`;
+}
+
+// --- Calendar heatmap (Pikkit-style) -----------------------------------
+
+function renderCalendar(series) {
+  const el = document.getElementById('calendar');
+  if (!series.length) { el.innerHTML = '<div class="empty">No resolved bets yet.</div>'; return; }
+
+  const byDate = {};
+  let maxAbs = 1;
+  for (const d of series) { byDate[d.date] = d; maxAbs = Math.max(maxAbs, Math.abs(d.realized_pnl)); }
+
+  const dates = series.map(d => d.date).sort();
+  const first = new Date(dates[0] + 'T00:00:00');
+  const last = new Date(dates[dates.length - 1] + 'T00:00:00');
+  const months = [];
+  let cursor = new Date(first.getFullYear(), first.getMonth(), 1);
+  const endCursor = new Date(last.getFullYear(), last.getMonth(), 1);
+  while (cursor <= endCursor) {
+    months.push(new Date(cursor));
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+  }
+  const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const weekdays = ['S','M','T','W','T','F','S'];
+
+  el.innerHTML = '<div class="calendar-months">' + months.map(m => {
+    const year = m.getFullYear(), month = m.getMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const startWeekday = new Date(year, month, 1).getDay();
+    let cells = '';
+    for (let i = 0; i < startWeekday; i++) cells += '<div class="cal-cell empty-cell"></div>';
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const d = byDate[dateStr];
+      if (d) {
+        const intensity = (0.35 + Math.min(1, Math.abs(d.realized_pnl) / maxAbs) * 0.65).toFixed(2);
+        const kind = d.realized_pnl > 0 ? 'cal-pos' : d.realized_pnl < 0 ? 'cal-neg' : 'cal-flat';
+        const tip = `${dateStr}\n${money(d.realized_pnl, true)} realized (expected ${money(d.expected_pnl, true)})\n${d.n} bet(s), ${d.wins}-${d.losses}`;
+        cells += `<div class="cal-cell ${kind}" style="opacity:${intensity}" title="${esc(tip)}">${day}</div>`;
+      } else {
+        cells += `<div class="cal-cell cal-nodata">${day}</div>`;
+      }
+    }
+    return `<div class="cal-month">
+      <div class="cal-month-label">${monthNames[month]} ${year}</div>
+      <div class="cal-weekday-header">${weekdays.map(w => `<span>${w}</span>`).join('')}</div>
+      <div class="cal-grid">${cells}</div>
+    </div>`;
+  }).join('') + '</div>';
+}
+
+// --- Open positions ------------------------------------------------------
+
+function renderOpen(op) {
+  document.getElementById('openBudget').textContent =
+    `Today's stake: ${money(op.spent_today)} / ${money(op.daily_budget)} budget ` +
+    `(${money(op.remaining_today)} remaining)  ·  ` +
+    `Positions: ${op.open_count} / ${op.position_cap} cap` +
+    (op.dry_run_count ? `  ·  (+ ${op.dry_run_count} dry-run, not real money)` : '');
+  const tbody = document.querySelector('#openTable tbody');
+  tbody.innerHTML = '';
+  if (!op.real.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="empty">No open real positions</td></tr>';
+    return;
+  }
+  for (const f of op.real) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${esc(f.match_key)}</td><td>${esc(f.outcome)}</td><td>${esc(f.venue)}</td>
+      <td>${money(f.size_dollars)}</td><td>${pctPlain(f.fair_prob, 0)}</td>
+      <td class="${cls(f.net_edge)}">${pct(f.net_edge)}</td><td>${esc(f.source)}</td>
+      <td>${fmtAge(f.age_hours)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+// --- Summary cards ---------------------------------------------------
+
+function summaryCard(title, s) {
+  if (!s || s.n === 0) {
+    return `<div class="card"><h3>${title}</h3><div class="empty">No resolved bets yet</div></div>`;
+  }
+  const winRate = s.win_rate !== null ? pctPlain(s.win_rate, 1) : '—';
+  let ciLine = '';
+  if (s.ci) {
+    const v = s.ci.verdict;
+    const label = v === 'positive' ? 'CI above zero' : v === 'negative' ? 'CI below zero' : 'CI straddles zero';
+    ciLine = `<div class="row"><span class="label">95% CI</span><span class="${v === 'positive' ? 'pos' : v === 'negative' ? 'neg' : 'muted'}">${label}</span></div>`;
+  }
+  let clvLine = '';
+  if (s.clv) {
+    clvLine = `<div class="row"><span class="label">CLV (median)</span><span class="${cls(s.clv.median)}">${pct(s.clv.median, 1)}</span></div>`;
+  }
+  let clvPnlLine = '';
+  if (s.clv_implied_n) {
+    clvPnlLine = `<div class="row"><span class="label">CLV-implied PnL (n=${s.clv_implied_n}/${s.n})</span>
+      <span class="${cls(s.clv_implied_pnl)}">${money(s.clv_implied_pnl, true)}</span></div>`;
+  }
+  return `<div class="card"><h3>${title}</h3>
+    <div class="row"><span class="label">Record</span><span>${s.wins}-${s.losses}-${s.pushes} (${winRate})</span></div>
+    <div class="row"><span class="label">Realized PnL</span><span class="${cls(s.realized_pnl)}">${money(s.realized_pnl, true)}</span></div>
+    ${clvPnlLine}
+    <div class="row"><span class="label">Staked / ROI</span><span>${money(s.staked)} <span class="${cls(s.roi)}">(${s.roi !== null ? s.roi.toFixed(1) + '%' : '—'})</span></span></div>
+    <div class="row"><span class="label">Avg edge (weighted)</span><span>${pct(s.weighted_edge)}</span></div>
+    <div class="row"><span class="label">Brier score</span><span>${s.brier !== null ? s.brier.toFixed(4) : '—'}</span></div>
+    ${ciLine}${clvLine}
+  </div>`;
+}
+
+function renderSummary(sum) {
+  document.getElementById('summaryCards').innerHTML =
+    summaryCard('Real — all', sum.real) +
+    summaryCard('Real — pregame', sum.real_pregame) +
+    summaryCard('Real — live game', sum.real_live) +
+    summaryCard('Dry-run (simulated)', sum.dry_run);
+}
+
+// --- Bucket bars -------------------------------------------------------
+
+function renderBuckets(elId, buckets, fmtLabel) {
+  const el = document.getElementById(elId);
+  if (!buckets.length) { el.innerHTML = '<div class="empty">No resolved real fills yet</div>'; return; }
+  const maxAbsRoi = Math.max(10, ...buckets.map(b => Math.abs(b.roi)));
+  el.innerHTML = buckets.map(b => {
+    const width = Math.min(100, Math.abs(b.roi) / maxAbsRoi * 100);
+    const side = b.roi >= 0 ? 'pos' : 'neg';
+    return `<div class="bucket-row">
+      <div>${fmtLabel(b)}</div>
+      <div class="bucket-bar-bg"><div class="bucket-bar ${side}" style="width:${width}%"></div></div>
+      <div class="${cls(b.roi)}">${b.roi.toFixed(0)}% (n=${b.n})</div>
+    </div>`;
+  }).join('');
+}
+
+// --- Recent fills --------------------------------------------------------
+
+function renderRecent(fills) {
+  const tbody = document.querySelector('#recentTable tbody');
+  tbody.innerHTML = '';
+  if (!fills.length) { tbody.innerHTML = '<tr><td colspan="12" class="empty">No fills yet</td></tr>'; return; }
+  for (const f of fills) {
+    const movement = f.clv !== null && f.clv !== undefined ? f.clv
+      : (f.live_sharp_drift !== null && f.live_sharp_drift !== undefined ? f.live_sharp_drift : null);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${esc(f.match_key)}</td><td>${esc(f.outcome)}</td><td>${esc(f.family)}</td>
+      <td>${esc(f.source)}</td><td>${money(f.size_dollars)}</td><td>${f.ask !== null ? f.ask.toFixed(2) : '—'}</td>
+      <td>${f.fair_prob.toFixed(2)}</td><td>${esc(f.american_odds)}</td>
+      <td class="${cls(f.net_edge)}">${pct(f.net_edge)}</td>
+      <td>${esc(f.result || 'open')}</td>
+      <td class="${cls(f.realized_pnl)}">${f.realized_pnl !== null && f.realized_pnl !== undefined ? money(f.realized_pnl, true) : '—'}</td>
+      <td class="${movement !== null ? cls(movement) : 'muted'}">${movement !== null ? pct(movement, 1) : '—'}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderLiveDrift(rows) {
+  const el = document.getElementById('liveDrift');
+  if (!rows || !rows.length) {
+    el.innerHTML = '<div class="empty">No live-fill snapshots captured yet (fires at several short delays after each live fill).</div>';
+    return;
+  }
+  el.innerHTML = '<div class="cards">' + rows.map(r => {
+    let html = `<div class="card"><h3>+${r.delay_s.toFixed(0)}s after fill (n=${r.n})</h3>
+      <div class="row"><span class="label">Mean sharp drift</span>
+        <span class="${cls(r.mean_sharp_drift)}">${pct(r.mean_sharp_drift, 2)}</span></div>
+      <div class="row"><span class="label">Median sharp drift</span>
+        <span class="${cls(r.median_sharp_drift)}">${pct(r.median_sharp_drift, 2)}</span></div>`;
+    if (r.mean_ask_drift !== undefined) {
+      html += `<div class="row"><span class="label">Mean venue ask drift</span>
+        <span class="${cls(r.mean_ask_drift)}">${pct(r.mean_ask_drift, 2)}</span></div>`;
+    }
+    for (const [key, label] of [['positive', 'Positive drift'], ['negative', 'Negative drift']]) {
+      const g = r[key];
+      const wr = g.decided ? pctPlain(g.win_rate, 1) + ` (${g.wins}/${g.decided})` : 'no decided results yet';
+      html += `<div class="row"><span class="label">${label} (n=${g.n})</span><span>${wr}</span></div>`;
+    }
+    return html + '</div>';
+  }).join('') + '</div>';
+}
+
+function renderElapsedBuckets(rows) {
+  const el = document.getElementById('elapsedBuckets');
+  if (!rows.length) { el.innerHTML = '<div class="empty">No live fills with a known game-time-elapsed yet</div>'; return; }
+  el.innerHTML = rows.map(r => {
+    const brierStr = r.brier !== null ? r.brier.toFixed(4) : '—';
+    const roiStr = r.roi !== null ? r.roi.toFixed(0) + '%' : '—';
+    return `<div class="bucket-row">
+      <div>${esc(r.label)}</div>
+      <div class="sub">brier=${brierStr}  W-L=${r.wins}-${r.losses}  staked=${money(r.staked)}</div>
+      <div class="${r.roi !== null ? cls(r.roi) : 'muted'}">${roiStr} (n=${r.n})</div>
+    </div>`;
+  }).join('');
+}
+
+function renderBreakdown(rows) {
+  const tbody = document.querySelector('#breakdownTable tbody');
+  tbody.innerHTML = '';
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="10" class="empty">No resolved real fills yet</td></tr>'; return; }
+  for (const r of rows) {
+    const winRate = r.win_rate !== null ? pctPlain(r.win_rate, 1) : '—';
+    const roi = r.roi !== null ? r.roi.toFixed(1) + '%' : '—';
+    const brier = r.brier !== null ? r.brier.toFixed(4) : '—';
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${esc(r.sport)}</td><td>${esc(r.family)}</td><td>${r.n}</td>
+      <td>${r.wins}-${r.losses}</td><td>${winRate}</td><td>${money(r.staked)}</td>
+      <td class="${cls(r.realized_pnl)}">${money(r.realized_pnl, true)}</td>
+      <td class="${r.roi !== null ? cls(r.roi) : 'muted'}">${roi}</td>
+      <td>${brier}</td><td class="${cls(r.weighted_edge)}">${pct(r.weighted_edge)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderDynamic(params) {
+  const el = document.getElementById('dynamicList');
+  if (!params.length) { el.innerHTML = '<div class="empty">None recalibrated yet — using config.py defaults</div>'; return; }
+  el.innerHTML = '<table><thead><tr><th>Param</th><th>Value</th><th>Samples</th><th>Updated</th></tr></thead><tbody>' +
+    params.map(p => `<tr><td><code>${esc(p.name)}</code></td><td>${p.value.toFixed(3)}</td>
+      <td>${p.sample_size}</td><td>${fmtAge((Date.now()/1000 - p.updated_ts)/3600)} ago</td></tr>`).join('') +
+    '</tbody></table>';
+}
+
+// --- Main refresh loop --------------------------------------------------
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/data');
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    document.getElementById('lastUpdated').textContent =
+      'Updated ' + new Date(data.generated_ts * 1000).toLocaleTimeString() +
+      ' · auto-refreshes every ' + (REFRESH_MS / 1000) + 's';
+    renderHealth(data.health);
+    renderHero(data.summary, data.daily_series, data.open_positions);
+    renderChart(data.daily_series);
+    renderCalendar(data.daily_series);
+    renderOpen(data.open_positions);
+    renderSummary(data.summary);
+    renderBuckets('edgeBuckets', data.edge_buckets, b => `${(b.lo*100).toFixed(0)}%–${b.hi === null ? '∞' : (b.hi*100).toFixed(0)+'%'}`);
+    renderBuckets('fairProbBuckets', data.fair_prob_buckets, b => `${(b.lo*100).toFixed(0)}%–${(b.hi*100).toFixed(0)}%`);
+    renderLiveDrift(data.live_drift);
+    renderElapsedBuckets(data.elapsed_buckets);
+    renderBreakdown(data.breakdown);
+    renderDynamic(data.dynamic_params);
+    renderRecent(data.recent_fills);
+  } catch (e) {
+    document.getElementById('lastUpdated').textContent = 'Error loading data: ' + e.message;
+  }
+}
+
+async function resolveNow() {
+  const btn = document.getElementById('resolveBtn');
+  btn.disabled = true;
+  btn.textContent = 'Resolving…';
+  try {
+    const res = await fetch('/api/resolve', {method: 'POST'});
+    const summary = await res.json();
+    if (summary.error) throw new Error(summary.error);
+    btn.textContent = `Done: ${summary.resolved} resolved, ${summary.still_pending} pending, ${summary.errored} errored`;
+    await refresh();
+  } catch (e) {
+    btn.textContent = 'Failed: ' + e.message;
+  } finally {
+    setTimeout(() => { btn.disabled = false; btn.textContent = 'Resolve pending fills'; }, 3000);
+  }
+}
+
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

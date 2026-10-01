@@ -1,0 +1,920 @@
+"""
+Tests for bot/executor.py's real order-placement functions
+(_place_kalshi_order / _place_polymarket_order) — written 2026-09-16
+after finding no test coverage existed for them yet, despite being
+real-money-adjacent code. Network/SDK calls are fully mocked; nothing
+here ever makes a real HTTP request or touches real credentials, the
+same "never test against production" discipline these functions'
+own docstrings describe for manual verification.
+"""
+
+from dataclasses import dataclass, field
+
+import pytest
+
+from bot import executor
+from bot.risk_manager import RiskManager
+
+
+class _FakeResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise Exception(f"HTTP {self.status_code}")
+
+
+@pytest.fixture(autouse=True)
+def _fake_kalshi_auth(monkeypatch):
+    monkeypatch.setattr(
+        executor.kalshi_auth, "auth_headers",
+        lambda method, path: {"KALSHI-ACCESS-KEY": "test"})
+
+
+@pytest.fixture(autouse=True)
+def _stub_arb_fills_db(monkeypatch):
+    """
+    Added 2026-09-22 alongside the cross-process arb_fills dedup table
+    (see bot/db.py's SCHEMA comment) - execute_matched_opportunity() now
+    calls db.has_arb_fill_attempt()/record_arb_fill_attempt()/
+    resolve_arb_fill_attempt() on EVERY call (not just leg-failure paths
+    like naked_positions), so unlike _stub_naked_position_db (opt-in, per
+    test) this needs to be autouse - every existing test in this file
+    would otherwise hit the real, currently-live config.DB_PATH. Default
+    behavior: no prior attempt exists (has_arb_fill_attempt=False),
+    recording one always "succeeds" (never loses the cross-process race
+    in a test), matching this file's existing behavior before this table
+    existed. A test specifically exercising the dedup/race behavior
+    overrides these with its own monkeypatch.setattr AFTER this fixture
+    runs.
+    """
+    monkeypatch.setattr(executor.db, "has_arb_fill_attempt", lambda game_key: False)
+    monkeypatch.setattr(executor.db, "record_arb_fill_attempt", lambda *a, **k: 1)
+    monkeypatch.setattr(executor.db, "resolve_arb_fill_attempt", lambda *a, **k: None)
+
+
+# --------------------------------------------------------------------------
+# _place_kalshi_order
+# --------------------------------------------------------------------------
+
+def test_kalshi_order_validates_side():
+    with pytest.raises(ValueError):
+        executor._place_kalshi_order("TICK", "long", 0.5, 10.0)
+
+
+def test_kalshi_order_validates_price_range():
+    with pytest.raises(ValueError):
+        executor._place_kalshi_order("TICK", "yes", 1.5, 10.0)
+    with pytest.raises(ValueError):
+        executor._place_kalshi_order("TICK", "yes", 0.0, 10.0)
+
+
+def test_kalshi_yes_side_maps_to_bid_at_the_same_price(monkeypatch):
+    captured = {}
+
+    def fake_post(url, json, headers, timeout):
+        captured["url"] = url
+        captured["json"] = json
+        return _FakeResponse(200, {"order_id": "o1", "fill_count": "10.00",
+                                   "average_fill_price": "0.4500"})
+
+    monkeypatch.setattr(executor.requests, "post", fake_post)
+    result = executor._place_kalshi_order("KXNFLGAME-ABC", "yes", 0.45, 4.5)
+
+    assert captured["json"]["ticker"] == "KXNFLGAME-ABC"
+    assert captured["json"]["side"] == "bid"
+    assert captured["json"]["price"] == "0.4500"
+    assert "portfolio/events/orders" in captured["url"]
+    assert result["status"] == "filled"
+
+
+def test_kalshi_no_side_maps_to_ask_at_inverted_price(monkeypatch):
+    captured = {}
+
+    def fake_post(url, json, headers, timeout):
+        captured["json"] = json
+        return _FakeResponse(200, {"order_id": "o1", "fill_count": "1.00",
+                                   "average_fill_price": "0.5500"})
+
+    monkeypatch.setattr(executor.requests, "post", fake_post)
+    # buying NO at 0.45 -> sell YES at 0.55
+    executor._place_kalshi_order("KXNFLGAME-ABC", "no", 0.45, 0.45)
+
+    assert captured["json"]["side"] == "ask"
+    assert captured["json"]["price"] == "0.5500"
+
+
+def test_kalshi_count_computed_from_size_over_price(monkeypatch):
+    captured = {}
+
+    def fake_post(url, json, headers, timeout):
+        captured["json"] = json
+        return _FakeResponse(200, {"order_id": "o1", "fill_count": "0.00"})
+
+    monkeypatch.setattr(executor.requests, "post", fake_post)
+    executor._place_kalshi_order("TICK", "yes", 0.50, 25.0)
+    assert captured["json"]["count"] == "50.00"  # 25 / 0.50 = 50 contracts
+
+
+def test_kalshi_zero_fill_count_is_unfilled(monkeypatch):
+    monkeypatch.setattr(
+        executor.requests, "post",
+        lambda *a, **k: _FakeResponse(200, {"order_id": "o1", "fill_count": "0"}))
+    result = executor._place_kalshi_order("TICK", "yes", 0.5, 10.0)
+    assert result["status"] == "unfilled"
+
+
+def test_kalshi_http_error_propagates_not_silently_swallowed(monkeypatch):
+    monkeypatch.setattr(
+        executor.requests, "post",
+        lambda *a, **k: _FakeResponse(400, {"error": "bad request"}))
+    with pytest.raises(Exception):
+        executor._place_kalshi_order("TICK", "yes", 0.5, 10.0)
+
+
+# --------------------------------------------------------------------------
+# _place_polymarket_order
+# --------------------------------------------------------------------------
+
+@dataclass
+class _FakePolyClient:
+    create_calls: list
+    response: dict
+    closed: bool = False
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeOrdersResource:
+    def __init__(self, client):
+        self._client = client
+
+    def create(self, params):
+        self._client.create_calls.append(params)
+        return self._client.response
+
+
+def _install_fake_polymarket(monkeypatch, response):
+    fake = _FakePolyClient(create_calls=[], response=response)
+    fake.orders = _FakeOrdersResource(fake)
+
+    class _FakePolymarketUSCls:
+        def __init__(self, key_id, secret_key):
+            self.key_id = key_id
+            self.secret_key = secret_key
+
+        def __getattr__(self, name):
+            return getattr(fake, name)
+
+    monkeypatch.setattr("polymarket_us.PolymarketUS", _FakePolymarketUSCls)
+    monkeypatch.setattr(executor.config, "POLYMARKET_US_KEY_ID", "kid")
+    monkeypatch.setattr(executor.config, "POLYMARKET_US_SECRET_KEY", "skey")
+    return fake
+
+
+def test_polymarket_order_validates_side():
+    with pytest.raises(ValueError):
+        executor._place_polymarket_order("slug", "yes", 0.5, 10.0)
+
+
+def test_polymarket_missing_credentials_raises(monkeypatch):
+    monkeypatch.setattr(executor.config, "POLYMARKET_US_KEY_ID", "")
+    monkeypatch.setattr(executor.config, "POLYMARKET_US_SECRET_KEY", "")
+    with pytest.raises(RuntimeError):
+        executor._place_polymarket_order("slug", "long", 0.5, 10.0)
+
+
+def test_polymarket_long_side_maps_to_buy_long_intent(monkeypatch):
+    fake = _install_fake_polymarket(monkeypatch, {"id": "o1", "executions": []})
+    executor._place_polymarket_order("slug-1", "long", 0.40, 4.0)
+    assert fake.create_calls[0]["intent"] == "ORDER_INTENT_BUY_LONG"
+    assert fake.create_calls[0]["marketSlug"] == "slug-1"
+    assert fake.create_calls[0]["price"]["value"] == "0.4000"
+
+
+def test_polymarket_short_side_maps_to_buy_short_intent(monkeypatch):
+    fake = _install_fake_polymarket(monkeypatch, {"id": "o1", "executions": []})
+    executor._place_polymarket_order("slug-1", "short", 0.40, 4.0)
+    assert fake.create_calls[0]["intent"] == "ORDER_INTENT_BUY_SHORT"
+
+
+def test_polymarket_no_executions_is_unfilled(monkeypatch):
+    _install_fake_polymarket(monkeypatch, {"id": "o1", "executions": []})
+    result = executor._place_polymarket_order("slug-1", "long", 0.40, 4.0)
+    assert result["status"] == "unfilled"
+
+
+def test_polymarket_fill_price_is_volume_weighted_across_executions(monkeypatch):
+    # two partial executions at different prices - the reported fill price
+    # must be the size-weighted average, not just the last one.
+    executions = [
+        {"type": "EXECUTION_TYPE_PARTIAL_FILL", "lastShares": "5",
+         "lastPx": {"value": "0.40", "currency": "USD"}},
+        {"type": "EXECUTION_TYPE_FILL", "lastShares": "5",
+         "lastPx": {"value": "0.50", "currency": "USD"}},
+    ]
+    _install_fake_polymarket(monkeypatch, {"id": "o1", "executions": executions})
+    result = executor._place_polymarket_order("slug-1", "long", 0.45, 4.5)
+    assert result["status"] == "filled"
+    assert result["fill_price"] == pytest.approx(0.45)  # (5*0.40 + 5*0.50) / 10
+
+
+def test_polymarket_quantity_computed_from_size_over_price(monkeypatch):
+    fake = _install_fake_polymarket(monkeypatch, {"id": "o1", "executions": []})
+    executor._place_polymarket_order("slug-1", "long", 0.25, 10.0)
+    assert fake.create_calls[0]["quantity"] == 40  # 10 / 0.25
+
+
+# --------------------------------------------------------------------------
+# execute_matched_opportunity — the orchestration logic wrapping the two
+# _place_*_order functions above. Two things here have NO other coverage
+# and matter more than the HTTP-shape tests above: the per-game_key dedup
+# gate (real gap found 2026-09-16 - see RiskManager.executed_game_keys),
+# and the try/except around each leg send (a network exception on leg 2
+# must not skip the naked-position LEG FAILURE warning by crashing past
+# it - see execute_matched_opportunity's own inline comment).
+# --------------------------------------------------------------------------
+
+@dataclass
+class _FakePolymarketGame:
+    away: str = "SD"
+    home: str = "SF"
+
+
+@dataclass
+class _FakeMatchedGame:
+    game_key: str = "mlb|2026-09-20|SD@SF"
+    flags: list = field(default_factory=list)
+    polymarket: object = field(default_factory=_FakePolymarketGame)
+
+
+def _opportunity(leg_1_price=0.40, leg_2_price=0.40, away_team="SD", home_team="SF"):
+    return {
+        "leg_1": f"kalshi:{away_team}", "leg_1_ref": "K-TICK",
+        "leg_1_price": leg_1_price,
+        "leg_2": f"polymarket_us:{home_team}", "leg_2_ref": "P-SLUG",
+        "leg_2_price": leg_2_price,
+        "direction": f"kalshi:{away_team}+pmus:{home_team}",
+    }
+
+
+def _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40):
+    """Stubs Step 1's recheck to return fixed fresh asks, bypassing real
+    network calls - the same seam test_ev_executor.py uses for its own
+    recheck stub."""
+    monkeypatch.setattr(
+        executor.kalshi_client, "get_market",
+        lambda ref: {"yes_ask": kalshi_ask})
+    monkeypatch.setattr(
+        executor, "_polymarket_us_ask",
+        lambda ref, want_away: poly_ask)
+
+
+def test_flagged_match_is_never_executed(monkeypatch):
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: pytest.fail("must not be called"))
+    m = _FakeMatchedGame(flags=["DISAGREEMENT"])
+    result = executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert result is None
+
+
+def test_already_executed_game_key_is_skipped_before_any_recheck(monkeypatch):
+    monkeypatch.setattr(
+        executor.kalshi_client, "get_market",
+        lambda ref: pytest.fail("must not even attempt a recheck"))
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    rm.mark_executed(m.game_key)
+    result = executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+    assert result is None
+
+
+def test_db_says_already_attempted_is_skipped_before_any_recheck(monkeypatch):
+    """Cross-process dedup, added 2026-09-22 alongside wiring
+    bot/live_detector.py to real execution - the DURABLE db check must
+    refuse a game the OTHER process already attempted, even though THIS
+    process's own in-memory RiskManager has never seen it before."""
+    monkeypatch.setattr(
+        executor.kalshi_client, "get_market",
+        lambda ref: pytest.fail("must not even attempt a recheck"))
+    monkeypatch.setattr(executor.db, "has_arb_fill_attempt", lambda game_key: True)
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    result = executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+    assert result is None
+    # also syncs this process's own in-memory cache, so a LATER call in
+    # the same process short-circuits without a second DB round trip
+    assert rm.has_executed(m.game_key) is True
+
+
+def test_losing_the_cross_process_race_at_record_time_aborts_before_sending(monkeypatch):
+    """The ATOMIC guard (record_arb_fill_attempt returning None, e.g. from
+    a real sqlite3.IntegrityError elsewhere) must abort before either leg
+    is sent, even though the earlier has_arb_fill_attempt() pre-check
+    said it was clear - this is exactly the narrow race window that
+    pre-check alone can't close."""
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.db, "record_arb_fill_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: pytest.fail("must not send after losing the race"))
+    m = _FakeMatchedGame()
+    result = executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert result is None
+
+
+def test_source_defaults_to_main_and_is_forwarded_to_record_arb_fill_attempt(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    captured = {}
+    monkeypatch.setattr(
+        executor.db, "record_arb_fill_attempt",
+        lambda game_key, source, *a, **k: captured.update(source=source) or 1)
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    m = _FakeMatchedGame()
+    executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert captured["source"] == "main"
+
+
+def test_source_live_detector_is_forwarded_to_record_arb_fill_attempt(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    captured = {}
+    monkeypatch.setattr(
+        executor.db, "record_arb_fill_attempt",
+        lambda game_key, source, *a, **k: captured.update(source=source) or 1)
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    m = _FakeMatchedGame()
+    executor.execute_matched_opportunity(
+        m, _opportunity(), RiskManager(), 10.0, source="live_detector")
+    assert captured["source"] == "live_detector"
+
+
+def test_both_legs_filled_resolves_arb_fill_attempt_as_complete_with_pnl(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    resolved = {}
+    monkeypatch.setattr(
+        executor.db, "resolve_arb_fill_attempt",
+        lambda row_id, status, realized_pnl=None: resolved.update(
+            row_id=row_id, status=status, realized_pnl=realized_pnl))
+    m = _FakeMatchedGame()
+    executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert resolved["status"] == "complete"
+    assert resolved["row_id"] == 1  # the autouse stub's fixed fake row id
+    assert resolved["realized_pnl"] is not None
+
+
+def test_leg_failure_resolves_arb_fill_attempt_as_naked(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: {"status": "filled", "fill_price": 0.40})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    _stub_naked_position_db(monkeypatch)
+    monkeypatch.setattr(executor, "_attempt_unwind", lambda *a, **k: None)
+    resolved = {}
+    monkeypatch.setattr(
+        executor.db, "resolve_arb_fill_attempt",
+        lambda row_id, status, realized_pnl=None: resolved.update(status=status))
+    m = _FakeMatchedGame()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert resolved["status"] == "naked_kalshi"
+
+
+def test_risk_manager_block_prevents_execution(monkeypatch):
+    m = _FakeMatchedGame()
+    result = executor.execute_matched_opportunity(
+        m, _opportunity(), RiskManager(), executor.config.MAX_TRADE_SIZE_DOLLARS + 1)
+    assert result is None
+
+
+def test_recheck_fetch_failure_returns_none(monkeypatch):
+    monkeypatch.setattr(
+        executor.kalshi_client, "get_market",
+        lambda ref: (_ for _ in ()).throw(RuntimeError("network down")))
+    m = _FakeMatchedGame()
+    result = executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert result is None
+
+
+def test_no_live_ask_on_recheck_skips(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=None)
+    m = _FakeMatchedGame()
+    result = executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert result is None
+
+
+def test_edge_gone_on_recheck_skips(monkeypatch):
+    # fresh asks now combine to ~1.00 - no edge left, even before fees
+    _stub_recheck(monkeypatch, kalshi_ask=0.55, poly_ask=0.50)
+    m = _FakeMatchedGame()
+    result = executor.execute_matched_opportunity(
+        m, _opportunity(leg_1_price=0.40, leg_2_price=0.40), RiskManager(), 10.0)
+    assert result is None
+
+
+def test_dry_run_both_legs_fill_marks_executed_and_returns_complete(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    result = executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+    assert result["status"] == "complete"
+    assert rm.has_executed(m.game_key) is True
+
+
+def _stub_naked_position_db(monkeypatch):
+    """Every leg-failure test below hits _record_naked_position(), which
+    (as of 2026-09-16) writes a real row via db.log_naked_position() —
+    stub it so these tests never touch the real, currently-live
+    config.DB_PATH (data/arb_bot.db, actively written by a running
+    bot.main process outside this test run). Returns the list of calls
+    made, so a test can assert on what would have been recorded."""
+    calls = []
+    monkeypatch.setattr(
+        executor.db, "log_naked_position",
+        lambda *a, **k: calls.append((a, k)) or 1)
+    return calls
+
+
+def test_live_leg_1_filled_leg_2_unfilled_raises_leg_failure(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: {"status": "filled", "fill_price": 0.40})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    calls = _stub_naked_position_db(monkeypatch)
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+    assert rm.open_position_count == 1  # a real naked position must be recorded
+    assert rm.has_executed(m.game_key) is True  # never auto-retried next cycle
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args[0] == m.game_key
+    assert args[1] == "kalshi" and args[2] == "K-TICK" and args[3] == "yes"
+    assert args[4] == 0.40  # the real fill price, not just the pre-send ask
+    assert args[6] == "polymarket_us" and args[7] == "P-SLUG"
+
+
+def test_live_leg_2_filled_leg_1_unfilled_raises_leg_failure(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "filled", "fill_price": 0.40})
+    calls = _stub_naked_position_db(monkeypatch)
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+    assert rm.open_position_count == 1
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args[1] == "polymarket_us" and args[2] == "P-SLUG"
+    assert args[6] == "kalshi" and args[7] == "K-TICK" and args[8] == "yes"
+
+
+def test_live_neither_leg_filled_returns_none_without_raising(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    m = _FakeMatchedGame()
+    result = executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert result is None
+
+
+def test_exception_sending_kalshi_leg_is_treated_as_unfilled_not_a_crash(monkeypatch):
+    """The critical fix found in review 2026-09-16: a raised exception
+    from a leg send must route through the SAME leg_X_filled=False path
+    an honest 'unfilled' response takes, not escape execute_matched_
+    opportunity uncaught."""
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_place_kalshi_order",
+        lambda *a, **k: (_ for _ in ()).throw(TimeoutError("kalshi timed out")))
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    m = _FakeMatchedGame()
+    result = executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert result is None  # neither leg filled -> no exception escapes
+
+
+def test_exception_sending_polymarket_leg_after_kalshi_fills_still_raises_leg_failure(monkeypatch):
+    """The scenario that matters most: leg 1 is REALLY filled (real money
+    at risk), leg 2's send blows up instead of returning cleanly - this
+    MUST still surface as LegFailure (the naked-position alert), not a
+    raw, unrelated exception that skips Step 3 entirely."""
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: {"status": "filled", "fill_price": 0.40})
+    monkeypatch.setattr(
+        executor, "_place_polymarket_order",
+        lambda *a, **k: (_ for _ in ()).throw(ConnectionError("polymarket unreachable")))
+    calls = _stub_naked_position_db(monkeypatch)
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+    assert rm.open_position_count == 1
+    assert len(calls) == 1  # the naked position still gets recorded
+
+
+# --------------------------------------------------------------------------
+# _record_naked_position — the alert-only design Michael chose 2026-09-16
+# over automated unwind logic. The one thing that matters beyond the DB
+# write itself: a DB failure (disk full, locked file, whatever) must never
+# suppress the LegFailure raise above it - losing the DB row would only
+# lose visibility, but swallowing the raise would lose the halt itself.
+# --------------------------------------------------------------------------
+
+def test_record_naked_position_db_failure_does_not_raise(monkeypatch):
+    monkeypatch.setattr(
+        executor.db, "log_naked_position",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk full")))
+    executor._record_naked_position(
+        "mlb|2026-09-20|SD@SF", filled_platform="kalshi", filled_ref="K-TICK",
+        filled_side="yes", filled_price=0.40, size_per_leg=5.0,
+        other_platform="polymarket_us", other_ref="P-SLUG", other_side="short",
+        other_price_attempted=0.40)  # must not raise
+
+
+# --------------------------------------------------------------------------
+# Automated unwind (added 2026-09-16, on top of the alert-only design
+# above - Michael's explicit follow-up request the same day: keep the
+# naked_positions alert AND add an automated close attempt). Network/SDK
+# calls are fully mocked, same discipline as every other test in this file.
+# --------------------------------------------------------------------------
+
+def test_unwind_kalshi_prices_off_fresh_bid_minus_slippage(monkeypatch):
+    monkeypatch.setattr(executor.kalshi_client, "get_market",
+                        lambda ticker: {"yes_bid": 0.30})
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5.0)
+    captured = {}
+
+    def fake_post(url, json, headers, timeout):
+        captured["json"] = json
+        return _FakeResponse(200, {"order_id": "o1", "fill_count": "10.00",
+                                   "average_fill_price": "0.2500"})
+
+    monkeypatch.setattr(executor.requests, "post", fake_post)
+    result = executor._unwind_kalshi_position("TICK", held_count=10.0, reference_price=0.35)
+
+    # fresh bid 0.30 - 5c slippage = sell at 0.25 -> api side "ask" @ 0.2500
+    assert captured["json"]["side"] == "ask"
+    assert captured["json"]["price"] == "0.2500"
+    assert captured["json"]["reduce_only"] is True
+    assert captured["json"]["count"] == "10.00"  # exact held_count, not re-derived
+    assert result["status"] == "filled"
+
+
+def test_unwind_kalshi_falls_back_to_reference_price_when_quote_fetch_fails(monkeypatch):
+    monkeypatch.setattr(
+        executor.kalshi_client, "get_market",
+        lambda ticker: (_ for _ in ()).throw(ConnectionError("no network")))
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5.0)
+    captured = {}
+
+    def fake_post(url, json, headers, timeout):
+        captured["json"] = json
+        return _FakeResponse(200, {"order_id": "o1", "fill_count": "1.00"})
+
+    monkeypatch.setattr(executor.requests, "post", fake_post)
+    executor._unwind_kalshi_position("TICK", held_count=1.0, reference_price=0.20)
+
+    # reference_price 0.20 - 5c = sell at 0.15
+    assert captured["json"]["price"] == "0.1500"
+
+
+def test_unwind_kalshi_never_prices_below_a_cent(monkeypatch):
+    monkeypatch.setattr(executor.kalshi_client, "get_market",
+                        lambda ticker: {"yes_bid": 0.02})
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5.0)
+    captured = {}
+
+    def fake_post(url, json, headers, timeout):
+        captured["json"] = json
+        return _FakeResponse(200, {"order_id": "o1", "fill_count": "1.00"})
+
+    monkeypatch.setattr(executor.requests, "post", fake_post)
+    executor._unwind_kalshi_position("TICK", held_count=1.0, reference_price=0.02)
+
+    # bid 0.02 - 5c would go negative -> floored to a 0.01 sell price
+    assert captured["json"]["price"] == "0.0100"  # api "ask" (sell yes) price
+
+
+def test_remaining_polymarket_position_reads_net_position_by_slug_key():
+    resp = {"positions": {"SLUG-A": {"netPosition": "0.0000"}}}
+    assert executor._remaining_polymarket_position(resp, "SLUG-A") == 0.0
+
+
+def test_remaining_polymarket_position_nonzero_means_still_open():
+    resp = {"positions": {"SLUG-A": {"netPosition": "-3.0000"}}}
+    assert executor._remaining_polymarket_position(resp, "SLUG-A") == 3.0
+
+
+def test_remaining_polymarket_position_falls_back_to_scanning_by_market_metadata_slug():
+    resp = {"positions": {"some-internal-id": {
+        "netPosition": "2.0000",
+        "marketMetadata": {"slug": "SLUG-A"},
+    }}}
+    assert executor._remaining_polymarket_position(resp, "SLUG-A") == 2.0
+
+
+def test_remaining_polymarket_position_empty_result_means_flat():
+    resp = {"positions": {}}
+    assert executor._remaining_polymarket_position(resp, "SLUG-A") == 0.0
+
+
+def test_remaining_polymarket_position_unparseable_returns_none_not_a_guess():
+    resp = {"positions": {"SLUG-A": {"netPosition": "not-a-number"}}}
+    assert executor._remaining_polymarket_position(resp, "SLUG-A") is None
+
+
+class _FakePolymarketClient:
+    """Mimics polymarket_us.PolymarketUS's `.orders`/`.portfolio`/`.close()`
+    surface for _unwind_polymarket_position - no real SDK/network involved."""
+    def __init__(self, close_response, positions_response):
+        self._close_response = close_response
+        self._positions_response = positions_response
+        self.close_called_with = None
+        self.positions_called_with = None
+        self.closed = False
+
+    class _Orders:
+        def __init__(self, outer):
+            self._outer = outer
+
+        def close_position(self, params):
+            self._outer.close_called_with = params
+            return self._outer._close_response
+
+    class _Portfolio:
+        def __init__(self, outer):
+            self._outer = outer
+
+        def positions(self, params):
+            self._outer.positions_called_with = params
+            return self._outer._positions_response
+
+    @property
+    def orders(self):
+        return self._Orders(self)
+
+    @property
+    def portfolio(self):
+        return self._Portfolio(self)
+
+    def close(self):
+        self.closed = True
+
+
+def _stub_polymarket_client(monkeypatch, close_response, positions_response):
+    fake = _FakePolymarketClient(close_response, positions_response)
+    monkeypatch.setattr(executor, "_polymarket_client", lambda: fake)
+    return fake
+
+
+def test_unwind_polymarket_full_close_confirmed_via_positions_check(monkeypatch):
+    monkeypatch.setattr(executor.polymarket_client, "get_moneyline_bbo",
+                        lambda slug: {"longQuote": "0.30"})
+    fake = _stub_polymarket_client(
+        monkeypatch,
+        close_response={"id": "c1", "executions": [
+            {"lastShares": "10", "lastPx": {"value": "0.28"}}]},
+        positions_response={"positions": {"P-SLUG": {"netPosition": "0.0000"}}})
+
+    result = executor._unwind_polymarket_position("P-SLUG")
+
+    assert fake.close_called_with["marketSlug"] == "P-SLUG"
+    assert fake.close_called_with["slippageTolerance"]["bips"] == \
+        executor.config.UNWIND_POLYMARKET_SLIPPAGE_BIPS
+    assert fake.positions_called_with == {"market": "P-SLUG"}
+    assert result["status"] == "filled"
+    assert result["fill_price"] == 0.28
+    assert result["remaining_position"] == 0.0
+    assert fake.closed is True
+
+
+def test_unwind_polymarket_partial_close_reports_partially_filled(monkeypatch):
+    monkeypatch.setattr(executor.polymarket_client, "get_moneyline_bbo",
+                        lambda slug: {"longQuote": "0.30"})
+    _stub_polymarket_client(
+        monkeypatch,
+        close_response={"id": "c1", "executions": [
+            {"lastShares": "4", "lastPx": {"value": "0.28"}}]},
+        positions_response={"positions": {"P-SLUG": {"netPosition": "6.0000"}}})
+
+    result = executor._unwind_polymarket_position("P-SLUG")
+    assert result["status"] == "partially_filled"
+    assert result["remaining_position"] == 6.0
+
+
+def test_unwind_polymarket_bbo_fetch_failure_still_attempts_close(monkeypatch):
+    monkeypatch.setattr(
+        executor.polymarket_client, "get_moneyline_bbo",
+        lambda slug: (_ for _ in ()).throw(ConnectionError("no network")))
+    fake = _stub_polymarket_client(
+        monkeypatch,
+        close_response={"id": "c1", "executions": []},
+        positions_response={"positions": {"P-SLUG": {"netPosition": "0.0000"}}})
+
+    result = executor._unwind_polymarket_position("P-SLUG")
+
+    assert "slippageTolerance" not in fake.close_called_with
+    assert fake.close_called_with["marketSlug"] == "P-SLUG"
+    assert result["status"] == "filled"  # positions check still confirms it
+
+
+def test_attempt_unwind_dry_run_never_touches_the_network(monkeypatch):
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    monkeypatch.setattr(
+        executor, "_unwind_kalshi_position",
+        lambda *a, **k: pytest.fail("must not be called in DRY_RUN"))
+    monkeypatch.setattr(
+        executor, "_unwind_polymarket_position",
+        lambda *a, **k: pytest.fail("must not be called in DRY_RUN"))
+
+    result = executor._attempt_unwind("kalshi", "TICK", 5.0, 0.30)
+    assert result["status"] == "filled"
+    assert result["fill_price"] == 0.30
+
+
+def test_attempt_unwind_dispatches_by_platform(monkeypatch):
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor, "_unwind_kalshi_position",
+                        lambda ref, held, price: {"status": "filled", "which": "kalshi"})
+    monkeypatch.setattr(executor, "_unwind_polymarket_position",
+                        lambda ref: {"status": "filled", "which": "poly"})
+
+    assert executor._attempt_unwind("kalshi", "TICK", 1.0, 0.3)["which"] == "kalshi"
+    assert executor._attempt_unwind("polymarket_us", "SLUG", 1.0, 0.3)["which"] == "poly"
+
+
+def test_resolve_via_unwind_success_records_realized_loss_and_resolves_row(monkeypatch):
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_attempt_unwind",
+        lambda platform, ref, held, price: {"status": "filled", "fill_price": 0.30,
+                                            "fill_count": held})
+    resolved = []
+    monkeypatch.setattr(executor.db, "resolve_naked_position",
+                        lambda row_id: resolved.append(row_id) or True)
+    rm = RiskManager()
+    rm.record_fill_result(0.0, position_closed=False)  # simulate the leg-failure bump
+    assert rm.open_position_count == 1
+
+    executor._resolve_via_unwind(
+        42, platform="kalshi", ref="TICK", held_count=10.0, entry_price=0.40,
+        risk_manager=rm, pair="mlb|2026-09-20|SD@SF")
+
+    # bought at 0.40, sold at 0.30, 10 contracts -> -$1.00, a real loss
+    assert rm.daily_loss == pytest.approx(-1.0)
+    assert rm.open_position_count == 0
+    assert resolved == [42]
+
+
+def test_resolve_via_unwind_kalshi_partial_fill_does_not_resolve(monkeypatch):
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_attempt_unwind",
+        lambda platform, ref, held, price: {"status": "partially_filled",
+                                            "fill_price": 0.30, "fill_count": 4.0})
+    resolved = []
+    monkeypatch.setattr(executor.db, "resolve_naked_position",
+                        lambda row_id: resolved.append(row_id) or True)
+    rm = RiskManager()
+    rm.record_fill_result(0.0, position_closed=False)
+
+    executor._resolve_via_unwind(
+        42, platform="kalshi", ref="TICK", held_count=10.0, entry_price=0.40,
+        risk_manager=rm, pair="mlb|2026-09-20|SD@SF")
+
+    assert rm.open_position_count == 1  # still open - never marked resolved
+    assert resolved == []
+
+
+def test_resolve_via_unwind_polymarket_nonzero_remaining_does_not_resolve(monkeypatch):
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_attempt_unwind",
+        lambda platform, ref, held, price: {"status": "filled", "fill_price": 0.30,
+                                            "fill_count": 10.0, "remaining_position": 3.0})
+    resolved = []
+    monkeypatch.setattr(executor.db, "resolve_naked_position",
+                        lambda row_id: resolved.append(row_id) or True)
+    rm = RiskManager()
+    rm.record_fill_result(0.0, position_closed=False)
+
+    executor._resolve_via_unwind(
+        42, platform="polymarket_us", ref="P-SLUG", held_count=10.0,
+        entry_price=0.40, risk_manager=rm, pair="mlb|2026-09-20|SD@SF")
+
+    # even though status=="filled", a nonzero confirmed remaining position
+    # must NOT be treated as closed for polymarket_us
+    assert rm.open_position_count == 1
+    assert resolved == []
+
+
+def test_resolve_via_unwind_swallows_exceptions_and_leaves_position_open(monkeypatch):
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_attempt_unwind",
+        lambda *a, **k: (_ for _ in ()).throw(ConnectionError("kalshi unreachable")))
+    rm = RiskManager()
+    rm.record_fill_result(0.0, position_closed=False)
+
+    executor._resolve_via_unwind(  # must not raise
+        42, platform="kalshi", ref="TICK", held_count=10.0, entry_price=0.40,
+        risk_manager=rm, pair="mlb|2026-09-20|SD@SF")
+
+    assert rm.open_position_count == 1
+
+
+def test_leg_failure_with_successful_unwind_ends_with_zero_open_positions(monkeypatch):
+    """The end-to-end integration case: kalshi fills, polymarket_us doesn't,
+    and the automated unwind successfully closes the kalshi position -
+    LegFailure is still raised (the intended arb never happened), but
+    risk_manager should show the position as closed, not open, with a
+    real (small, negative) realized loss."""
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_place_kalshi_order",
+        lambda *a, **k: {"status": "filled", "fill_price": 0.40, "fill_count": 12.0})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    _stub_naked_position_db(monkeypatch)
+    monkeypatch.setattr(executor.db, "resolve_naked_position", lambda row_id: True)
+    monkeypatch.setattr(
+        executor, "_attempt_unwind",
+        lambda platform, ref, held, price: {"status": "filled", "fill_price": 0.35,
+                                            "fill_count": held})
+
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+
+    assert rm.open_position_count == 0  # closed, not left open
+    assert rm.daily_loss < 0  # a real (small) loss from the round trip
+
+
+def test_leg_failure_with_failed_unwind_keeps_position_open(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_place_kalshi_order",
+        lambda *a, **k: {"status": "filled", "fill_price": 0.40, "fill_count": 12.0})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    _stub_naked_position_db(monkeypatch)
+    monkeypatch.setattr(
+        executor, "_attempt_unwind",
+        lambda platform, ref, held, price: {"status": "unfilled", "fill_price": None,
+                                            "fill_count": 0.0})
+
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+
+    assert rm.open_position_count == 1  # unwind failed - still naked
+
+
+def test_leg_failure_skips_unwind_when_fill_count_missing(monkeypatch):
+    """A malformed fill response with no fill_count must not trigger a
+    guessed-size unwind attempt - fail closed, same discipline as every
+    other 'don't guess' rule in this project."""
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(
+        executor, "_place_kalshi_order",
+        lambda *a, **k: {"status": "filled", "fill_price": 0.40})  # no fill_count
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+    _stub_naked_position_db(monkeypatch)
+    monkeypatch.setattr(
+        executor, "_attempt_unwind",
+        lambda *a, **k: pytest.fail("must not attempt an unwind with no known size"))
+
+    m = _FakeMatchedGame()
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+
+    assert rm.open_position_count == 1
