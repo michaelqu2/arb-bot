@@ -59,6 +59,7 @@ Run: python -m bot.live_detector
 from __future__ import annotations
 
 import asyncio
+import collections
 import copy
 import json
 import logging
@@ -198,6 +199,16 @@ def _write_event(out, kind: str, game, combo: dict | None,
     if duration is not None:
         rec["duration_s"] = round(duration, 1)
         rec["peak_edge"] = game.window_peak
+        # Per-window tradeability (2026-10-11). The `flags` above are only
+        # the CLOSING tick's - and the stale-quote / thin-book checks only
+        # run while the edge is above threshold, so a window that was
+        # flagged STALE/THIN the whole time it was open can still close
+        # with flags == [] and read as "clean". These count what the
+        # execution path actually saw on every tick it evaluated.
+        if getattr(game, "win_ticks", None) is not None:
+            rec["exec_ticks"] = game.win_ticks
+            rec["exec_clean_ticks"] = game.win_clean_ticks
+            rec["exec_block_reasons"] = dict(game.win_blocks.most_common(4))
     out.write(json.dumps(rec) + "\n")
     out.flush()
 
@@ -2118,6 +2129,9 @@ def build_live_tennis_set_winners(matched_list: list) -> list[LiveTennisSetWinne
 
 def _open_window(live, combo: dict, out, now: float,
                  market_data: dict | None = None, risk_manager=None) -> None:
+    live.win_ticks = 0
+    live.win_clean_ticks = 0
+    live.win_blocks = collections.Counter()
     live.window_open_since = now
     live.window_peak = combo["net_edge"]
     live.window_peak_combo = combo
@@ -2235,6 +2249,19 @@ def derive_exec_map(live) -> dict | None:
         return None
 
 
+_FLAG_KINDS = ("STALE QUOTE", "STALE PRICE", "THIN BOOK", "DISAGREEMENT")
+
+
+def _flag_kind(flag: str) -> str:
+    """Short category of a flag for counting: one of _FLAG_KINDS, else the
+    flag's leading word (e.g. "polymarket_us"/"kalshi" ingest notes,
+    "Kalshi"/"Polymarket" resolution-drift notes)."""
+    for kind in _FLAG_KINDS:
+        if flag.startswith(kind):
+            return kind
+    return (flag.split(":", 1)[0].split() or ["?"])[0]
+
+
 def _maybe_execute(live, combo: dict, risk_manager, now: float) -> None:
     """
     Decide whether THIS tick is worth a real execution attempt (2026-10-10,
@@ -2257,6 +2284,13 @@ def _maybe_execute(live, combo: dict, risk_manager, now: float) -> None:
         return
     blocking = [f for f in live.matched.flags
                 if not (config.ALLOW_DISAGREEMENT_TRADES and f.startswith("DISAGREEMENT"))]
+    if getattr(live, "win_ticks", None) is not None:
+        live.win_ticks += 1
+        if blocking:
+            for f in {_flag_kind(f) for f in blocking}:
+                live.win_blocks[f] += 1
+        else:
+            live.win_clean_ticks += 1
     if blocking:
         return
     last = getattr(live, "last_exec_attempt", None)

@@ -1,0 +1,21 @@
+"""
+Suite-wide safety net (added 2026-10-11): EVERY test runs against a
+throwaway SQLite file, never the live data/arb_bot.db.
+
+Found the hard way: the real-money bots write that file, and during
+2026-10-10 a few test runs (before a missing stub was added) let the
+executor's clean-miss release step rewrite a real arb_fills row in it.
+Per-file stubs/fixtures stay as they are; this just guarantees that if
+one is ever forgotten again, the write lands in tmp_path instead.
+Tests that want their own DB path (e.g. test_db_arb_fills.py) still
+override config.DB_PATH themselves - their fixture runs after this one.
+"""
+
+import pytest
+
+from bot import config
+
+
+@pytest.fixture(autouse=True)
+def _never_touch_the_live_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "test_arb_bot.db"))

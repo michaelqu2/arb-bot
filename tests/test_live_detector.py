@@ -1898,3 +1898,32 @@ def test_fast_path_passes_the_derived_leg_map_to_the_executor(monkeypatch):
     ld._attempt_real_execution(s, combo, risk_manager=object())
     assert seen["leg_map"] == {"kalshi_ref": "kalshi-spread-ref", "kalshi_side": "yes",
                                "poly_ref": "asc-mlb-sd-sf-2026-09-11-x", "poly_side": "long"}
+
+
+# --- 2026-10-11: per-window tradeability counters on close records -------
+
+def test_flag_kind_categories():
+    import bot.live_detector as ld
+    assert ld._flag_kind("DISAGREEMENT SD ask 7c apart (Kalshi 0.40)") == "DISAGREEMENT"
+    assert ld._flag_kind("STALE QUOTE: kalshi:SD no real trade in 9s") == "STALE QUOTE"
+    assert ld._flag_kind("THIN BOOK: kalshi:SD filling 10 contracts") == "THIN BOOK"
+    assert ld._flag_kind("polymarket_us: SD: no live ask quoted") == "polymarket_us"
+
+
+def test_close_record_reports_ticks_clean_ticks_and_block_reasons(monkeypatch):
+    import json as _json
+    import bot.live_detector as ld
+    monkeypatch.setattr(ld, "_attempt_real_execution", lambda *a, **k: None)
+    monkeypatch.setattr(config, "ARB_RETRY_COOLDOWN_S", 0.0)
+    flags_seq = iter([["STALE QUOTE: kalshi:SD no real trade in 9s"], [], [], []])
+    monkeypatch.setattr(ld.mlb_matcher, "game_flags", lambda k, p: list(next(flags_seq)))
+    g = LiveGame(_matched())
+    out = io.StringIO()
+    _set_asks(g.matched, k_away=0.40, k_home=0.90, p_away=0.90, p_home=0.40)
+    for now in (100.0, 101.0, 102.0):          # open (stale) + 2 clean ticks
+        g.recompute(out, threshold=0.03, now=now, risk_manager=object())
+    _set_asks(g.matched, k_away=0.60, k_home=0.90, p_away=0.90, p_home=0.60)
+    g.recompute(out, threshold=0.03, now=103.0, risk_manager=object())   # closes
+    close = [_json.loads(l) for l in out.getvalue().splitlines() if '"close"' in l][-1]
+    assert close["exec_ticks"] == 3 and close["exec_clean_ticks"] == 2
+    assert close["exec_block_reasons"] == {"STALE QUOTE": 1}

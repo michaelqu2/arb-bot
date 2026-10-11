@@ -4239,3 +4239,34 @@ REVERSES the earlier "monitor-only indefinitely" stance above; the
 mismatch is now accepted tail risk like the MLB/NFL postponement-window
 difference. `LiveTennisMatch` is in `_EXECUTION_FEE_FN` (tennis fees).
 1,550 tests. Both bots restarted ~01:45-01:49.
+
+## Report + fixes — 2026-10-11 ~2am (Michael: "run the report and fix what is not working")
+
+Since the 2026-10-10 21:14 execution changes: 844 windows opened, only 2
+real orders (Hawaii@Arizona St ML, both clean misses, $0), 10 refusals.
+Three real problems found and fixed:
+  1. **The test suite had been writing to the LIVE data/arb_bot.db.** A
+     handful of runs on 10-10 (before a missing stub was added) let the
+     executor's clean-miss release rewrite real arb_fills row 1 six times
+     (`...georgia@alabama#miss1#miss1...`). Fixed for good with
+     `tests/conftest.py`: an autouse fixture points config.DB_PATH at
+     tmp_path for EVERY test. Verified: a full run leaves the live DB
+     byte-identical.
+  2. **Pre-retry-feature misses still locked their games forever** (rows
+     2-8 were 'unfilled' but never archived - Boise St@Fresno St was refused
+     10x during clean windows). Repaired in the live DB (backup:
+     data/arb_bot.backup-before-arbfills-repair-20261011.db): every
+     'unfilled' row is now '<game_key>#miss<id>'.
+  3. **"Clean window" counts were misleading.** Close records carry only
+     the CLOSING tick's flags, and the STALE/THIN checks only run while the
+     edge is above threshold - so a window flagged stale the whole time it
+     was open can close with flags == []. The 22 "clean" closes here (and
+     the 16 "clean fills" reported 10-10) overstate real tradeable
+     moments. Close records now include `exec_ticks`, `exec_clean_ticks`
+     and `exec_block_reasons` - what the execution path actually saw on
+     every tick (`live_detector._flag_kind` categories).
+Not bugs: derive_exec_map still maps 2,117/2,117 objects after simulated
+streaming updates; DISAGREEMENT appears on 675 of 710 closes - real
+edges almost always come with a venue disagreement, so the clean-only
+policy is what keeps order volume low (a strategy finding, not a defect).
+1,552 tests. live_detector restarted 02:06.
