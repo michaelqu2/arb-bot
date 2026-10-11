@@ -1499,6 +1499,34 @@ def record_arb_fill_attempt(game_key, source, kalshi_ref, poly_ref,
         return cur.lastrowid
 
 
+def release_arb_fill_after_miss(row_id: int) -> None:
+    """
+    A Kalshi leg that filled NOTHING (added 2026-10-10): archive the attempt
+    as status 'unfilled' under the game_key '<game_key>#miss<id>', freeing
+    the real game_key (UNIQUE on this table) so a later retry can claim it
+    again through the same atomic record_arb_fill_attempt() guard. History
+    is kept - arb_miss_stats() counts these archived rows for the retry
+    cooldown/cap.
+    """
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE arb_fills SET status = 'unfilled', resolved_ts = ?, "
+            "game_key = game_key || '#miss' || id WHERE id = ?",
+            (time.time(), row_id))
+
+
+def arb_miss_stats(game_key: str) -> tuple[int, float | None]:
+    """(number of archived clean misses, timestamp of the latest) for one
+    game_key - see release_arb_fill_after_miss(). Exact prefix match (not
+    LIKE, whose '_' wildcard appears in real game keys)."""
+    prefix = game_key + "#miss"
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*), MAX(resolved_ts) FROM arb_fills "
+            "WHERE substr(game_key, 1, ?) = ?", (len(prefix), prefix)).fetchone()
+    return int(row[0] or 0), row[1]
+
+
 def resolve_arb_fill_attempt(row_id: int, status: str, realized_pnl: float | None = None) -> None:
     """`status`: 'complete' | 'naked_kalshi' | 'naked_polymarket_us' | 'unfilled'."""
     with get_conn() as conn:

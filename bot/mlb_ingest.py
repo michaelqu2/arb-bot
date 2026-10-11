@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import config, kalshi_client, polymarket_client, polymarket_price_filter
+from . import pm_spread_wording
 from .mlb_teams import resolve
 
 try:
@@ -558,7 +559,7 @@ _PM_SPREAD_SLUG_RE = re.compile(
 # else in this file.
 _PM_SPREAD_DESC_RE = re.compile(
     r"settle to Yes if the (?P<team>.+?) win by more than "
-    r"(?P<line>\d+(?:\.5)?) runs in the .+? vs .+? MLB game scheduled for "
+    r"(?P<line>\d+(?:\.5)?) runs in the .+? vs .+? MLB\b[^.]{0,60}? scheduled for "
     r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})",
     re.I,
 )
@@ -581,13 +582,13 @@ _KALSHI_F5_TIE_RULES_RE = re.compile(
 )
 _PM_F5_TEAM_DESC_RE = re.compile(
     r"settle to Yes if the (?P<team>.+?) lead after the first 5 innings in "
-    r".+? vs .+? MLB game scheduled for "
+    r".+? vs .+? MLB\b[^.]{0,60}? scheduled for "
     r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})",
     re.I,
 )
 _PM_F5_TIE_DESC_RE = re.compile(
     r"settle to Yes if the score is tied after the first 5 innings in "
-    r".+? vs .+? MLB game scheduled for "
+    r".+? vs .+? MLB\b[^.]{0,60}? scheduled for "
     r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})",
     re.I,
 )
@@ -603,8 +604,8 @@ _KALSHI_F5_TOTAL_RULES_RE = re.compile(
 )
 _PM_F5_TOTAL_DESC_RE = re.compile(
     r"settle to Yes if the .+? and .+? combine for over "
-    r"(?P<line>\d+(?:\.5)?) runs in the first 5 innings in .+? vs .+? MLB "
-    r"game scheduled for (?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})",
+    r"(?P<line>\d+(?:\.5)?) runs in the first 5 innings in .+? vs .+? MLB\b[^.]{0,60}? "
+    r"scheduled for (?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})",
     re.I,
 )
 # Polymarket US F5 total slug: "tsc-mlb-<away>-<home>-<yyyy>-<mm>-<dd>-f5-<line>"
@@ -620,7 +621,7 @@ _KALSHI_F5_SPREAD_RULES_RE = re.compile(
 _PM_F5_SPREAD_DESC_RE = re.compile(
     r"settle to Yes if the (?P<team>.+?) lead by more than "
     r"(?P<line>\d+(?:\.5)?) runs at the end of the first 5 innings in "
-    r".+? vs .+? MLB game scheduled for "
+    r".+? vs .+? MLB\b[^.]{0,60}? scheduled for "
     r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})",
     re.I,
 )
@@ -640,7 +641,7 @@ _KALSHI_TEAM_TOTAL_RULES_RE = re.compile(
 )
 _PM_TEAM_TOTAL_DESC_RE = re.compile(
     r"settle to Yes if the (?P<team>.+?) score over (?P<line>\d+(?:\.5)?) "
-    r"runs in .+? vs .+? MLB game scheduled for "
+    r"runs in .+? vs .+? MLB\b[^.]{0,60}? scheduled for "
     r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})",
     re.I,
 )
@@ -656,8 +657,12 @@ _KALSHI_EXTRAS_RULES_RE = re.compile(
     r"(?P<home>.+?) professional baseball game originally scheduled for "
     r"(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2}), (?P<year>\d{4})"
 )
+# 2026-10-09: "MLB game scheduled for" became e.g. "MLB AL Division Series
+# Game 5 scheduled for" in the postseason (confirmed live), which silently
+# broke every MLB family below that pinned the literal "MLB game" - hence
+# the bounded `MLB\b[^.]{0,60}? scheduled for` in these patterns.
 _PM_EXTRAS_DESC_RE = re.compile(
-    r"settle to Yes if the .+? vs .+? MLB game scheduled for "
+    r"settle to Yes if the .+? vs .+? MLB\b[^.]{0,60}? scheduled for "
     r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2}).*?goes to extra innings",
     re.I | re.S,
 )
@@ -1539,23 +1544,16 @@ def normalize_polymarket_spread(entry: dict) -> tuple:
     if slug_away == slug_home:
         return None, Reject(VENUE_PM, ref, f"away == home ({slug_away})")
 
-    # the ONLY trusted source for which team must cover - see module note
-    desc = market.get("description") or ""
-    parsed = _parse_polymarket_spread_description(desc)
-    if not parsed:
-        return None, Reject(VENUE_PM, ref,
-                            "description did not match expected spread wording")
-
-    team = resolve(parsed["team"])
-    if not team:
-        return None, Reject(VENUE_PM, ref,
-                            f"unresolved covering team in description: "
-                            f"{parsed['team']!r}")
-    if team not in (slug_away, slug_home):
-        return None, Reject(
-            VENUE_PM, ref,
-            f"description covering team {team} is neither slug team "
-            f"({slug_away}/{slug_home})")
+    # which team must cover - decoded from the "covers a +/-L run spread"
+    # wording (2026-10-09) AND cross-checked against each physical side's
+    # own signed line; see bot/pm_spread_wording.py
+    info, why = pm_spread_wording.decode(
+        market, "run", scope=r" in the (?!first)",
+        same_team=lambda subj, side: resolve(subj) is not None and resolve(subj)
+        == resolve((side.get("team") or {}).get("abbreviation")))
+    if info is None:
+        return None, Reject(VENUE_PM, ref, why)
+    parsed = {"line": info["line"], "date": info["date"]}
 
     # cross-check: the line in the description vs the market's own
     # structured `line` field (signed on Polymarket US - compare magnitude)
@@ -1590,6 +1588,7 @@ def normalize_polymarket_spread(entry: dict) -> tuple:
     # outcome by matching team codes - deliberately not assumed to always be
     # the same physical side, since it flips between pos/neg markets (see
     # module note)
+    team = long_team if info["cover_is_long"] else short_team
     if team == long_team:
         cover_is_long = True
     elif team == short_team:
@@ -2136,22 +2135,16 @@ def normalize_polymarket_f5_spread(entry: dict) -> tuple:
     if slug_away == slug_home:
         return None, Reject(VENUE_PM, ref, f"away == home ({slug_away})")
 
-    desc = market.get("description") or ""
-    parsed = _parse_polymarket_f5_spread_description(desc)
-    if not parsed:
-        return None, Reject(VENUE_PM, ref,
-                            "description did not match expected F5 spread wording")
-
-    team = resolve(parsed["team"])
-    if not team:
-        return None, Reject(VENUE_PM, ref,
-                            f"unresolved covering team in description: "
-                            f"{parsed['team']!r}")
-    if team not in (slug_away, slug_home):
-        return None, Reject(
-            VENUE_PM, ref,
-            f"description covering team {team} is neither slug team "
-            f"({slug_away}/{slug_home})")
+    # which team must cover - decoded from the "covers a +/-L run spread"
+    # wording (2026-10-09) AND cross-checked against each physical side's
+    # own signed line; see bot/pm_spread_wording.py
+    info, why = pm_spread_wording.decode(
+        market, "run", scope=r" at the end of the first 5 innings in the ",
+        same_team=lambda subj, side: resolve(subj) is not None and resolve(subj)
+        == resolve((side.get("team") or {}).get("abbreviation")))
+    if info is None:
+        return None, Reject(VENUE_PM, ref, why)
+    parsed = {"line": info["line"], "date": info["date"]}
 
     line = parsed["line"]
     struct_line = _num(market.get("line"))
@@ -2180,6 +2173,7 @@ def normalize_polymarket_f5_spread(entry: dict) -> tuple:
             f"marketSide teams {long_team}/{short_team} disagree with slug "
             f"teams {slug_away}/{slug_home}")
 
+    team = long_team if info["cover_is_long"] else short_team
     if team == long_team:
         cover_is_long = True
     elif team == short_team:

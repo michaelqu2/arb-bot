@@ -25,7 +25,7 @@ import logging
 import os
 import time
 
-from . import config, db
+from . import config, db, polymarket_client
 from . import arb_scanner, executor, mlb_ingest, mlb_matcher
 from . import cfb_ingest, cfb_matcher
 from . import nfl_ingest, nfl_matcher
@@ -1758,6 +1758,17 @@ def _process_matched_tennis_set_winner(matched, cycle_ts):
 def main():
     db.init_db()
     risk_manager = RiskManager()
+    # 2026-10-10 (Michael: "use the websocket to find price"): this REST loop
+    # no longer fetches Polymarket prices one market at a time. That volume
+    # (thousands of bbo() calls per cycle once every family matched again)
+    # kept this machine's IP behind Polymarket's Cloudflare block - which
+    # also blocked the fast path's pre-trade checks. Prices now come from
+    # bot.live_detector's WebSocket, which is also the only path that
+    # trades. Set MAIN_POLYMARKET_REST_PRICES=1 to restore the old behavior.
+    if not config.MAIN_POLYMARKET_REST_PRICES:
+        polymarket_client.disable_rest_prices()
+        log.info("Polymarket REST prices disabled in this process - "
+                 "bot.live_detector (WebSocket) owns pricing and execution.")
     log.info(
         "Starting MLB arb scanner. Cycle every %ss. DRY_RUN=%s "
         "MAX_TRADE_SIZE=$%.2f MAX_DAILY_LOSS=$%.2f MIN_ARB_EDGE=%.3f",

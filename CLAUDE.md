@@ -3943,3 +3943,250 @@ died silently and was noticed/restarted mid-session (no traceback, the
 same external-kill signature - terminal/sleep, not a code bug - already
 seen and documented earlier this project); zero fills existed yet at
 that point, so nothing was lost.
+
+## Polymarket coverage fix + a NEW wording change found — 2026-10-09
+
+Michael: "lets focus on improving the arb-bot". First look at the live
+logs showed the arb bot was watching almost nothing: `bot.live_detector`
+had 8 Polymarket markets subscribed out of thousands, and every
+`bot.main` family after the first two logged "0 Polymarket US".
+**Root cause**: `polymarket_client._events_list()` returned `[]` while the
+shared rate-limit cooldown was open, so any ingest during a cooldown saw
+zero Polymarket markets, and live_detector locked that empty roster in
+for a full 600s rescan. The cooldown itself kept tripping because
+live_detector's ingest made one REST `bbo()` call per market for prices
+it never used (the WebSocket supplies them).
+**Fixes**: (1) `_events_list()` now serves the last SUCCESSFUL list per
+sport (up to `config.POLYMARKET_EVENTS_STALE_MAX_AGE_S`, 30 min) instead
+of `[]`; prices never come from this list, so stale-list ≠ stale-price.
+(2) `polymarket_client.disable_rest_prices()`, called only from
+live_detector's `__main__`, makes `_bbo()` a no-op in that process.
+Verified live first: the PM WebSocket delivers a full book snapshot
+~0.6s after subscribe, even on quiet markets. The executor's pre-trade
+recheck uses `get_moneyline_bbo()` (not `_bbo()`), so it still fetches
+a real price. Result: 8 → 1,805 PM markets watched, 1,954 Kalshi
+tickers, zero rate-limit trips on restart. 1,480 tests.
+
+**Polymarket US wording change - FIXED the same day** (Michael: "ok go
+ahead"). 19 Polymarket families had silently stopped ingesting: every
+spread (MLB/F5/CFB/NFL/NFL-1H/NFL-quarters+2H/tennis game+set), NFL team
+total/1H team total/overtime/1H+period winners, and MLB F5 winner/total/
+team total/extras. Three distinct causes:
+  1. **Spreads - a SEMANTIC change.** Old: "<TEAM> wins by more than L".
+     New: "[the] <S> cover[s] a +/-L <point|run|game|set> spread", with
+     each physical side's description now the signed line ("+2.50"/
+     "-2.50"). "S covers -L" == "S wins by more than L" (cover = long);
+     "S covers +L" == NOT "<other> wins by more than L" (cover = SHORT
+     side, covering team = the other one). New shared decoder
+     `bot/pm_spread_wording.py` (`decode()`), used by all 7 spread
+     normalizers, REJECTS unless four independent signals agree:
+     description sign, both sides' signed lines (exact negations), the
+     market's `line` field, and the slug's pos/neg - plus the subject must
+     be the long side's team and an optional `scope` regex pins the game
+     window ("in the first half of the", "at the end of the first 5
+     innings", full game = not first/second/third/fourth). Across ~3,000
+     live spread markets none of the cross-checks ever disagreed.
+     **Live price check, both orientations, every spread family** (47
+     matched pairs, 4 pos + 4 neg per family where available): Kalshi and
+     Polymarket "cover" mids agreed within a few cents on all 47, e.g.
+     Jaguars +1.5 Kalshi 0.745 / PM 0.74 (a backwards decode would read
+     ~0.26).
+  2. **MLB postseason naming**: "MLB game scheduled for" became "MLB AL
+     Division Series Game 5 scheduled for", breaking every MLB regex that
+     pinned the literal phrase -> `MLB\b[^.]{0,60}? scheduled for`.
+  3. **NFL rewordings, same meaning**: team totals ("Team Point Total
+     settles Over if X scores more than L points in the full game of
+     the"), 1H team totals ("Team 1st Half Point Total settles Over
+     if..."), overtime ("This market settles Yes if overtime..."), and
+     1H/period winners ("settle to the team that scores more points in
+     the <period> of the").
+Resolution-drift templates (`*_resolution.py`, `nfl_periods.py`) updated
+for the same wording-only changes. Also: `nfl_teams` alias "NOLA Saints".
+Result: 8 -> 4,489 Polymarket / 4,634 Kalshi markets watched live, every
+family ingesting with only benign rejects (closed tennis markets,
+pre-existing CFB slug-date mismatches).
+
+**NFL replay window - ACCEPTED (Michael: "yes", 2026-10-09).** Every NFL
+Polymarket family EXCEPT overtime now says "within two weeks" for a
+postponed game (Kalshi: 48h) - the same 2-day-vs-2-week tail risk already
+accepted for MLB/CFB. `nfl_resolution.py`/`nfl_periods.py` templates now
+EXPECT two weeks ("2-week replay window"); overtime still expects two
+days. A future change either way still flags as drift. Live re-check
+after the change: 0 NFL resolution flags anywhere except 4Q spreads.
+
+**Deliberately STILL FLAGGED (genuine resolution mismatch):**
+  - **NFL 2nd Half**: Polymarket now says "Overtime is included if
+    played"; Kalshi excludes OT -> genuinely different bets.
+  - **NFL 4th Quarter spread**: Polymarket text no longer mentions OT at
+    all (4Q winner/total still say "overtime is not included"); Kalshi
+    excludes OT. Ambiguous -> flagged until Polymarket says otherwise.
+
+**A SECOND real bug found verifying this live (pre-existing, not from
+the wording change)**: `LiveTennisMatch`/`LiveTennisSetWinner.
+update_polymarket()` assigned long -> player_a, but player_a/player_b are
+ALPHABETICAL, so whenever the alphabetically-first player was on
+Polymarket's short side both players' live prices were swapped. Seen live:
+ATP Fery vs Khachanov, Kalshi Fery 0.27/Khachanov 0.74 vs "Polymarket"
+Fery 0.74/Khachanov 0.27 - an exact mirror, a fake 47-77c DISAGREEMENT,
+while PM's real long side (Khachanov) was ~0.80. Same bug the +EV side
+already fixed in `ev_live.py` in September; never ported here. Fixed via
+`_update_tennis_player_sides()` routing by each side's ingest-time
+`price_source` (pmus_long_quote/pmus_short_quote). Regression tests
+proven to fail on the old code. Every pre-2026-10-09 tennis match/set-
+winner window in `data/live_windows_*.jsonl` should be treated as
+suspect (roughly half had swapped Polymarket prices). Only flagged/
+monitor-only data was affected - tennis is never auto-executed.
+
+Execution scope re-confirmed in code while doing this: only MLB moneyline
+can place real orders (`bot/main.py`'s `_process_matched_game`, and
+`LiveGame` - the only Live* class that forwards `risk_manager`). Every
+family fixed here is monitor-only. 1,497 tests.
+
+## CFB moneyline real execution + DISAGREEMENT-only gate — 2026-10-10
+
+Michael chose "Auto-trade CFB moneylines" then approved allowing
+DISAGREEMENT-only windows ("Yes, allow DISAGREEMENT-only"). Why both were
+needed, from ~23h of post-fix WebSocket data (2026-10-09 04:05 -> 10-10
+03:00): 2,606 closed cross-venue windows, 3,992
+simulated executions; only **5 of 3,120 windows were unflagged at the
+moment they opened**, because DISAGREEMENT (venue asks >~5c apart) fires on
+essentially every real arb - a +3% edge almost requires that gap. With
+"block anything except DISAGREEMENT", 31 windows were eligible, 14 would
+have filled (+3-6%, 10 contracts), ~5 distinct CFB games - all CFB
+moneyline/spread plus one tennis match.
+Changes:
+  - `executor.execute_matched_opportunity(..., fee_fn=None,
+    allow_disagreement=False)`. `fee_fn` = the traded sport's fee formula
+    for the fresh recheck (CFB's Kalshi fee is DOUBLE MLB's - rechecking
+    CFB with MLB fees would understate cost). `allow_disagreement=True`
+    lets DISAGREEMENT-only flags through; EVERY other flag (STALE QUOTE,
+    STALE PRICE, THIN BOOK, resolution drift, missing ask) still blocks.
+    Defaults keep `bot/main.py`'s REST path exactly as before (strict
+    gate, MLB fees) - the REST path doesn't run the per-tick hazard checks.
+  - Polymarket side now read from the record's `price_source` label
+    (pmus_long_quote/short) when present, falling back to away/home.
+  - `live_detector._EXECUTION_FEE_FN` = {LiveGame: compute_mlb_fees,
+    LiveCfbGame: compute_cfb_fees} is the allow-list of families that may
+    place real orders; `_attempt_real_execution()` refuses anything else.
+    `LiveCfbGame.recompute()` now forwards risk_manager.
+  - Caps unchanged: $10/trade ($5/leg), $30/day kill switch, 3 concurrent.
+    Balances at enable time: Kalshi $57.15 cash (24.89 + 32.27 across two
+    exchange indices - down from ~$713 on 9/16), Polymarket buying power
+    $286.43. 1,510 tests.
+
+## Equal-contract sizing, leg-in execution, WebSocket pricing — 2026-10-10
+
+First CFB Saturday with real execution enabled (3am-7:25pm, 90 games):
+the gate blocked 2,439 windows on hazard flags and let 85 through, but
+**0 orders were sent**: 74 pre-trade REST rechecks got Polymarket's
+Cloudflare "Access denied | gateway.polymarket.us" page (this IP was
+being rate-limited by bot.main's own per-market bbo() volume - 327 trips
+since 10-09), and the 32 rechecks that worked all showed the edge gone
+(median -2.8%). Michael: "fix also use the websocket to find price".
+
+**A REAL, SERIOUS executor bug found while doing this (never hit live -
+no real order had been sent): the executor sized each leg in equal
+DOLLARS (trade_size/2 per leg), not equal CONTRACTS.** An arb pays $1 per
+contract PAIR; Kalshi 0.14 + Polymarket 0.745 at $5/leg = 36 vs 7
+contracts, i.e. a lopsided directional bet. Harmless-ish near 50/50 MLB
+prices, badly wrong at CFB's lopsided ones. Fixed in
+`executor.execute_matched_opportunity()`:
+  - **Sizing**: one count N for both legs = floor(trade_size / (k_ask +
+    p_ask)), capped by each leg's live top-of-book size; both order
+    functions take an explicit `count` (`_place_kalshi_order(...,
+    count=)`, `_build_polymarket_order_request/_place_polymarket_order(...,
+    count=)`).
+  - **Leg-in**: Kalshi first (IOC, N). 0 filled -> stop, no exposure (the
+    old blind two-leg send could leave EITHER venue naked). Then
+    Polymarket for exactly Kalshi's fill. If Polymarket fills less, the
+    excess Kalshi contracts (exact count, reduce_only) are sold back via
+    `_resolve_via_unwind`; hedged pairs stay. A Kalshi send exception, or
+    a "filled" response with no usable fill_count, is UNKNOWN state:
+    alert row + LegFailure + counted open, Polymarket never sent.
+  - **WebSocket prices**: `live_quotes=` callable - the fast path passes
+    one reading both legs' live ask AND size from the WS-fed side objects
+    at call time; no REST before sending. Unknown size -> no send. REST
+    recheck remains only for callers without live_quotes (bot.main).
+  - `bot/main.py` no longer fetches Polymarket prices at all
+    (`config.MAIN_POLYMARKET_REST_PRICES`, default off) - live_detector
+    owns pricing and execution. Polymarket REST answered normally again
+    within minutes of stopping it.
+1,520 tests. Both bots restarted 2026-10-10 19:36.
+
+## First real orders (8 sent, 0 filled) and the execution policy that followed — 2026-10-10
+
+7:36-8:50pm: 211 windows reached the gate, 17 passed (DISAGREEMENT-only),
+**8 real Kalshi IOC orders were sent - all canceled, 0 filled**; the other
+9 were repeats on already-attempted games. Kalshi's own order records
+confirm the orders were built correctly (buy yes, limit = quoted ask,
+equal-contract count, IOC) and the leg-in flow worked: Polymarket was
+never sent, $0 spent. The WS book replica was re-verified against REST
+(11/12 identical, 1 off by a 1c tick) - so the misses were real: every
+attempt was Kalshi 5-8c cheaper than Polymarket and the cheap ask was gone
+within ~300ms (the same frozen/phantom cheap-quote pattern as Known Gaps
+step 6). The simulator said 144 fills in the same period - treat its
+"would_have_filled" as optimistic, not a forecast.
+Also seen in the same Kalshi order list, NOT from this bot: 4 NFL prop
+market orders at $0.99 (KXNFLTD x3, KXNFLPASSATT x1, ~$146, ~11:30am
+10-10) - flagged to Michael (manual, or bots on another machine?).
+
+Michael: "ok lets do all three and fix these" -> changes:
+  1. **Clean-miss retry**: a Kalshi leg that fills NOTHING is archived via
+     `db.release_arb_fill_after_miss()` (game_key -> '<key>#miss<id>',
+     status 'unfilled'), freeing the UNIQUE game_key; `RiskManager.
+     unmark_executed()` clears the in-memory lock. `db.arb_miss_stats()`
+     (exact-prefix match, not LIKE - '_' appears in real keys) feeds a
+     cooldown (`config.ARB_RETRY_COOLDOWN_S`, 20s) and cap
+     (`ARB_MAX_ATTEMPTS_PER_GAME`, 10) checked in the executor. Any real
+     fill / partial / unknown state stays locked forever, as before.
+  2. **Clean windows only**: `config.ALLOW_DISAGREEMENT_TRADES` (default
+     off) - DISAGREEMENT no longer passes the fast-path gate. To make that
+     viable, `live_detector._maybe_execute()` now attempts on ANY tick a
+     window is open AND fully clean (pre-filtered by the same gate, at most
+     once per cooldown per live object), not only the opening tick -
+     windows are rarely clean when they open (5/3,120) but often become
+     clean partway (42/1,069 clean at close in ~70 min).
+  3. Kept running. 1,529 tests. live_detector restarted 21:14.
+
+## Slippage budget on limit prices — 2026-10-10 (Michael: "move to the next step")
+
+The 0/8 real fills were IOC limits priced EXACTLY at the quoted ask - any
+1c move killed them. `executor.execute_matched_opportunity()` now prices
+each leg at ask + s, where s is the largest 1c step <=
+`config.ARB_MAX_SLIPPAGE_CENTS` (default 2) for which the trade still
+clears MIN_ARB_EDGE with BOTH legs filling at ask + s (s = 0, the old
+behavior, if even 1c breaks it). Limits capped at 0.99; Kalshi limit
+rounded to 1c ticks. Contract count is sized against the worse (limit)
+prices so the $ cap holds; realized PnL is booked from ACTUAL fill prices
+(missing Kalshi fill price -> assume the limit, the worst case). Most
+valuable on the Polymarket leg: a Polymarket miss after a Kalshi fill
+forces a loss-making sell-back. 1,533 tests. live_detector restarted 21:23.
+
+## Real execution expanded to every mappable family — 2026-10-10
+
+Michael: "expand to more markets that is currently running". Real orders
+were MLB + CFB moneyline only; now 26 of 27 Live* families (all but
+`LiveTennisMatch` - retirement-settlement mismatch, monitor-only
+indefinitely). Two blockers solved:
+  - **Order mapping derived, not guessed.** `live_detector.
+    derive_exec_map(live)` runs a deep copy's OWN `update_kalshi`/
+    `update_polymarket` on synthetic books (Kalshi yes ask 0.37 / no ask
+    0.71; Polymarket long 0.41 / short 0.71) and records which named side
+    received which price -> {side: (ticker, yes|no)} / {side: (slug,
+    long|short)}; any unmapped/ambiguous side -> None -> never trades.
+    Computed once per object (cached `live.exec_map`) and passed to the
+    executor as `leg_map`; the executor refuses if its refs disagree with
+    the combo's. Live check 2026-10-10: 2,113/2,113 objects mapped;
+    single-ticker families map exactly one yes + one no side, moneyline-
+    shaped ones two yes sides.
+  - **Kalshi YES legs only, for now.** `_unwind_kalshi_position` and the
+    fill-price bookkeeping assume a held YES position, so a combo whose
+    Kalshi leg is a NO contract (e.g. under, no_cover) is skipped
+    (`leg_map["kalshi_side"] != "yes"`). Supporting NO legs = generalising
+    the unwind (reduce_only buy-yes) + fill-price convention - not done.
+`_EXECUTION_FEE_FN` now maps every allowed class to ITS sport's fee
+formula (mlb/cfb/nfl/tennis); all 27 classes forward risk_manager into
+`_recompute_window` (the allow-list in `_maybe_execute` is the real gate).
+Everything else unchanged: clean windows only, equal contracts, Kalshi
+first, slippage budget, retry-after-miss, $10/$30/3 caps. 1,545 tests.
+live_detector restarted 21:41.

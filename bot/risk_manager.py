@@ -54,6 +54,11 @@ class RiskManager:
     def mark_executed(self, game_key: str) -> None:
         self.executed_game_keys.add(game_key)
 
+    def unmark_executed(self, game_key: str) -> None:
+        """Only for an attempt that provably opened NO position (Kalshi leg
+        filled nothing, Polymarket never sent) - see bot/executor.py."""
+        self.executed_game_keys.discard(game_key)
+
     def _today_start(self):
         # Midnight local time, naive but fine for a starter bot.
         t = time.localtime()

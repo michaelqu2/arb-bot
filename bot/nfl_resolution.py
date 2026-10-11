@@ -106,10 +106,17 @@ _KALSHI_GAME_EXPECTED = {
         r"ends in a tie.*?resolve to \$?0\.50", re.I | re.S),
 }
 
+# 2026-10-09 (Michael approved): Polymarket US now gives every NFL family
+# EXCEPT overtime "within two weeks" to reschedule a postponed game before
+# last-fair-market-price settlement (confirmed live across all families);
+# Kalshi stays 48h. This is the SAME 2-day-vs-2-week tail divergence
+# already accepted for MLB/CFB (see bot/mlb_resolution.py), so the
+# templates now EXPECT two weeks - a change back to "two days" (or to
+# anything else) still flags as drift. Overtime still says two days.
 _POLY_GAME_EXPECTED = {
     "settles to winner": re.compile(r"settle to the winner", re.I),
     "tie -> 0.50": re.compile(r"ends in a tie.*?settle to \$?0\.50", re.I | re.S),
-    "2-day replay window": re.compile(r"within two days", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -187,7 +194,7 @@ _KALSHI_TEAM_TOTAL_PAYOUT_EXPECTED = {
 _POLY_TOTAL_EXPECTED = {
     "settles Yes on combined points": re.compile(
         r"settle to yes if .+? combine for over", re.I),
-    "2-day replay window": re.compile(r"within two days", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -219,8 +226,9 @@ def total_resolution_mismatch_flags(kalshi_total, polymarket_total) -> list:
 
 _POLY_SPREAD_EXPECTED = {
     "settles Yes on covering": re.compile(
-        r"settle to yes if .+? wins by more than", re.I),
-    "2-day replay window": re.compile(r"within two days", re.I),
+        r"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread "
+        r"in the (?!first|second|third|fourth)", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -254,8 +262,8 @@ def spread_resolution_mismatch_flags(kalshi_spread, polymarket_spread) -> list:
 
 _POLY_TEAM_TOTAL_EXPECTED = {
     "settles Yes on team points": re.compile(
-        r"settle to yes if .+? scores over", re.I),
-    "2-day replay window": re.compile(r"within two days", re.I),
+        r"settles over if .+? scores more than .+? points in the full game", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -291,7 +299,7 @@ def team_total_resolution_mismatch_flags(kalshi_total, polymarket_total) -> list
 
 _POLY_OVERTIME_EXPECTED = {
     "settles Yes on overtime": re.compile(
-        r"settle to yes if overtime is played", re.I),
+        r"settles? (?:to )?yes if overtime is played", re.I),
     "2-day replay window": re.compile(r"within two days", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
@@ -349,10 +357,10 @@ _KALSHI_1H_WINNER_EXPECTED = {
 }
 _POLY_1H_WINNER_EXPECTED = {
     "settles to winner of the half": re.compile(
-        r"settle to the winner of the first half", re.I),
+        r"settle to the team that scores more points in the first half", re.I),
     "tie -> settle to Tie": re.compile(
         r"same number of points.*?settle to Tie", re.I | re.S),
-    "2-day replay window": re.compile(r"within two days", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 _KALSHI_1H_SPREAD_PAYOUT_EXPECTED = {
@@ -362,9 +370,9 @@ _KALSHI_1H_SPREAD_PAYOUT_EXPECTED = {
 }
 _POLY_1H_SPREAD_EXPECTED = {
     "settles Yes on 1H covering": re.compile(
-        r"settle to yes if .+? outscores .+? by more than .+? points in "
-        r"the first half", re.I),
-    "2-day replay window": re.compile(r"within two days", re.I),
+        r"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread "
+        r"in the first half", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 _KALSHI_1H_TEAM_TOTAL_PAYOUT_EXPECTED = {
@@ -374,9 +382,9 @@ _KALSHI_1H_TEAM_TOTAL_PAYOUT_EXPECTED = {
 }
 _POLY_1H_TEAM_TOTAL_EXPECTED = {
     "settles Yes on 1H team points": re.compile(
-        r"settle to yes if .+? scores over .+? points in the first half",
+        r"settles over if .+? scores more than .+? points in the first half",
         re.I),
-    "2-day replay window": re.compile(r"within two days", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 _KALSHI_1H_TOTAL_PAYOUT_EXPECTED = {
@@ -388,7 +396,7 @@ _POLY_1H_TOTAL_EXPECTED = {
     "settles Yes on 1H combined points": re.compile(
         r"settle to yes if .+? and .+? combine for over .+? points in "
         r"the first half", re.I),
-    "2-day replay window": re.compile(r"within two days", re.I),
+    "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 

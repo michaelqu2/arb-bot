@@ -69,6 +69,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import config, kalshi_client, polymarket_client, polymarket_price_filter
+from . import pm_spread_wording
 from .nfl_teams import resolve
 
 try:
@@ -569,8 +570,11 @@ _PM_1H_TOTAL_SLUG_RE = re.compile(
 # team-outcome markets carry that team on BOTH sides; the draw market
 # carries no team tag on either side, confirmed live) - never trusted
 # from one signal alone.
+# 2026-10-09: reworded live to "settle to the team that scores more
+# points in the first half of the <A> vs <B> professional football game".
 _PM_1H_WINNER_DESC_RE = re.compile(
-    r"settle to the winner of the first half in .+? vs .+? professional "
+    r"settle to the team that scores more points in the first half of the "
+    r".+? vs .+? professional "
     r"football game scheduled for "
     r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
@@ -582,8 +586,12 @@ _PM_1H_SPREAD_DESC_RE = re.compile(
     r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
+# 2026-10-09: reworded live to "Team 1st Half Point Total settles Over if
+# <TEAM> scores more than <L> points in the first half of the ..." (long
+# side = Over, unchanged).
 _PM_1H_TEAM_TOTAL_DESC_RE = re.compile(
-    r"settle to Yes if (?P<team>.+?) scores over (?P<line>\d+(?:\.5)?) "
+    r"Team 1st Half Point Total settles Over if (?P<team>.+?) scores more "
+    r"than (?P<line>\d+(?:\.5)?) "
     r"points in the first half of the .+? vs .+? professional football "
     r"game scheduled for "
     r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
@@ -627,14 +635,18 @@ _PM_TOTAL_DESC_RE = re.compile(
     r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
+# 2026-10-09: reworded live to "Team Point Total settles Over if <TEAM>
+# scores more than <L> points in the full game of the ..." (long = Over).
 _PM_TEAM_TOTAL_DESC_RE = re.compile(
-    r"settle to Yes if (?P<team>.+?) scores over (?P<line>\d+(?:\.5)?) "
-    r"points in the .+? vs .+? professional football game scheduled for "
+    r"Team Point Total settles Over if (?P<team>.+?) scores more than "
+    r"(?P<line>\d+(?:\.5)?) "
+    r"points in the full game of the .+? vs .+? professional football game scheduled for "
     r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
+# 2026-10-09: "settle to Yes" became "This market settles Yes" live.
 _PM_OT_DESC_RE = re.compile(
-    r"settle to Yes if overtime is played in .+? vs .+? professional "
+    r"settles? (?:to )?Yes if overtime is played in .+? vs .+? professional "
     r"football game scheduled for "
     r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
@@ -1548,26 +1560,18 @@ def normalize_polymarket_spread(entry: dict) -> tuple:
             f"slug abbreviations {slug_away_abbr}/{slug_home_abbr} disagree "
             f"with market side abbreviations {long_abbr}/{short_abbr}")
 
-    desc = market.get("description") or ""
-    parsed = _parse_polymarket_spread_description(desc)
-    if not parsed:
-        return None, Reject(VENUE_PM, ref,
-                            "description did not match expected spread wording")
-
-    team = resolve(parsed["team"])
-    if not team:
-        return None, Reject(VENUE_PM, ref,
-                            f"unresolved covering team in description: "
-                            f"{parsed['team']!r}")
-    if team == slug_away:
-        cover_is_long = True
-    elif team == slug_home:
-        cover_is_long = False
-    else:
-        return None, Reject(
-            VENUE_PM, ref,
-            f"description covering team {team} is neither slug team "
-            f"({slug_away}/{slug_home})")
+    # Which team must cover - decoded from the "covers a +/-L point spread"
+    # wording (2026-10-09) AND cross-checked against each physical side's
+    # own signed line; see bot/pm_spread_wording.py.
+    info, why = pm_spread_wording.decode(
+        market, "point", scope=r" in the (?!first|second|third|fourth)",
+        same_team=lambda subj, side: resolve(subj) is not None
+        and resolve(subj) == _pm_side_team(side))
+    if info is None:
+        return None, Reject(VENUE_PM, ref, why)
+    parsed = {"line": info["line"], "date": info["date"]}
+    cover_is_long = info["cover_is_long"]
+    team = slug_away if cover_is_long else slug_home
 
     line = parsed["line"]
     struct_line = _num(market.get("line"))
@@ -2532,27 +2536,18 @@ def normalize_polymarket_first_half_spread(entry: dict) -> tuple:
             f"slug abbreviations {slug_away_abbr}/{slug_home_abbr} disagree "
             f"with market side abbreviations {long_abbr}/{short_abbr}")
 
-    desc = market.get("description") or ""
-    parsed = _parse_polymarket_1h_spread_description(desc)
-    if not parsed:
-        return None, Reject(VENUE_PM, ref,
-                            "description did not match expected 1st half "
-                            "spread wording")
-
-    team = resolve(parsed["team"])
-    if not team:
-        return None, Reject(VENUE_PM, ref,
-                            f"unresolved covering team in description: "
-                            f"{parsed['team']!r}")
-    if team == slug_away:
-        cover_is_long = True
-    elif team == slug_home:
-        cover_is_long = False
-    else:
-        return None, Reject(
-            VENUE_PM, ref,
-            f"description covering team {team} is neither slug team "
-            f"({slug_away}/{slug_home})")
+    # Which team must cover - decoded from the "covers a +/-L point spread"
+    # wording (2026-10-09) AND cross-checked against each physical side's
+    # own signed line; see bot/pm_spread_wording.py.
+    info, why = pm_spread_wording.decode(
+        market, "point", scope=r" in the first half of the ",
+        same_team=lambda subj, side: resolve(subj) is not None
+        and resolve(subj) == _pm_side_team(side))
+    if info is None:
+        return None, Reject(VENUE_PM, ref, why)
+    parsed = {"line": info["line"], "date": info["date"]}
+    cover_is_long = info["cover_is_long"]
+    team = slug_away if cover_is_long else slug_home
 
     line = parsed["line"]
     struct_line = _num(market.get("line"))

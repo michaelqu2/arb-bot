@@ -508,8 +508,8 @@ _KALSHI_SPREAD_RULES = (
     "2:20 PM EDT, then the market resolves to Yes.")
 
 _PM_SPREAD_DESCRIPTION = (
-    "This market will settle to Yes if the {cover} win by more than {line} "
-    "runs in the {cover} vs {other} MLB game scheduled for {date} at "
+    "This market will settle to Yes if the {subject} cover a {sign}{line} "
+    "run spread in the {subject} vs {other} MLB game scheduled for {date} at "
     "9:40PM ET. Extra innings are included if played. If the game is "
     "shortened but an official final result is declared, the market will "
     "settle based on that result. If the game is delayed, postponed, or "
@@ -546,7 +546,15 @@ def pm_spread_entry(away_abbr="tex", home_abbr="az", away_name="Texas Rangers",
                     sports_type="baseball_team_full_game_spread", closed=False,
                     state="MARKET_STATE_OPEN", long_ask="0.7300", short_ask="0.2800",
                     best_bid="0.7200", description=None, date_str="2026-09-11",
-                    slug_sign="pos"):
+                    slug_sign=None):
+    # 2026-10-09 "covers a +/-L" wording: the description's subject is the
+    # LONG side's team. If that team is the one that must win by more than
+    # L, it's "<subject> covers -L" (a "neg" market); otherwise it's
+    # "<subject> covers +L" (a "pos" market) == NOT "<other> wins by more
+    # than L", so the covering team sits on the SHORT side.
+    sign = "-" if cover_side == long_side else "+"
+    slug_sign = slug_sign or ("neg" if sign == "-" else "pos")
+    long_line = -line if sign == "-" else line
     game_slug = f"mlb-{away_abbr}-{home_abbr}-2026-09-11"
     line_str = (str(int(line)) + "pt5") if line != int(line) else str(int(line))
     market_slug = slug or f"asc-{game_slug}-{slug_sign}-{line_str}"
@@ -555,19 +563,22 @@ def pm_spread_entry(away_abbr="tex", home_abbr="az", away_name="Texas Rangers",
     other_side = "home" if cover_side == "away" else "away"
     other_long_side = "home" if long_side == "away" else "away"
     desc = description if description is not None else _PM_SPREAD_DESCRIPTION.format(
-        cover=names[cover_side], other=names[other_side], line=line, date=date_str)
+        subject=names[long_side], other=names[other_long_side], sign=sign,
+        line=line, date=date_str)
     return {
         "event": {"ticker": game_slug, "slug": game_slug, "startTime": start_time,
                   "closed": False, "period": "NS"},
         "market": {
             "slug": market_slug, "sportsMarketType": sports_type,
-            "closed": closed, "gameStartTime": start_time, "line": line,
+            "closed": closed, "gameStartTime": start_time, "line": long_line,
             "description": desc,
             "marketSides": [
                 {"long": True, "identifier": market_slug,
-                 "team": {"abbreviation": abbrs[long_side]}, "description": "+x"},
+                 "team": {"abbreviation": abbrs[long_side]},
+                 "description": f"{long_line:+.2f}"},
                 {"long": False, "identifier": market_slug,
-                 "team": {"abbreviation": abbrs[other_long_side]}, "description": "-x"},
+                 "team": {"abbreviation": abbrs[other_long_side]},
+                 "description": f"{-long_line:+.2f}"},
             ],
         },
         "bbo": {
@@ -693,10 +704,10 @@ def test_pm_spread_rejects_description_not_matching_expected_wording():
 def test_pm_spread_rejects_covering_team_not_in_slug():
     # description names a real team, but not one of this game's two teams
     desc = _PM_SPREAD_DESCRIPTION.format(
-        cover="San Diego Padres", other="Arizona Diamondbacks", line=2.5,
-        date="2026-09-11")
+        subject="San Diego Padres", other="Arizona Diamondbacks", sign="-",
+        line=2.5, date="2026-09-11")
     _, rej = normalize_polymarket_spread(pm_spread_entry(description=desc))
-    assert rej is not None and "neither slug team" in rej.reason
+    assert rej is not None and "not the long (Yes) side's team" in rej.reason
 
 
 def test_pm_spread_rejects_line_mismatch_between_description_and_market_field():
@@ -1120,8 +1131,8 @@ _KALSHI_F5_SPREAD_RULES = (
     "the {a} vs {h} professional baseball game originally scheduled for "
     "Sep 11, 2026 at 2:20 PM EDT, then the market resolves to Yes.")
 _PM_F5_SPREAD_DESCRIPTION = (
-    "This market will settle to Yes if the {cover} lead by more than "
-    "{line} runs at the end of the first 5 innings in the {cover} vs "
+    "This market will settle to Yes if the {subject} cover a {sign}{line} "
+    "run spread at the end of the first 5 innings in the {subject} vs "
     "{other} MLB game scheduled for 2026-09-11 at 2:20PM ET. If the game "
     "is delayed, postponed, or suspended before the first 5 innings are "
     "completed and not rescheduled to a date within two weeks of the "
@@ -1155,7 +1166,10 @@ def pm_f5_spread_entry(away_abbr="tex", home_abbr="az", away_name="Texas Rangers
                        start_time="2026-09-12T01:40:00Z",
                        sports_type="baseball_team_first_five_spread", closed=False,
                        state="MARKET_STATE_OPEN", long_ask="0.7300", short_ask="0.2800",
-                       best_bid="0.7200", description=None, slug_sign="pos"):
+                       best_bid="0.7200", description=None, slug_sign=None):
+    sign = "-" if cover_side == long_side else "+"   # see pm_spread_entry
+    slug_sign = slug_sign or ("neg" if sign == "-" else "pos")
+    long_line = -line if sign == "-" else line
     game_slug = f"mlb-{away_abbr}-{home_abbr}-2026-09-11"
     line_str = (str(int(line)) + "pt5") if line != int(line) else str(int(line))
     market_slug = slug or f"asc-{game_slug}-f5-{slug_sign}-{line_str}"
@@ -1164,19 +1178,21 @@ def pm_f5_spread_entry(away_abbr="tex", home_abbr="az", away_name="Texas Rangers
     other_side = "home" if cover_side == "away" else "away"
     other_long_side = "home" if long_side == "away" else "away"
     desc = description if description is not None else _PM_F5_SPREAD_DESCRIPTION.format(
-        cover=names[cover_side], other=names[other_side], line=line)
+        subject=names[long_side], other=names[other_long_side], sign=sign, line=line)
     return {
         "event": {"ticker": game_slug, "slug": game_slug, "startTime": start_time,
                   "closed": False, "period": "NS"},
         "market": {
             "slug": market_slug, "sportsMarketType": sports_type,
-            "closed": closed, "gameStartTime": start_time, "line": line,
+            "closed": closed, "gameStartTime": start_time, "line": long_line,
             "description": desc,
             "marketSides": [
                 {"long": True, "identifier": market_slug,
-                 "team": {"abbreviation": abbrs[long_side]}, "description": "+x"},
+                 "team": {"abbreviation": abbrs[long_side]},
+                 "description": f"{long_line:+.2f}"},
                 {"long": False, "identifier": market_slug,
-                 "team": {"abbreviation": abbrs[other_long_side]}, "description": "-x"},
+                 "team": {"abbreviation": abbrs[other_long_side]},
+                 "description": f"{-long_line:+.2f}"},
             ],
         },
         "bbo": {

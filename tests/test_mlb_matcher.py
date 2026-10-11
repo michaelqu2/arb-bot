@@ -321,7 +321,7 @@ _KALSHI_SPREAD_RULES_TEXT = (
     "game originally scheduled for Sep 11, 2026."
 )
 _POLY_SPREAD_DESCRIPTION = (
-    "This market will settle to Yes if the A win by more than 1.5 runs in "
+    "This market will settle to Yes if the A cover a -1.5 run spread in "
     "the A vs B MLB game. Extra innings included. If the game is delayed, "
     "postponed, or suspended and not rescheduled to a date within two "
     "weeks of the originally scheduled date, the market will settle to "
@@ -494,7 +494,7 @@ _KALSHI_F5SPREAD_RULES_TEXT = (
     "within two days."
 )
 _POLY_F5SPREAD_DESCRIPTION = (
-    "This market will settle to Yes if the A lead by more than 1.5 runs "
+    "This market will settle to Yes if the A cover a -1.5 run spread "
     "at the end of the first 5 innings in the A vs B MLB game. If "
     "delayed, postponed, or suspended, not rescheduled within two weeks, "
     "settles to the last fair market price. Outcome sourced from MLB."

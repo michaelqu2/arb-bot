@@ -39,8 +39,8 @@ _GOOD_TOTAL_DESC = (
     "date, the market will settle to the last fair market price.")
 
 _GOOD_SPREAD_DESC = (
-    "This market will settle to Yes if Boilermakers wins by more than 7.5 "
-    "in the Boilermakers vs Demon Deacons College Football game scheduled "
+    "This market will settle to Yes if Boilermakers covers a -7.5 point "
+    "spread in the Boilermakers vs Demon Deacons College Football game scheduled "
     "for Sep 12, 2026. If the game is delayed, postponed, or suspended "
     "and not rescheduled to a date within two weeks of the originally "
     "scheduled date, the market will settle to the last fair market "

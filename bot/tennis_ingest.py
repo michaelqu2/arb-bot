@@ -171,6 +171,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import config, kalshi_client, polymarket_client
+from . import pm_spread_wording
 from .tennis_players import resolve
 
 try:
@@ -1021,25 +1022,22 @@ def normalize_polymarket_spread(tour: str, unit: str, entry: dict) -> tuple:
         return None, Reject(VENUE_PM, ref, f"p1 == p2 ({slug_p1})")
 
     desc = market.get("description") or ""
-    m = _SPREAD_PM_DESC_RE[unit].search(desc)
-    if not m:
-        return None, Reject(VENUE_PM, ref,
-                            f"description did not match expected {unit} spread wording")
-    player = resolve(m.group("player"))
-    if not player:
-        return None, Reject(VENUE_PM, ref,
-                            f"unresolved subject player: {m.group('player')!r}")
-    if player == slug_p1:
-        subject_is_long = True
-    elif player == slug_p2:
-        subject_is_long = False
-    else:
-        return None, Reject(
-            VENUE_PM, ref,
-            f"description subject player {player} is neither physical side "
-            f"({slug_p1}/{slug_p2})")
+    # Which player must cover ("wins by more than L") - decoded from the
+    # "covers a +/-L game|set spread" wording (2026-10-09) AND
+    # cross-checked against each physical side's own signed line; see
+    # bot/pm_spread_wording.py.
+    info, why = pm_spread_wording.decode(
+        market, "game" if unit == "games" else "set",
+        scope=(r" against .+? across the full " if unit == "games"
+               else r" against .+? in the "),
+        same_team=lambda subj, side: resolve(subj) is not None
+        and resolve(subj) == _pm_side_player(side))
+    if info is None:
+        return None, Reject(VENUE_PM, ref, why)
+    subject_is_long = info["cover_is_long"]
+    player = slug_p1 if subject_is_long else slug_p2
 
-    line = float(m.group("line"))
+    line = info["line"]
     struct_line = _num(market.get("line"))
     if struct_line is not None and abs(abs(struct_line) - line) > 1e-9:
         return None, Reject(VENUE_PM, ref,

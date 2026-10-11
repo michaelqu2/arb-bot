@@ -155,8 +155,8 @@ def make_spread(team="purdue", line=7.5, cover_ask=0.62, no_cover_ask=0.42):
         "rules_secondary": _GOOD_KALSHI_RAW["markets"][0]["rules_secondary"],
     }}
     poly_raw = {"market": {"description": (
-        f"This market will settle to Yes if Boilermakers wins by more "
-        f"than {line} in the Boilermakers vs Demon Deacons College "
+        f"This market will settle to Yes if Boilermakers covers a "
+        f"-{line} point spread in the Boilermakers vs Demon Deacons College "
         f"Football game scheduled for Sep 12, 2026. If the game is "
         f"delayed, postponed, or suspended and not rescheduled to a date "
         f"within two weeks of the originally scheduled date, the market "

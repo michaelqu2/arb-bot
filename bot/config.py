@@ -322,6 +322,44 @@ POLYMARKET_MIN_REQUEST_INTERVAL_S = float(
 # flagged to Michael as separate follow-up work, not attempted here.
 POLYMARKET_EVENTS_CACHE_TTL_S = float(
     os.environ.get("POLYMARKET_EVENTS_CACHE_TTL_S", "15"))
+# Added 2026-10-09. When the shared Polymarket cooldown is open (or an
+# events.list() call fails), _events_list() used to return [] - so every
+# family ingested during a cooldown silently saw 0 Polymarket markets, and
+# bot/live_detector.py could lock in a near-empty roster for a whole
+# 600s rescan (seen live: 8 markets watched out of thousands). It now
+# falls back to the last SUCCESSFUL list for that sport, if it's no older
+# than this. Event lists (which games exist, which markets they carry)
+# change slowly; prices never come from this list, so a stale list can't
+# produce a stale price.
+POLYMARKET_EVENTS_STALE_MAX_AGE_S = float(
+    os.environ.get("POLYMARKET_EVENTS_STALE_MAX_AGE_S", "1800"))
+# Added 2026-10-10: whether bot/main.py's REST loop fetches Polymarket
+# prices at all. Off by default - see main()'s comment. bot.live_detector
+# never does (it calls polymarket_client.disable_rest_prices()).
+MAIN_POLYMARKET_REST_PRICES = os.environ.get("MAIN_POLYMARKET_REST_PRICES", "0") == "1"
+
+# --- Real-execution policy, 2026-10-10 (Michael: "lets do all three") ---
+# The first 8 real Kalshi orders (all on DISAGREEMENT-only windows, i.e.
+# Kalshi 5-8c cheaper than Polymarket) ALL came back canceled, 0 filled:
+# the cheap quote was gone within ~300ms every time - the same "frozen
+# cheap quote" pattern this project found in its very first in-game run.
+# So DISAGREEMENT windows no longer trade by default; the fast path trades
+# only fully CLEAN windows (and tries on ANY tick a window is open and
+# clean, not just the opening tick - see live_detector._maybe_execute).
+ALLOW_DISAGREEMENT_TRADES = os.environ.get("ALLOW_DISAGREEMENT_TRADES", "0") == "1"
+# A Kalshi fill-or-cancel order that fills NOTHING carries no exposure, so
+# the game may be retried after this cooldown, up to this many attempts.
+# Anything that actually filled (complete, partial, naked, unknown) stays
+# locked out for good, exactly as before.
+ARB_RETRY_COOLDOWN_S = float(os.environ.get("ARB_RETRY_COOLDOWN_S", "20"))
+ARB_MAX_ATTEMPTS_PER_GAME = int(os.environ.get("ARB_MAX_ATTEMPTS_PER_GAME", "10"))
+# Slippage budget (2026-10-10, after 0/8 real IOC orders filled when priced
+# EXACTLY at the quoted ask - any 1c move killed them): each leg's limit
+# price may sit up to this many cents above its quoted ask, but ONLY as far
+# as the trade still clears MIN_ARB_EDGE at those worse prices (checked
+# 1c at a time, highest first). Better prices still fill at the better
+# price - a limit is a cap, not a target.
+ARB_MAX_SLIPPAGE_CENTS = int(os.environ.get("ARB_MAX_SLIPPAGE_CENTS", "2"))
 
 # --- Ingestion ---
 # Ignore games whose first pitch is more than this many days in the future.

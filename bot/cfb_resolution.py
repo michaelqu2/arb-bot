@@ -165,7 +165,7 @@ def total_resolution_mismatch_flags(kalshi_total, polymarket_total) -> list:
 
 _POLY_SPREAD_EXPECTED = {
     "settles Yes on covering": re.compile(
-        r"settle to yes if .+? wins by more than", re.I),
+        r"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread", re.I),
     "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": _LFMP_RE,
 }

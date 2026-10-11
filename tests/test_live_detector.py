@@ -1183,6 +1183,12 @@ def test_open_window_schedules_nothing_outside_a_running_loop():
 
 def test_open_window_attempts_real_execution_when_risk_manager_given(monkeypatch):
     import bot.live_detector as live_detector_mod
+    # these asks are deliberately far apart (a DISAGREEMENT) - this test is
+    # about the wiring, so allow that flag through for it
+    monkeypatch.setattr(config, "ALLOW_DISAGREEMENT_TRADES", True)
+    # the fixture's games carry "rules text missing" flags too; this test
+    # is about the execution wiring, so make the window clean
+    monkeypatch.setattr(live_detector_mod.mlb_matcher, "game_flags", lambda k, p: [])
     calls = []
     monkeypatch.setattr(
         live_detector_mod.executor, "execute_matched_opportunity",
@@ -1215,13 +1221,14 @@ def test_open_window_never_attempts_real_execution_without_a_risk_manager(monkey
 
 
 def test_open_window_real_execution_fires_only_once_per_window_not_every_tick(monkeypatch):
-    """Only the FIRST qualifying tick that confirms a window open attempts
-    real execution - subsequent ticks in the SAME direction just extend
-    window_peak (see _recompute_window's own early-return for that case),
-    not re-attempt. execute_matched_opportunity's own dedup would make a
-    repeat call a cheap no-op anyway, but there's no reason to call it
-    more than once per window."""
+    """Since 2026-10-10 every clean tick of an open window MAY attempt (see
+    live_detector._maybe_execute), but at most once per
+    ARB_RETRY_COOLDOWN_S per live object - a tick 1s later must not."""
     import bot.live_detector as live_detector_mod
+    monkeypatch.setattr(config, "ALLOW_DISAGREEMENT_TRADES", True)
+    # the fixture's games carry "rules text missing" flags too; this test
+    # is about the execution wiring, so make the window clean
+    monkeypatch.setattr(live_detector_mod.mlb_matcher, "game_flags", lambda k, p: [])
     calls = []
     monkeypatch.setattr(
         live_detector_mod.executor, "execute_matched_opportunity",
@@ -1788,3 +1795,106 @@ def test_run_rebuilds_the_roster_periodically_instead_of_running_once_forever(mo
 
     asyncio.run(_main())
     assert len(calls) >= 2  # the old code would have called this exactly once
+
+
+
+# --- 2026-10-10: clean-only trading, per-tick attempts, retry cooldown ---
+
+def test_disagreement_window_does_not_trade_by_default(monkeypatch):
+    import bot.live_detector as live_detector_mod
+    monkeypatch.setattr(config, "ALLOW_DISAGREEMENT_TRADES", False)
+    calls = []
+    monkeypatch.setattr(live_detector_mod.executor, "execute_matched_opportunity",
+                        lambda *a, **k: calls.append(1))
+    g = LiveGame(_matched())
+    _set_asks(g.matched, k_away=0.40, k_home=0.90, p_away=0.90, p_home=0.40)
+    g.recompute(io.StringIO(), threshold=0.03, now=100.0, risk_manager=object())
+    assert any(f.startswith("DISAGREEMENT") for f in g.matched.flags)
+    assert calls == []
+
+
+def test_open_window_retries_on_a_later_clean_tick_after_the_cooldown(monkeypatch):
+    import bot.live_detector as live_detector_mod
+    monkeypatch.setattr(config, "ALLOW_DISAGREEMENT_TRADES", True)
+    monkeypatch.setattr(config, "ARB_RETRY_COOLDOWN_S", 20.0)
+    monkeypatch.setattr(live_detector_mod.mlb_matcher, "game_flags", lambda k, p: [])
+    calls = []
+    monkeypatch.setattr(live_detector_mod.executor, "execute_matched_opportunity",
+                        lambda *a, **k: calls.append(1))
+    g = LiveGame(_matched())
+    _set_asks(g.matched, k_away=0.40, k_home=0.90, p_away=0.90, p_home=0.40)
+    out = io.StringIO()
+    g.recompute(out, threshold=0.03, now=100.0, risk_manager=object())
+    g.recompute(out, threshold=0.03, now=110.0, risk_manager=object())  # in cooldown
+    g.recompute(out, threshold=0.03, now=125.0, risk_manager=object())  # past it
+    assert len(calls) == 2
+
+
+def test_maybe_execute_skips_flagged_ticks_and_non_allow_listed_families(monkeypatch):
+    import bot.live_detector as live_detector_mod
+    calls = []
+    monkeypatch.setattr(live_detector_mod, "_attempt_real_execution",
+                        lambda *a, **k: calls.append(1))
+    g = LiveGame(_matched())
+    g.matched.flags = ["STALE QUOTE: kalshi:X no real trade in 9s"]
+    live_detector_mod._maybe_execute(g, {}, object(), 100.0)
+    other = type("LiveTotalLike", (), {})()
+    other.matched = type("M", (), {"flags": []})()
+    live_detector_mod._maybe_execute(other, {}, object(), 100.0)
+    assert calls == []
+    g.matched.flags = []
+    live_detector_mod._maybe_execute(g, {}, object(), 100.0)
+    assert calls == [1]
+
+
+# --- 2026-10-10: derive_exec_map - the order mapping is derived from each
+# object's OWN streaming code, so it can never disagree with the prices the
+# detector sees. These pin the shapes that matter. ---
+
+def test_exec_map_moneyline_both_teams_are_kalshi_yes_on_their_own_tickers():
+    import bot.live_detector as ld
+    g = LiveGame(_matched())
+    m = ld.derive_exec_map(g)
+    assert m is not None
+    assert {kind for _, kind in m["kalshi"].values()} == {"yes"}
+    assert m["kalshi"]["SD"][0] == g.kalshi_away_ticker
+    assert m["kalshi"]["SF"][0] == g.kalshi_home_ticker
+    assert {kind for _, kind in m["pm"].values()} == {"long", "short"}
+
+
+@pytest.mark.parametrize("cover_is_long", [True, False])
+def test_exec_map_spread_follows_the_decoded_orientation(cover_is_long):
+    import bot.live_detector as ld
+    m = ld.derive_exec_map(LiveSpread(_matched_spread(cover_is_long=cover_is_long)))
+    assert m["kalshi"]["cover"][1] == "yes" and m["kalshi"]["no_cover"][1] == "no"
+    assert m["pm"]["cover"][1] == ("long" if cover_is_long else "short")
+    assert m["pm"]["no_cover"][1] == ("short" if cover_is_long else "long")
+
+
+def test_exec_map_is_none_for_an_object_whose_sides_cannot_be_derived():
+    import bot.live_detector as ld
+    g = LiveGame(_matched())
+    g.update_polymarket = lambda book: None   # never prices anything
+    assert ld.derive_exec_map(g) is None
+
+
+def test_exec_map_does_not_mutate_the_live_object():
+    import bot.live_detector as ld
+    g = LiveGame(_matched())
+    _set_asks(g.matched, k_away=0.40, k_home=0.61, p_away=0.38, p_home=0.62)
+    ld.derive_exec_map(g)
+    assert g.matched.kalshi.sides["SD"].ask == 0.40
+    assert g.matched.polymarket.sides["SF"].ask == 0.62
+
+
+def test_fast_path_passes_the_derived_leg_map_to_the_executor(monkeypatch):
+    import bot.live_detector as ld
+    seen = {}
+    monkeypatch.setattr(ld.executor, "execute_matched_opportunity",
+                        lambda matched, combo, rm, **k: seen.update(k))
+    s = LiveSpread(_matched_spread(cover_is_long=False))
+    s.exec_map = ld.derive_exec_map(s)
+    combo = {"leg_1": "kalshi:cover", "leg_2": "polymarket_us:no_cover"}
+    ld._attempt_real_execution(s, combo, risk_manager=object())
+    assert seen["leg_map"] == {"kalshi_ref": "kalshi-spread-ref", "kalshi_side": "yes",
+                               "poly_ref": "asc-mlb-sd-sf-2026-09-11-x", "poly_side": "long"}

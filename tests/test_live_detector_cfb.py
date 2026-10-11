@@ -228,3 +228,79 @@ def test_build_live_cfb_overtimes_wraps_each_matched_overtime():
     ots = build_live_cfb_overtimes([_matched_overtime(), _matched_overtime()])
     assert len(ots) == 2
     assert all(isinstance(o, LiveCfbOvertime) for o in ots)
+
+
+# --- 2026-10-09: CFB moneyline is the second family allowed to place real
+# orders. The allow-list is the safety boundary - pin it exactly. ---
+
+def test_execution_allow_list_and_each_familys_fee_formula():
+    """Pinned exactly (2026-10-10 expansion): every family except tennis
+    match winner (retirement-settlement mismatch, monitor-only), each with
+    ITS sport's fee formula - a wrong fee formula would mis-price the
+    pre-trade edge check."""
+    from bot import live_detector as ld, arb_scanner as a
+    mlb = {ld.LiveGame, ld.LiveTotal, ld.LiveSpread, ld.LiveF5Winner,
+           ld.LiveF5Total, ld.LiveF5Spread}
+    cfb = {ld.LiveCfbGame, ld.LiveCfbTotal, ld.LiveCfbSpread,
+           ld.LiveCfbTeamTotal, ld.LiveCfbOvertime}
+    nfl = {ld.LiveNflGame, ld.LiveNflTotal, ld.LiveNflSpread, ld.LiveNflTeamTotal,
+           ld.LiveNflOvertime, ld.LiveNflFirstHalfWinner, ld.LiveNflFirstHalfSpread,
+           ld.LiveNflFirstHalfTotal, ld.LiveNflFirstHalfTeamTotal,
+           ld.LivePeriodWinner, ld.LivePeriodSpread, ld.LivePeriodTotal}
+    tennis = {ld.LiveTennisTotal, ld.LiveTennisSpread, ld.LiveTennisSetWinner}
+    expected = {**{c: a.compute_mlb_fees for c in mlb}, **{c: a.compute_cfb_fees for c in cfb},
+                **{c: a.compute_nfl_fees for c in nfl}, **{c: a.compute_tennis_fees for c in tennis}}
+    assert ld._EXECUTION_FEE_FN == expected
+    assert ld.LiveTennisMatch not in ld._EXECUTION_FEE_FN
+
+
+def test_non_allow_listed_family_is_refused_even_with_a_risk_manager(monkeypatch):
+    from bot import live_detector as ld
+    called = []
+    monkeypatch.setattr(ld.executor, "execute_matched_opportunity",
+                        lambda *a, **k: called.append(1))
+    fake = type("LiveCfbSpreadLike", (), {})()
+    fake.matched = type("M", (), {"game_key": "x"})()
+    ld._attempt_real_execution(fake, {}, risk_manager=object())
+    assert called == []
+
+
+def test_cfb_game_execution_uses_cfb_fees_and_the_relaxed_gate(monkeypatch):
+    from bot import live_detector as ld, arb_scanner
+    seen = {}
+    monkeypatch.setattr(ld.executor, "execute_matched_opportunity",
+                        lambda matched, combo, rm, **k: seen.update(k))
+    live = ld.LiveCfbGame.__new__(ld.LiveCfbGame)
+    live.matched = type("M", (), {"game_key": "cfb|x"})()
+    ld._attempt_real_execution(live, {}, risk_manager=object())
+    assert seen["fee_fn"] is arb_scanner.compute_cfb_fees
+    from bot import config
+    assert seen["allow_disagreement"] is config.ALLOW_DISAGREEMENT_TRADES
+    assert seen["source"] == "live_detector"
+
+
+def test_cfb_game_recompute_forwards_the_risk_manager(monkeypatch):
+    from bot import live_detector as ld
+    seen = {}
+    monkeypatch.setattr(ld, "_recompute_window",
+                        lambda live, combo, out, th, now, md=None, rm=None: seen.update(rm=rm))
+    rm = object()
+    g = LiveCfbGame(_matched_game())
+    g.recompute(io.StringIO() if "io" in globals() else None, 0.03, 0.0, {}, rm)
+    assert seen["rm"] is rm
+
+
+def test_live_quotes_read_the_websocket_fed_sides_at_call_time(monkeypatch):
+    from bot import live_detector as ld
+    seen = {}
+    monkeypatch.setattr(ld.executor, "execute_matched_opportunity",
+                        lambda matched, combo, rm, **k: seen.update(k))
+    g = LiveCfbGame(_matched_game())
+    away, home = g.matched.away, g.matched.home
+    combo = {"leg_1": f"kalshi:{away}", "leg_2": f"polymarket_us:{home}"}
+    ld._attempt_real_execution(g, combo, risk_manager=object())
+    # values change AFTER the call is set up - the closure must read them live
+    g.matched.kalshi.sides[away].ask, g.matched.kalshi.sides[away].ask_size = 0.31, 12
+    g.matched.polymarket.sides[home].ask, g.matched.polymarket.sides[home].ask_size = 0.62, 40
+    assert seen["live_quotes"]() == {"kalshi_ask": 0.31, "kalshi_size": 12,
+                                     "poly_ask": 0.62, "poly_size": 40}

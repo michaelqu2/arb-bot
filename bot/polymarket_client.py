@@ -349,8 +349,29 @@ def _pace() -> None:
             time.sleep(wait)
 
 
+# Added 2026-10-09. bot/live_detector.py gets every Polymarket price from
+# the market-data WebSocket, so the REST bbo() calls its ingest step made
+# (one per market, for every family) were pure overhead - and they spent
+# the SAME cross-process request budget bot/main.py needs, tripping the
+# shared cooldown repeatedly. live_detector calls disable_rest_prices() at
+# startup so its ingest normalizes metadata only (every normalize_
+# polymarket_*() already treats bbo == {} as "no live ask quoted", not a
+# reject) and the WebSocket fills in the real prices. Per-process state:
+# bot/main.py is unaffected. The executor's pre-trade recheck calls
+# get_moneyline_bbo() directly, NOT _bbo(), so it still fetches a real
+# fresh price.
+_rest_prices_enabled = True
+
+
+def disable_rest_prices() -> None:
+    global _rest_prices_enabled
+    _rest_prices_enabled = False
+
+
 def _bbo(client, slug: str) -> dict:
     global _circuit_open_until
+    if not _rest_prices_enabled:
+        return {}
     now = time.time()
     open_until = max(_circuit_open_until, _shared_circuit_until())
     if now < open_until:
@@ -423,6 +444,19 @@ def fetch_bbo_batch(client, slugs: list[str]) -> dict[str, dict]:
 # needs one bbo() call per market) flagged to Michael as real follow-up
 # engineering work, not attempted here.
 _events_cache: dict[str, tuple[float, list]] = {}
+# Last SUCCESSFUL events.list() result per cache_key, kept indefinitely
+# and served (up to config.POLYMARKET_EVENTS_STALE_MAX_AGE_S old) when the
+# shared cooldown is open or the call fails - see that config's comment.
+_events_last_good: dict[str, tuple[float, list]] = {}
+
+
+def _stale_events(cache_key: str | None) -> list[dict]:
+    if cache_key is None:
+        return []
+    last = _events_last_good.get(cache_key)
+    if last is None or time.time() - last[0] > config.POLYMARKET_EVENTS_STALE_MAX_AGE_S:
+        return []
+    return last[1]
 
 
 # Hasn't manifested in 10h of live data because events.list() is called
@@ -441,12 +475,13 @@ def _events_list(client, params: dict, cache_key: str | None = None) -> list[dic
     open_until = max(_circuit_open_until, _shared_circuit_until())
     if now < open_until:
         _circuit_open_until = open_until
-        return []
+        return _stale_events(cache_key)
     _pace()
     try:
         events = client.events.list(params).get("events", [])
         if cache_key is not None:
             _events_cache[cache_key] = (time.time(), events)
+            _events_last_good[cache_key] = (time.time(), events)
         return events
     except RateLimitError as e:
         retry_after = _retry_after_seconds(e)
@@ -456,9 +491,9 @@ def _events_list(client, params: dict, cache_key: str | None = None) -> list[dic
             "Retry-After=%s) - pausing ALL Polymarket calls in EVERY process "
             "(shared cooldown file) for %ds instead of continuing to hammer "
             "a known ban.", params.get("seriesId"), retry_after, cooldown)
-        return []
+        return _stale_events(cache_key)
     except Exception:
-        return []
+        return _stale_events(cache_key)
 
 # Event tickers for a single game look like "mlb-lad-mia-2026-09-12".
 # Futures/props ("mlb-nl-2026-11-27-mvp", "mlb-champ-...") are excluded.

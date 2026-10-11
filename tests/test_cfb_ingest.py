@@ -272,28 +272,28 @@ def pm_spread_entry(away_abbr="wake", home_abbr="pur", away_name="Wake Forest",
                     home_mascot="Boilermakers", covering="home", line=7.5,
                     event_date="2026-09-12", long_ask="0.6200", short_ask="0.7300",
                     name_style="mascot"):
-    """covering: "home" or "away" - which side the description says must
-    cover. cfb_ingest.py must find this via mascot self-match, NOT via the
-    slug's pos/neg naming (deliberately not modeled here at all, matching
-    the real gotcha: the slug is not trusted). name_style: "mascot" or
-    "school" - confirmed live BOTH occur, unpredictably, on real spread
-    markets (see normalize_polymarket_spread's docstring)."""
+    """covering: "home" or "away" - which team must win by more than
+    `line`. 2026-10-09 "covers a +/-L" wording: the description's subject
+    is always the LONG side's team (away here), so away covering is a "neg"
+    market ("away covers -L") and home covering is a "pos" market ("away
+    covers +L" == NOT "home wins by more than L"). name_style: "mascot" or
+    "school" - how the description names that subject team (both were seen
+    live in the old wording; kept so both stay exercised)."""
     slug = f"cfb-{away_abbr}-{home_abbr}-{event_date}"
-    mkslug = f"asc-{slug}-pos-{str(line).replace('.', 'pt')}"
-    if name_style == "school":
-        covering_mascot = home_name if covering == "home" else away_name
-    else:
-        covering_mascot = home_mascot if covering == "home" else away_mascot
+    sign = "-" if covering == "away" else "+"
+    mkslug = f"asc-{slug}-{'neg' if sign == '-' else 'pos'}-{str(line).replace('.', 'pt')}"
+    long_line = -line if sign == "-" else line
+    subject = away_name if name_style == "school" else away_mascot
     return {
         "event": {"slug": slug, "startTime": f"{event_date}T16:00:00Z",
                   "closed": False, "period": ""},
         "market": {
             "slug": mkslug, "sportsMarketType": "football_team_full_game_spread",
             "closed": False, "gameStartTime": f"{event_date}T16:00:00Z",
-            "line": line,
+            "line": long_line,
             "description": (f"This market will settle to Yes if "
-                            f"{covering_mascot} wins by more than {line} in "
-                            f"the {covering_mascot} vs XXX College Football "
+                            f"{subject} covers a {sign}{line} point spread in "
+                            f"the {away_name} vs {home_name} College Football "
                             f"game scheduled for Sep 12, 2026. Overtime is "
                             f"included if played."),
             # The physical side's own `description` is the SIGNED LINE on a
@@ -302,10 +302,10 @@ def pm_spread_entry(away_abbr="wake", home_abbr="pur", away_name="Wake Forest",
             # normalize_polymarket_spread docstring for the real bug this
             # distinction caught the first time it ran against live data.
             "marketSides": [
-                {"long": True, "description": f"+{line}",
+                {"long": True, "description": f"{long_line:+.2f}",
                  "team": {"abbreviation": away_abbr, "safeName": away_name,
                           "name": away_mascot}},
-                {"long": False, "description": f"-{line}",
+                {"long": False, "description": f"{-long_line:+.2f}",
                  "team": {"abbreviation": home_abbr, "safeName": home_name,
                           "name": home_mascot}},
             ],
@@ -359,10 +359,10 @@ def test_polymarket_spread_covering_on_long_side():
 def test_polymarket_spread_rejects_when_mascot_matches_neither_side():
     entry = pm_spread_entry()
     entry["market"]["description"] = entry["market"]["description"].replace(
-        "Boilermakers", "Nonexistent Mascot")
+        "Yes if Demon Deacons", "Yes if Nonexistent Mascot")
     spread, reject = normalize_polymarket_spread(entry)
     assert spread is None
-    assert "neither" in reject.reason
+    assert "not the long (Yes) side's team" in reject.reason
 
 
 def test_kalshi_and_polymarket_spread_agree_on_match_key():

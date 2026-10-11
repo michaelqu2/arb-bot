@@ -62,6 +62,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from . import config, kalshi_client, polymarket_client
+from . import pm_spread_wording
 from .nfl_teams import resolve
 from .nfl_ingest import (
     VENUE_PM, SPORT, Reject, SpreadSide, TotalSide, FIRST_HALF_TIE as TIE,
@@ -160,7 +161,11 @@ def _kalshi_total_re(phrase):
 
 def _pm_winner_desc_re(phrase):
     return re.compile(
-        rf"settle to the winner of the {re.escape(phrase)} in .+? vs .+? "
+        # 2026-10-09: reworded live from "settle to the winner of the <period>
+        # in ..." to "settle to the team that scores more points in the
+        # <period> of the ...".
+        rf"settle to the team that scores more points in the "
+        rf"{re.escape(phrase)} of the .+? vs .+? "
         rf"professional football game scheduled for "
         rf"(?P<month>[A-Za-z]{{3}}) (?P<day>\d{{1,2}}), (?P<year>\d{{4}})",
         re.I)
@@ -688,35 +693,26 @@ def normalize_polymarket_period_spread(entry: dict, period: str) -> tuple:
             f"with market side abbreviations {long_abbr}/{short_abbr}")
 
     desc = market.get("description") or ""
-    m = meta["pm_spread_desc_re"].search(desc)
-    if not m:
-        return None, Reject(VENUE_PM, ref,
-                            f"description did not match expected {meta['label']} "
-                            f"spread wording")
+    # Which team must cover - decoded from the "covers a +/-L point spread
+    # in the <period> of" wording (2026-10-09) AND cross-checked against
+    # each physical side's own signed line; see bot/pm_spread_wording.py.
+    info, why = pm_spread_wording.decode(
+        market, "point", scope=rf" in the {meta['pm_phrase']} of the ",
+        same_team=lambda subj, side: resolve(subj) is not None
+        and resolve(subj) == _pm_side_team(side))
+    if info is None:
+        return None, Reject(VENUE_PM, ref, why)
+    cover_is_long = info["cover_is_long"]
+    team = slug_away if cover_is_long else slug_home
 
-    team = resolve(m.group("team"))
-    if not team:
-        return None, Reject(VENUE_PM, ref,
-                            f"unresolved covering team in description: "
-                            f"{m.group('team')!r}")
-    if team == slug_away:
-        cover_is_long = True
-    elif team == slug_home:
-        cover_is_long = False
-    else:
-        return None, Reject(
-            VENUE_PM, ref,
-            f"description covering team {team} is neither slug team "
-            f"({slug_away}/{slug_home})")
-
-    line = float(m.group("line"))
+    line = info["line"]
     struct_line = _num(market.get("line"))
     if struct_line is not None and abs(abs(struct_line) - line) > 1e-9:
         return None, Reject(
             VENUE_PM, ref,
             f"description line {line} != market line {struct_line}")
 
-    desc_date = _parse_poly_date(m)
+    desc_date = info["date"]
     if desc_date is None:
         return None, Reject(VENUE_PM, ref, "bad date in description")
 
@@ -1086,10 +1082,12 @@ def _poly_winner_expected(period: str) -> dict:
     meta = PERIODS[period]
     expected = {
         "settles to winner of the period": re.compile(
-            rf"settle to the winner of the {re.escape(meta['pm_phrase'])}", re.I),
+            rf"settle to the team that scores more points in the "
+            rf"{re.escape(meta['pm_phrase'])}", re.I),
         "tie -> settle to Tie": re.compile(
             r"same number of points.*?settle to Tie", re.I | re.S),
-        "2-day replay window": re.compile(r"within two days", re.I),
+        # two weeks since 2026-10-09 - see bot/nfl_resolution.py
+        "2-week replay window": re.compile(r"within two weeks", re.I),
         "past window -> LFMP": _LFMP_RE,
     }
     if meta["overtime_excluded"]:
@@ -1112,9 +1110,10 @@ def _poly_spread_expected(period: str) -> dict:
     meta = PERIODS[period]
     expected = {
         "settles Yes on covering": re.compile(
-            rf"settle to yes if .+? outscores .+? by more than .+? points in "
-            rf"the {re.escape(meta['pm_phrase'])}", re.I),
-        "2-day replay window": re.compile(r"within two days", re.I),
+            rf"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread "
+            rf"in the {re.escape(meta['pm_phrase'])}", re.I),
+        # two weeks since 2026-10-09 - see bot/nfl_resolution.py
+        "2-week replay window": re.compile(r"within two weeks", re.I),
         "past window -> LFMP": _LFMP_RE,
     }
     if meta["overtime_excluded"]:
@@ -1140,7 +1139,8 @@ def _poly_total_expected(period: str) -> dict:
         "settles Yes on combined points": re.compile(
             rf"settle to yes if .+? and .+? combine for over .+? points in "
             rf"the {re.escape(meta['pm_phrase'])}", re.I),
-        "2-day replay window": re.compile(r"within two days", re.I),
+        # two weeks since 2026-10-09 - see bot/nfl_resolution.py
+        "2-week replay window": re.compile(r"within two weeks", re.I),
         "past window -> LFMP": _LFMP_RE,
     }
     if meta["overtime_excluded"]:

@@ -91,3 +91,29 @@ def test_resolve_arb_fill_attempt_naked_leg_has_no_pnl():
             (row_id,)).fetchone()
     assert row[0] == "naked_kalshi"
     assert row[1] is None
+
+
+# --- 2026-10-10: clean-miss release + retry stats -------------------------
+
+def _rec(key):
+    return db.record_arb_fill_attempt(key, "live_detector", "K", "P", 0.4, 0.4, 9.6)
+
+
+def test_release_after_miss_frees_the_game_key_and_keeps_history():
+    key = "cfb|2026-10-10|lsu@kentucky"
+    row = _rec(key)
+    db.release_arb_fill_after_miss(row)
+    assert db.has_arb_fill_attempt(key) is False      # free to retry
+    assert db.arb_miss_stats(key)[0] == 1             # history kept
+    assert _rec(key) is not None                      # atomic guard still works
+
+
+def test_miss_stats_counts_only_this_exact_game():
+    a = "cfb|2026-10-10|texas a m@missouri"
+    b = "cfb|2026-10-10|texas a m@missouri_state"   # shares a prefix, '_' inside
+    for key in (a, a, b):
+        db.release_arb_fill_after_miss(_rec(key))
+    count_a, last_a = db.arb_miss_stats(a)
+    assert count_a == 2 and last_a is not None
+    assert db.arb_miss_stats(b)[0] == 1
+    assert db.arb_miss_stats("cfb|2026-10-10|other@game") == (0, None)

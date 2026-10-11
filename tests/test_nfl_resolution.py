@@ -3,8 +3,9 @@ NFL resolution-rule drift tests — the NFL analogue of test_cfb_resolution.py.
 
 Confirms the reviewed templates pass silently, drift gets flagged, and
 the two things unique to NFL: the tie-handling clause (moneyline only)
-and the "two days" replay window used consistently across every family
-(not just one, unlike CFB's overtime exception).
+and the replay window: "two weeks" for every family EXCEPT overtime,
+which still says "two days" (Polymarket moved the rest to two weeks,
+confirmed live 2026-10-09 - previously all NFL families said two days).
 """
 
 from bot.nfl_ingest import (NormalizedGame, NormalizedTotal, NormalizedSpread,
@@ -42,7 +43,7 @@ _GOOD_WINNER_DESC = (
     "football game scheduled for Sep 13, 2026. If the game ends in a "
     "tie, the market will settle to $0.50. If the game is delayed, "
     "postponed, or suspended and not rescheduled to a date within two "
-    "days of the originally scheduled date, the market will settle to "
+    "weeks of the originally scheduled date, the market will settle to "
     "the last fair market price. Outcome sourced from the relevant "
     "governing body.")
 
@@ -50,27 +51,27 @@ _GOOD_TOTAL_DESC = (
     "This market will settle to Yes if X and Y combine for over 57.5 "
     "points in the X vs Y professional football game scheduled for Sep "
     "13, 2026. If the game is delayed, postponed, or suspended and not "
-    "rescheduled to a date within two days of the originally scheduled "
+    "rescheduled to a date within two weeks of the originally scheduled "
     "date, the market will settle to the last fair market price.")
 
 _GOOD_SPREAD_DESC = (
-    "This market will settle to Yes if Carolina Panthers wins by more "
-    "than 16.5 in the Carolina Panthers vs Chicago Bears professional "
+    "This market will settle to Yes if Carolina Panthers covers a -16.5 "
+    "point spread in the Carolina Panthers vs Chicago Bears professional "
     "football game scheduled for Sep 13, 2026. If the game is delayed, "
     "postponed, or suspended and not rescheduled to a date within two "
-    "days of the originally scheduled date, the market will settle to "
+    "weeks of the originally scheduled date, the market will settle to "
     "the last fair market price.")
 
 _GOOD_TEAM_TOTAL_DESC = (
-    "This market will settle to Yes if Carolina Panthers scores over "
-    "17.5 points in the Chicago Bears vs Carolina Panthers professional "
+    "Team Point Total settles Over if Carolina Panthers scores more than "
+    "17.5 points in the full game of the Chicago Bears vs Carolina Panthers professional "
     "football game scheduled for Sep 13, 2026. If the game is delayed, "
     "postponed, or suspended and not rescheduled to a date within two "
-    "days of the originally scheduled date, the market will settle to "
+    "weeks of the originally scheduled date, the market will settle to "
     "the last fair market price.")
 
 _GOOD_OVERTIME_DESC = (
-    "This market will settle to Yes if overtime is played in the "
+    "This market settles Yes if overtime is played in the "
     "Chicago Bears vs Carolina Panthers professional football game "
     "scheduled for Sep 13, 2026. If the game is delayed, postponed, or "
     "suspended and not rescheduled to a date within two days of the "
@@ -227,9 +228,9 @@ def test_overtime_template_match_is_silent():
 
 
 def test_overtime_two_week_window_is_flagged_as_drift():
-    """Unlike CFB, NFL overtime is expected to say "two days" - SAME as
-    every other NFL family, no exception here. If "two weeks" ever shows
-    up, that's drift."""
+    """NFL overtime is expected to say "two days" - since 2026-10-09 the
+    ONE NFL family that still does (every other NFL family moved to "two
+    weeks"). If "two weeks" ever shows up here, that's drift."""
     k = NormalizedOvertime(venue="kalshi", sport="nfl", game_date=None,
                            away="a", home="b", event_ref="k",
                            sides={}, match_key="k", game_key="k",
@@ -279,12 +280,12 @@ _GOOD_1H_WINNER_TIE_PRIMARY = (
     "Football game originally scheduled for Sep 13, 2026, then the "
     "market resolves to Yes.")
 _GOOD_1H_WINNER_DESC = (
-    "This market will settle to the winner of the first half in the "
+    "This market will settle to the team that scores more points in the first half of the "
     "Chicago Bears vs Carolina Panthers professional football game "
     "scheduled for Sep 13, 2026. If both teams score the same number of "
     "points in the first half, the market will settle to Tie. If the "
     "game is delayed, postponed, or suspended and not rescheduled to a "
-    "date within two days of the originally scheduled date, the market "
+    "date within two weeks of the originally scheduled date, the market "
     "will settle to the last fair market price.")
 
 _GOOD_1H_SPREAD_PRIMARY = (
@@ -292,11 +293,11 @@ _GOOD_1H_SPREAD_PRIMARY = (
     "Chicago vs Carolina Pro Football game originally scheduled for Sep "
     "13, 2026, then the market resolves to Yes.")
 _GOOD_1H_SPREAD_DESC = (
-    "This market will settle to Yes if Carolina Panthers outscores "
-    "Chicago Bears by more than 6.5 points in the first half of the "
+    "This market will settle to Yes if Carolina Panthers covers a -6.5 "
+    "point spread in the first half of the "
     "Chicago Bears vs Carolina Panthers professional football game "
     "scheduled for Sep 13, 2026. If the game is delayed, postponed, or "
-    "suspended and not rescheduled to a date within two days of the "
+    "suspended and not rescheduled to a date within two weeks of the "
     "originally scheduled date, the market will settle to the last fair "
     "market price.")
 
@@ -305,11 +306,11 @@ _GOOD_1H_TEAM_TOTAL_PRIMARY = (
     "vs Carolina Pro Football game originally scheduled for Sep 13, "
     "2026, then the market resolves to Yes.")
 _GOOD_1H_TEAM_TOTAL_DESC = (
-    "This market will settle to Yes if Carolina Panthers scores over "
+    "Team 1st Half Point Total settles Over if Carolina Panthers scores more than "
     "10.5 points in the first half of the Chicago Bears vs Carolina "
     "Panthers professional football game scheduled for Sep 13, 2026. If "
     "the game is delayed, postponed, or suspended and not rescheduled to "
-    "a date within two days of the originally scheduled date, the market "
+    "a date within two weeks of the originally scheduled date, the market "
     "will settle to the last fair market price.")
 
 
@@ -400,20 +401,21 @@ def test_first_half_team_total_template_match_is_silent():
     assert first_half_team_total_resolution_mismatch_flags(k, p) == []
 
 
-def test_first_half_team_total_two_week_window_is_flagged_as_drift():
+def test_first_half_team_total_two_day_window_is_flagged_as_drift():
+    # NFL expects "two weeks" since 2026-10-09 (see bot/nfl_resolution.py)
     k = NormalizedFirstHalfTeamTotal(
         venue="kalshi", sport="nfl", game_date=None, away="a", home="b",
         team="b", line=10.5, event_ref="k", sides={}, match_key="k",
         game_key="k",
         raw=_kalshi_single_raw_with_primary(_GOOD_1H_TEAM_TOTAL_PRIMARY))
-    wrong_desc = _GOOD_1H_TEAM_TOTAL_DESC.replace("two days", "two weeks")
+    wrong_desc = _GOOD_1H_TEAM_TOTAL_DESC.replace("two weeks", "two days")
     p = NormalizedFirstHalfTeamTotal(
         venue="polymarket_us", sport="nfl", game_date=None, away="a",
         home="b", team="b", line=10.5, event_ref="p", sides={},
         match_key="p", game_key="p",
         raw={"market": {"description": wrong_desc}})
     flags = first_half_team_total_resolution_mismatch_flags(k, p)
-    assert any("2-day replay window" in f for f in flags)
+    assert any("2-week replay window" in f for f in flags)
 
 
 # --- 1st half combined total (added after correcting the original
@@ -428,7 +430,7 @@ _GOOD_1H_TOTAL_DESC = (
     "Panthers combine for over 16.5 points in the first half of the "
     "Chicago Bears vs Carolina Panthers professional football game "
     "scheduled for Sep 13, 2026. If the game is delayed, postponed, or "
-    "suspended and not rescheduled to a date within two days of the "
+    "suspended and not rescheduled to a date within two weeks of the "
     "originally scheduled date, the market will settle to the last fair "
     "market price.")
 

@@ -56,6 +56,9 @@ def _stub_arb_fills_db(monkeypatch):
     monkeypatch.setattr(executor.db, "has_arb_fill_attempt", lambda game_key: False)
     monkeypatch.setattr(executor.db, "record_arb_fill_attempt", lambda *a, **k: 1)
     monkeypatch.setattr(executor.db, "resolve_arb_fill_attempt", lambda *a, **k: None)
+    # clean-miss retry policy (2026-10-10) - never touch the live DB
+    monkeypatch.setattr(executor.db, "arb_miss_stats", lambda game_key: (0, None))
+    monkeypatch.setattr(executor.db, "release_arb_fill_after_miss", lambda row_id: None)
 
 
 # --------------------------------------------------------------------------
@@ -465,24 +468,24 @@ def test_live_leg_1_filled_leg_2_unfilled_raises_leg_failure(monkeypatch):
     assert args[6] == "polymarket_us" and args[7] == "P-SLUG"
 
 
-def test_live_leg_2_filled_leg_1_unfilled_raises_leg_failure(monkeypatch):
+def test_kalshi_unfilled_never_sends_polymarket(monkeypatch):
+    """2026-10-10 leg-in flow: Polymarket is only ever sent AFTER a real
+    Kalshi fill, for exactly that many contracts - so a Kalshi miss can no
+    longer leave a naked Polymarket position (the old blind two-leg send
+    could)."""
     _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
     monkeypatch.setattr(executor.config, "DRY_RUN", False)
     monkeypatch.setattr(executor, "_place_kalshi_order",
-                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
+                        lambda *a, **k: {"status": "unfilled", "fill_price": None,
+                                         "fill_count": 0.0})
     monkeypatch.setattr(executor, "_place_polymarket_order",
-                        lambda *a, **k: {"status": "filled", "fill_price": 0.40})
+                        lambda *a, **k: pytest.fail("must not send polymarket"))
     calls = _stub_naked_position_db(monkeypatch)
-    m = _FakeMatchedGame()
     rm = RiskManager()
-    with pytest.raises(executor.LegFailure):
-        executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
-    assert rm.open_position_count == 1
-    assert len(calls) == 1
-    args, kwargs = calls[0]
-    assert args[1] == "polymarket_us" and args[2] == "P-SLUG"
-    assert args[6] == "kalshi" and args[7] == "K-TICK" and args[8] == "yes"
-
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), rm, 10.0) is None
+    assert rm.open_position_count == 0
+    assert calls == []
 
 def test_live_neither_leg_filled_returns_none_without_raising(monkeypatch):
     _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
@@ -496,22 +499,23 @@ def test_live_neither_leg_filled_returns_none_without_raising(monkeypatch):
     assert result is None
 
 
-def test_exception_sending_kalshi_leg_is_treated_as_unfilled_not_a_crash(monkeypatch):
-    """The critical fix found in review 2026-09-16: a raised exception
-    from a leg send must route through the SAME leg_X_filled=False path
-    an honest 'unfilled' response takes, not escape execute_matched_
-    opportunity uncaught."""
+def test_exception_sending_kalshi_leg_is_unknown_state_and_never_sends_polymarket(monkeypatch):
+    """A raised Kalshi send (e.g. a timeout AFTER Kalshi processed it) means
+    the position's state is UNKNOWN: alert + LegFailure, count it as open,
+    and never send the Polymarket leg on top of an unknown Kalshi state."""
     _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
     monkeypatch.setattr(executor.config, "DRY_RUN", False)
     monkeypatch.setattr(
         executor, "_place_kalshi_order",
         lambda *a, **k: (_ for _ in ()).throw(TimeoutError("kalshi timed out")))
     monkeypatch.setattr(executor, "_place_polymarket_order",
-                        lambda *a, **k: {"status": "unfilled", "fill_price": None})
-    m = _FakeMatchedGame()
-    result = executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
-    assert result is None  # neither leg filled -> no exception escapes
-
+                        lambda *a, **k: pytest.fail("must not send polymarket"))
+    calls = _stub_naked_position_db(monkeypatch)
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(), rm, 10.0)
+    assert rm.open_position_count == 1
+    assert len(calls) == 1
 
 def test_exception_sending_polymarket_leg_after_kalshi_fills_still_raises_leg_failure(monkeypatch):
     """The scenario that matters most: leg 1 is REALLY filled (real money
@@ -918,3 +922,322 @@ def test_leg_failure_skips_unwind_when_fill_count_missing(monkeypatch):
         executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
 
     assert rm.open_position_count == 1
+
+
+# --- 2026-10-09: CFB moneyline execution - per-sport fee_fn, the
+# DISAGREEMENT-only gate (fast path only), and price_source-based side ---
+
+def test_disagreement_only_flag_still_blocks_by_default(monkeypatch):
+    # bot/main.py's REST path never passes allow_disagreement - strict rule.
+    _stub_recheck(monkeypatch)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: pytest.fail("must not be called"))
+    m = _FakeMatchedGame(flags=["DISAGREEMENT SD ask 7c apart"])
+    assert executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0) is None
+
+
+def test_disagreement_only_flag_allowed_on_the_fast_path(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    m = _FakeMatchedGame(flags=["DISAGREEMENT SD ask 7c apart",
+                                "DISAGREEMENT SF ask 7c apart"])
+    result = executor.execute_matched_opportunity(
+        m, _opportunity(), RiskManager(), 10.0, allow_disagreement=True)
+    assert result["status"] == "complete"
+
+
+@pytest.mark.parametrize("hazard", [
+    "STALE QUOTE: kalshi:SD no real trade in 30s",
+    "STALE PRICE: kalshi:SD ask 0.40 is 9c from its last real trade price",
+    "THIN BOOK: kalshi:SD filling 10 contracts costs 0.47 avg",
+    "Polymarket US game resolution terms changed from the reviewed template",
+    "polymarket_us: SD: no live ask quoted",
+])
+def test_any_non_disagreement_flag_still_blocks_on_the_fast_path(monkeypatch, hazard):
+    _stub_recheck(monkeypatch)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: pytest.fail("must not be called"))
+    m = _FakeMatchedGame(flags=["DISAGREEMENT SD ask 7c apart", hazard])
+    assert executor.execute_matched_opportunity(
+        m, _opportunity(), RiskManager(), 10.0, allow_disagreement=True) is None
+
+
+def test_recheck_uses_the_supplied_sport_fee_fn(monkeypatch):
+    # 0.47 + 0.47: clears MIN_ARB_EDGE (0.03) with MLB's Kalshi fee (net
+    # ~0.036) but NOT with CFB's double Kalshi fee (net ~0.028).
+    from bot import arb_scanner
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    _stub_recheck(monkeypatch, kalshi_ask=0.47, poly_ask=0.47)
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)["status"] == "complete"
+    _stub_recheck(monkeypatch, kalshi_ask=0.47, poly_ask=0.47)
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(game_key="cfb|2026-10-10|a@b"), _opportunity(), RiskManager(),
+        10.0, fee_fn=arb_scanner.compute_cfb_fees) is None
+
+
+def test_polymarket_side_comes_from_price_source_not_team_name(monkeypatch):
+    # The polymarket record says SF (the "home" team by name) is the LONG
+    # side - the label must win over the away/home name comparison.
+    from types import SimpleNamespace
+    seen = {}
+    monkeypatch.setattr(executor.kalshi_client, "get_market", lambda ref: {"yes_ask": 0.40})
+    def fake_ask(ref, want_away):
+        seen["want_long"] = want_away
+        return 0.40
+    monkeypatch.setattr(executor, "_polymarket_us_ask", fake_ask)
+    monkeypatch.setattr(executor.config, "DRY_RUN", True)
+    pm = SimpleNamespace(away="SD", home="SF", sides={
+        "SF": SimpleNamespace(price_source="pmus_long_quote"),
+        "SD": SimpleNamespace(price_source="pmus_short_quote")})
+    m = _FakeMatchedGame(polymarket=pm)
+    executor.execute_matched_opportunity(m, _opportunity(), RiskManager(), 10.0)
+    assert seen["want_long"] is True
+
+
+
+# --- 2026-10-10: equal contract counts, leg-in, WebSocket quotes ---------
+# REAL BUG this replaces: the executor used to send trade_size/2 DOLLARS
+# per leg - unequal contract counts whenever prices differ (0.14 + 0.745:
+# 36 vs 7 contracts), i.e. a lopsided bet, not an arb.
+
+def _record_orders(monkeypatch, kalshi_fill=None, poly_fill=None, slippage_cents=0):
+    """Fake both venues, recording every order's count; fill amounts
+    default to 'everything requested'. Slippage budget defaults to 0 so the
+    count assertions stay exact; the slippage tests set it explicitly."""
+    monkeypatch.setattr(executor.config, "ARB_MAX_SLIPPAGE_CENTS", slippage_cents)
+    sent = []
+
+    def k(ticker, side, price, size, *, reduce_only=False, count=None):
+        sent.append(("kalshi", side, price, count, reduce_only))
+        filled = count if kalshi_fill is None else kalshi_fill
+        return {"status": "filled" if filled == count else "partially_filled",
+                "fill_price": price, "fill_count": float(filled)}
+
+    def pm(slug, side, price, size, count=None):
+        sent.append(("polymarket_us", side, price, count, False))
+        filled = count if poly_fill is None else poly_fill
+        return {"status": "filled" if filled == count else
+                ("partially_filled" if filled else "unfilled"),
+                "fill_price": price if filled else None, "fill_count": float(filled)}
+
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    monkeypatch.setattr(executor, "_place_polymarket_order", pm)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    return sent
+
+
+def test_both_legs_get_the_same_contract_count_even_at_lopsided_prices(monkeypatch):
+    # Kalshi 0.14 + Polymarket 0.745 = 0.885/pair -> $10 buys 11 PAIRS
+    # (old code: 36 Kalshi vs 7 Polymarket contracts).
+    _stub_recheck(monkeypatch, kalshi_ask=0.14, poly_ask=0.745)
+    sent = _record_orders(monkeypatch)
+    result = executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(0.14, 0.745), RiskManager(), 10.0)
+    assert [o[3] for o in sent] == [11, 11]
+    assert result["status"] == "complete" and result["contracts"] == 11
+
+
+def test_contract_count_is_capped_by_live_top_of_book_size(monkeypatch):
+    sent = _record_orders(monkeypatch)
+    rest_called = []
+    monkeypatch.setattr(executor.kalshi_client, "get_market",
+                        lambda ref: rest_called.append(ref))
+    quotes = lambda: {"kalshi_ask": 0.40, "kalshi_size": 4,
+                      "poly_ask": 0.40, "poly_size": 9}
+    result = executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0, live_quotes=quotes)
+    assert [o[3] for o in sent] == [4, 4]   # min(12 affordable, 4, 9)
+    assert rest_called == []                 # WebSocket quotes only, no REST
+    assert result["contracts"] == 4
+
+
+def test_live_quotes_with_unknown_size_never_sends(monkeypatch):
+    sent = _record_orders(monkeypatch)
+    quotes = lambda: {"kalshi_ask": 0.40, "kalshi_size": None,
+                      "poly_ask": 0.40, "poly_size": 9}
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0,
+        live_quotes=quotes) is None
+    assert sent == []
+
+
+def test_live_quote_edge_gone_never_sends(monkeypatch):
+    sent = _record_orders(monkeypatch)
+    quotes = lambda: {"kalshi_ask": 0.55, "kalshi_size": 50,
+                      "poly_ask": 0.50, "poly_size": 50}
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0,
+        live_quotes=quotes) is None
+    assert sent == []
+
+
+def test_polymarket_is_sent_for_exactly_the_kalshi_fill(monkeypatch):
+    # Kalshi fills 7 of 12 -> Polymarket must be sent for 7, not 12.
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    sent = _record_orders(monkeypatch, kalshi_fill=7)
+    result = executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)
+    assert [(o[0], o[3]) for o in sent] == [("kalshi", 12), ("polymarket_us", 7)]
+    assert result["contracts"] == 7
+
+
+def test_partial_polymarket_fill_sells_back_exactly_the_kalshi_excess(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    sent = _record_orders(monkeypatch, poly_fill=5)   # Kalshi 12, PM 5
+    _stub_naked_position_db(monkeypatch)
+    unwinds = []
+    monkeypatch.setattr(executor, "_resolve_via_unwind",
+                        lambda row_id, **k: unwinds.append(k))
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(
+            _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)
+    assert [(o[0], o[3]) for o in sent] == [("kalshi", 12), ("polymarket_us", 12)]
+    assert len(unwinds) == 1
+    assert unwinds[0]["platform"] == "kalshi" and unwinds[0]["held_count"] == 7
+
+
+def test_kalshi_unwind_sells_the_exact_count(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(executor.kalshi_client, "get_market", lambda t: {"yes_bid": 0.30})
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, **k: seen.update(k) or {"status": "filled"})
+    executor._unwind_kalshi_position("K-TICK", 7, 0.40)
+    assert seen["count"] == 7 and seen["reduce_only"] is True
+
+
+def test_explicit_count_reaches_the_kalshi_wire(monkeypatch):
+    captured = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured.update(json)
+        return _FakeResponse(200, {"fill_count": "3.00", "order_id": "o"})
+    monkeypatch.setattr(executor.requests, "post", fake_post)
+    executor._place_kalshi_order("K-TICK", "yes", 0.14, 99.0, count=3)
+    assert captured["count"] == "3.00"
+
+
+def test_explicit_count_reaches_the_polymarket_request():
+    body = executor._build_polymarket_order_request("P-SLUG", "long", 0.745, 99.0, count=3)
+    assert body["quantity"] == 3
+
+
+
+# --- 2026-10-10: clean-miss retry policy ---------------------------------
+
+def test_clean_kalshi_miss_releases_the_game_for_a_later_retry(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    _record_orders(monkeypatch, kalshi_fill=0)
+    released = []
+    monkeypatch.setattr(executor.db, "release_arb_fill_after_miss",
+                        lambda row_id: released.append(row_id))
+    rm = RiskManager()
+    m = _FakeMatchedGame()
+    assert executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0) is None
+    assert released == [1]
+    assert rm.has_executed(m.game_key) is False   # in-memory lock cleared too
+
+
+def test_a_real_fill_is_never_released_for_retry(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    _record_orders(monkeypatch)   # both legs fill fully
+    monkeypatch.setattr(executor.db, "release_arb_fill_after_miss",
+                        lambda row_id: pytest.fail("a fill must stay locked"))
+    rm = RiskManager()
+    m = _FakeMatchedGame()
+    executor.execute_matched_opportunity(m, _opportunity(), rm, 10.0)
+    assert rm.has_executed(m.game_key) is True
+
+
+def test_retry_cooldown_blocks_a_quick_second_attempt(monkeypatch):
+    sent = _record_orders(monkeypatch)
+    _stub_recheck(monkeypatch)
+    monkeypatch.setattr(executor.config, "ARB_RETRY_COOLDOWN_S", 20.0)
+    monkeypatch.setattr(executor.db, "arb_miss_stats",
+                        lambda key: (1, executor.time.time() - 5))
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0) is None
+    assert sent == []
+
+
+def test_attempt_cap_stops_retries(monkeypatch):
+    sent = _record_orders(monkeypatch)
+    _stub_recheck(monkeypatch)
+    monkeypatch.setattr(executor.config, "ARB_MAX_ATTEMPTS_PER_GAME", 3)
+    monkeypatch.setattr(executor.db, "arb_miss_stats", lambda key: (3, 0.0))
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0) is None
+    assert sent == []
+
+
+
+# --- 2026-10-10: bounded slippage budget on limit prices -----------------
+
+def test_limit_prices_use_the_full_slippage_budget_when_the_edge_allows(monkeypatch):
+    # 0.40 + 0.40: even at 0.42 + 0.42 (MLB fees ~0.023) the edge is ~0.137
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    sent = _record_orders(monkeypatch, slippage_cents=2)
+    executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)
+    assert [(o[0], o[2]) for o in sent] == [("kalshi", 0.42), ("polymarket_us", 0.42)]
+    assert [o[3] for o in sent] == [11, 11]   # floor(10 / 0.84), sized at the worse prices
+
+
+def test_slippage_shrinks_so_the_worst_case_still_clears_the_minimum(monkeypatch):
+    # 0.47 + 0.47 (MLB fees): edge at ask ~0.036 > 0.03, but +1c already
+    # drops it to ~0.016 -> no slippage at all, priced exactly at the ask.
+    _stub_recheck(monkeypatch, kalshi_ask=0.47, poly_ask=0.47)
+    sent = _record_orders(monkeypatch, slippage_cents=2)
+    executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)
+    assert [o[2] for o in sent] == [0.47, 0.47]
+
+
+def test_slippage_never_pushes_a_limit_to_1_or_above(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.985, poly_ask=0.005)
+    sent = _record_orders(monkeypatch, slippage_cents=2)
+    executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)
+    assert all(o[2] <= 0.99 for o in sent)
+
+
+def test_pnl_is_booked_from_actual_fill_prices(monkeypatch):
+    from bot import arb_scanner
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.40)
+    _record_orders(monkeypatch, slippage_cents=2)   # fakes fill AT the limit (0.42)
+    result = executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)
+    expected = 11 * (1 - 0.42 - 0.42 - arb_scanner.compute_mlb_fees(0.42, 0.42))
+    assert abs(result["pnl"] - expected) < 1e-9
+
+
+# --- 2026-10-10: leg_map from the fast path's derived execution map ------
+
+def _leg_map(**over):
+    m = {"kalshi_ref": "K-TICK", "kalshi_side": "yes", "poly_ref": "P-SLUG", "poly_side": "short"}
+    m.update(over)
+    return m
+
+
+def test_leg_map_sets_the_polymarket_side(monkeypatch):
+    _stub_recheck(monkeypatch)
+    sent = _record_orders(monkeypatch)
+    executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0, leg_map=_leg_map(poly_side="long"))
+    assert sent[1][1] == "long"
+
+
+def test_leg_map_with_a_kalshi_no_leg_is_not_traded_yet(monkeypatch):
+    _stub_recheck(monkeypatch)
+    sent = _record_orders(monkeypatch)
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0,
+        leg_map=_leg_map(kalshi_side="no")) is None
+    assert sent == []
+
+
+@pytest.mark.parametrize("bad", [{"kalshi_ref": "OTHER"}, {"poly_ref": "OTHER"},
+                                 {"poly_side": "?"}, {"kalshi_side": "?"}])
+def test_leg_map_that_disagrees_with_the_combo_is_refused(monkeypatch, bad):
+    _stub_recheck(monkeypatch)
+    sent = _record_orders(monkeypatch)
+    assert executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0, leg_map=_leg_map(**bad)) is None
+    assert sent == []

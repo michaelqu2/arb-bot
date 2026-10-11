@@ -199,7 +199,8 @@ _KALSHI_SPREAD_EXPECTED = {
 
 _POLY_SPREAD_EXPECTED = {
     "settles Yes on covering": re.compile(
-        r"settle to yes if the .+? win by more than .+? runs", re.I),
+        r"settle to yes if the .+? covers? an? [+-]\d+(?:\.\d+)? run spread "
+        r"in the ", re.I),
     "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": re.compile(r"last fair market price", re.I),
     "MLB as source": re.compile(r"sourced from MLB", re.I),
@@ -323,8 +324,8 @@ _KALSHI_F5SPREAD_EXPECTED = {
 }
 _POLY_F5SPREAD_EXPECTED = {
     "settles Yes on F5 covering": re.compile(
-        r"settle to yes if the .+? lead by more than .+? runs at the end "
-        r"of the first 5 innings", re.I),
+        r"settle to yes if the .+? covers? an? [+-]\d+(?:\.\d+)? run spread "
+        r"at the end of the first 5 innings", re.I),
     "2-week replay window": re.compile(r"within two weeks", re.I),
     "past window -> LFMP": re.compile(r"last fair market price", re.I),
     "MLB as source": re.compile(r"sourced from MLB", re.I),
@@ -497,7 +498,7 @@ _KALSHI_EXTRAS_EXPECTED = {
 }
 _POLY_EXTRAS_EXPECTED = {
     "settles Yes on extra innings": re.compile(
-        r"settle to yes if the .+? vs .+? MLB game scheduled for .+? goes "
+        r"settle to yes if the .+? vs .+? MLB\b.*? scheduled for .+? goes "
         r"to extra innings", re.I | re.S),
     "2-day replay window": re.compile(r"within two days", re.I),
     "past window -> LFMP": re.compile(r"last fair market price", re.I),

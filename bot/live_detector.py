@@ -59,6 +59,7 @@ Run: python -m bot.live_detector
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -69,7 +70,7 @@ from . import arb_scanner, config, executor, mlb_ingest, mlb_matcher
 from . import cfb_ingest, cfb_matcher
 from . import nfl_ingest, nfl_matcher
 from . import nfl_periods
-from . import paper_trade
+from . import paper_trade, polymarket_client
 from . import tennis_ingest, tennis_matcher
 from .kalshi_auth import KalshiAuthError
 from .kalshi_orderbook import OrderBook as KalshiBook
@@ -291,7 +292,7 @@ class LiveTotal:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_total_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 class LiveSpread:
@@ -372,7 +373,7 @@ class LiveSpread:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_spread_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 # --------------------------------------------------------------------------
@@ -458,7 +459,7 @@ class LiveF5Winner:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_f5_winner_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 class LiveF5Total:
@@ -529,7 +530,7 @@ class LiveF5Total:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_f5_total_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 class LiveF5Spread:
@@ -606,7 +607,7 @@ class LiveF5Spread:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_f5_spread_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_f5_winners(matched_f5_winners: list) -> list[LiveF5Winner]:
@@ -692,9 +693,11 @@ class LiveCfbGame:
                  market_data: dict | None = None, risk_manager=None) -> None:
         self.matched.flags = cfb_matcher.game_flags(
             self.matched.kalshi, self.matched.polymarket)
+        # risk_manager forwarded since 2026-10-09 - CFB moneyline is the
+        # second family allowed to place real orders (see _EXECUTION_FEE_FN)
         _recompute_window(self, arb_scanner.best_cfb_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
         _recompute_same_venue(
             self, arb_scanner.same_venue_arb(self.matched.kalshi, config.KALSHI_CFB_FEE_COEF),
             out, threshold, now, market_data)
@@ -759,7 +762,7 @@ class LiveCfbTotal:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_cfb_total_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_cfb_totals(matched_totals: list) -> list[LiveCfbTotal]:
@@ -827,7 +830,7 @@ class LiveCfbSpread:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_cfb_spread_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_cfb_spreads(matched_spreads: list) -> list[LiveCfbSpread]:
@@ -891,7 +894,7 @@ class LiveCfbTeamTotal:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_cfb_team_total_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_cfb_team_totals(matched_team_totals: list) -> list[LiveCfbTeamTotal]:
@@ -954,7 +957,7 @@ class LiveCfbOvertime:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_cfb_overtime_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_cfb_overtimes(matched_overtimes: list) -> list[LiveCfbOvertime]:
@@ -1033,7 +1036,7 @@ class LiveNflGame:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_nfl_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
         _recompute_same_venue(
             self, arb_scanner.same_venue_arb(self.matched.kalshi, config.KALSHI_NFL_FEE_COEF),
             out, threshold, now, market_data)
@@ -1098,7 +1101,7 @@ class LiveNflTotal:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_nfl_total_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_totals(matched_totals: list) -> list[LiveNflTotal]:
@@ -1166,7 +1169,7 @@ class LiveNflSpread:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_nfl_spread_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_spreads(matched_spreads: list) -> list[LiveNflSpread]:
@@ -1230,7 +1233,7 @@ class LiveNflTeamTotal:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_nfl_team_total_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_team_totals(matched_team_totals: list) -> list[LiveNflTeamTotal]:
@@ -1293,7 +1296,7 @@ class LiveNflOvertime:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_nfl_overtime_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_overtimes(matched_overtimes: list) -> list[LiveNflOvertime]:
@@ -1376,7 +1379,7 @@ class LiveNflFirstHalfWinner:
         _recompute_window(
             self, arb_scanner.best_nfl_first_half_winner_combo(self.matched),
             out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_first_half_winners(matched_list: list) -> list[LiveNflFirstHalfWinner]:
@@ -1444,7 +1447,7 @@ class LiveNflFirstHalfSpread:
         _recompute_window(
             self, arb_scanner.best_nfl_first_half_spread_combo(self.matched),
             out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_first_half_spreads(matched_list: list) -> list[LiveNflFirstHalfSpread]:
@@ -1508,7 +1511,7 @@ class LiveNflFirstHalfTotal:
         _recompute_window(
             self, arb_scanner.best_nfl_first_half_total_combo(self.matched),
             out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_first_half_totals(matched_list: list) -> list[LiveNflFirstHalfTotal]:
@@ -1572,7 +1575,7 @@ class LiveNflFirstHalfTeamTotal:
         _recompute_window(
             self, arb_scanner.best_nfl_first_half_team_total_combo(self.matched),
             out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_nfl_first_half_team_totals(matched_list: list) -> list[LiveNflFirstHalfTeamTotal]:
@@ -1649,7 +1652,7 @@ class LivePeriodWinner:
         _recompute_window(
             self, nfl_periods.best_period_winner_combo(self.matched),
             out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_period_winners(matched_list: list) -> list[LivePeriodWinner]:
@@ -1717,7 +1720,7 @@ class LivePeriodSpread:
         _recompute_window(
             self, nfl_periods.best_period_spread_combo(self.matched),
             out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_period_spreads(matched_list: list) -> list[LivePeriodSpread]:
@@ -1781,7 +1784,7 @@ class LivePeriodTotal:
         _recompute_window(
             self, nfl_periods.best_period_total_combo(self.matched),
             out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_period_totals(matched_list: list) -> list[LivePeriodTotal]:
@@ -1818,6 +1821,36 @@ def build_live_period_totals(matched_list: list) -> list[LivePeriodTotal]:
 # about not being misled by a big-looking edge on this ONE family, not
 # about executing anything now. ***
 # --------------------------------------------------------------------------
+
+def _update_tennis_player_sides(pm_record, book: PMBook) -> None:
+    """
+    Route a Polymarket US tennis book's long/short asks onto the record's
+    two PLAYER-keyed sides by each side's own ingest-time `price_source`
+    ("pmus_long_quote"/"pmus_short_quote"), never by player_a/player_b.
+
+    REAL BUG fixed 2026-10-09: LiveTennisMatch/LiveTennisSetWinner used to
+    assign long -> player_a and short -> player_b, but player_a/player_b
+    are ALPHABETICAL (bot/tennis_ingest.py) while Polymarket's long side is
+    whichever player that market lists first - so whenever the
+    alphabetically-first player was on the SHORT side, the two players'
+    live prices were swapped. Seen live: ATP Fery vs Khachanov showed
+    Kalshi Fery 0.27 / Khachanov 0.74 against a "Polymarket" Fery 0.74 /
+    Khachanov 0.27 - an exact mirror and a fake 47c DISAGREEMENT - while
+    Polymarket's real long side (Khachanov) was ~0.80. Same fix the +EV
+    side already got for bot/ev_live.py (see CLAUDE.md, tennis +EV).
+    """
+    long_ask = book.long_ask()
+    short_ask = book.short_ask()
+    for side in pm_record.sides.values():
+        if side.price_source == "pmus_long_quote":
+            quote = long_ask
+        elif side.price_source == "pmus_short_quote":
+            quote = short_ask
+        else:  # pragma: no cover - every tennis PM normalizer sets one of the two
+            continue
+        side.ask = quote[0] if quote else None
+        side.ask_size = quote[1] if quote else None
+
 
 class LiveTennisMatch:
     """Wraps one bot.tennis_matcher.MatchedMatch - same two-ticker shape
@@ -1867,14 +1900,7 @@ class LiveTennisMatch:
         side.ask_size = ask[1] if ask else None
 
     def update_polymarket(self, book: PMBook) -> None:
-        a_side = self.matched.polymarket.sides[self.matched.player_a]
-        b_side = self.matched.polymarket.sides[self.matched.player_b]
-        long_ask = book.long_ask()
-        short_ask = book.short_ask()
-        a_side.ask = long_ask[0] if long_ask else None
-        a_side.ask_size = long_ask[1] if long_ask else None
-        b_side.ask = short_ask[0] if short_ask else None
-        b_side.ask_size = short_ask[1] if short_ask else None
+        _update_tennis_player_sides(self.matched.polymarket, book)
 
     def recompute(self, out, threshold: float, now: float,
                  market_data: dict | None = None, risk_manager=None) -> None:
@@ -1882,7 +1908,7 @@ class LiveTennisMatch:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_tennis_match_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
         _recompute_same_venue(
             self, arb_scanner.same_venue_arb(self.matched.kalshi, config.KALSHI_TENNIS_FEE_COEF),
             out, threshold, now, market_data)
@@ -1948,7 +1974,7 @@ class LiveTennisTotal:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_tennis_total_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_tennis_totals(matched_list: list) -> list[LiveTennisTotal]:
@@ -2017,7 +2043,7 @@ class LiveTennisSpread:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_tennis_spread_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
 
 
 def build_live_tennis_spreads(matched_list: list) -> list[LiveTennisSpread]:
@@ -2072,14 +2098,7 @@ class LiveTennisSetWinner:
         side.ask_size = ask[1] if ask else None
 
     def update_polymarket(self, book: PMBook) -> None:
-        a_side = self.matched.polymarket.sides[self.matched.player_a]
-        b_side = self.matched.polymarket.sides[self.matched.player_b]
-        long_ask = book.long_ask()
-        short_ask = book.short_ask()
-        a_side.ask = long_ask[0] if long_ask else None
-        a_side.ask_size = long_ask[1] if long_ask else None
-        b_side.ask = short_ask[0] if short_ask else None
-        b_side.ask_size = short_ask[1] if short_ask else None
+        _update_tennis_player_sides(self.matched.polymarket, book)
 
     def recompute(self, out, threshold: float, now: float,
                  market_data: dict | None = None, risk_manager=None) -> None:
@@ -2087,7 +2106,7 @@ class LiveTennisSetWinner:
             self.matched.kalshi, self.matched.polymarket)
         _recompute_window(self, arb_scanner.best_tennis_set_winner_combo(self.matched),
                           out, threshold, now,
-                          market_data)
+                          market_data, risk_manager)
         _recompute_same_venue(
             self, arb_scanner.same_venue_arb(self.matched.kalshi, config.KALSHI_TENNIS_FEE_COEF),
             out, threshold, now, market_data)
@@ -2113,7 +2132,134 @@ def _open_window(live, combo: dict, out, now: float,
     _write_event(out, "open", live, combo, now)
     _schedule_cross_venue_execution(live, combo, out, now, market_data)
     if risk_manager is not None:
-        _attempt_real_execution(live, combo, risk_manager)
+        _maybe_execute(live, combo, risk_manager, now)
+
+
+# The ONLY Live* classes allowed to place real orders, each with the fee
+# formula the executor's fresh recheck must use for that sport. Added
+# 2026-10-09 (Michael: "auto-trade CFB moneylines") - MLB moneyline was the
+# only family before. Both are two-ticker moneyline shapes the executor
+# already understands (Kalshi "yes" on one team + Polymarket on the other,
+# long = away on both sports' Polymarket moneylines, confirmed in ingest).
+_EXECUTION_FEE_FN = {
+    LiveGame: arb_scanner.compute_mlb_fees,
+    LiveCfbGame: arb_scanner.compute_cfb_fees,
+}
+# Expanded 2026-10-10 (Michael: "expand to more markets that is currently
+# running"): every family whose order mapping can be DERIVED from its own
+# streaming code (derive_exec_map below) may trade, with its sport's fees.
+# Deliberately excluded: LiveTennisMatch - Polymarket US settles a mid-match
+# retirement as a win for the opponent, Kalshi at a discretionary fair price
+# (bot/tennis_resolution.py) - not the same bet, monitor-only indefinitely.
+for _cls in (LiveTotal, LiveSpread, LiveF5Winner, LiveF5Total, LiveF5Spread):
+    _EXECUTION_FEE_FN[_cls] = arb_scanner.compute_mlb_fees
+for _cls in (LiveCfbTotal, LiveCfbSpread, LiveCfbTeamTotal, LiveCfbOvertime):
+    _EXECUTION_FEE_FN[_cls] = arb_scanner.compute_cfb_fees
+for _cls in (LiveNflGame, LiveNflTotal, LiveNflSpread, LiveNflTeamTotal, LiveNflOvertime,
+             LiveNflFirstHalfWinner, LiveNflFirstHalfSpread, LiveNflFirstHalfTotal,
+             LiveNflFirstHalfTeamTotal, LivePeriodWinner, LivePeriodSpread,
+             LivePeriodTotal):
+    _EXECUTION_FEE_FN[_cls] = arb_scanner.compute_nfl_fees
+for _cls in (LiveTennisTotal, LiveTennisSpread, LiveTennisSetWinner):
+    _EXECUTION_FEE_FN[_cls] = arb_scanner.compute_tennis_fees
+
+
+def _kalshi_tickers_of(live) -> list[str]:
+    out = []
+    for attr in ("kalshi_away_ticker", "kalshi_home_ticker", "kalshi_ticker"):
+        try:
+            t = getattr(live, attr, None)
+        except Exception:  # noqa: BLE001 - a property can raise on odd shapes
+            t = None
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def derive_exec_map(live) -> dict | None:
+    """
+    Which real order each named side of this live object corresponds to,
+    derived EMPIRICALLY from the object's own update_kalshi()/
+    update_polymarket() (2026-10-10) rather than guessed from names - so the
+    order mapping can never disagree with the prices the detector sees.
+
+    On a deep copy: feed each Kalshi ticker a synthetic book whose YES ask
+    is 0.37 and NO ask is 0.71, and the Polymarket slug a book whose long
+    ask is 0.41 and short ask is 0.71; record which side received which.
+    Returns {"kalshi": {side: (ticker, "yes"|"no")}, "pm": {side: (slug,
+    "long"|"short")}}, or None if ANY side is unmapped or ambiguous - an
+    object with no clean map never trades.
+    """
+    try:
+        probe = copy.deepcopy(live)
+        k_sides = probe.matched.kalshi.sides
+        p_sides = probe.matched.polymarket.sides
+        k_map: dict = {}
+        for t in _kalshi_tickers_of(probe):
+            for side in k_sides.values():
+                side.ask = None
+            book = KalshiBook(t)
+            book.apply_snapshot({"market_ticker": t, "yes": [[29, 5]], "no": [[63, 7]]}, seq=1)
+            probe.update_kalshi(t, book)
+            for name, side in k_sides.items():
+                kind = {0.37: "yes", 0.71: "no"}.get(side.ask)
+                if kind is None:
+                    continue
+                if name in k_map or side.ref != t:
+                    return None
+                k_map[name] = (t, kind)
+        slug = probe.pm_slug
+        for side in p_sides.values():
+            side.ask = None
+        pm_book = PMBook(slug)
+        pm_book.apply({"marketSlug": slug,
+                       "bids": [{"px": {"value": "0.2900"}, "qty": "5.0"}],
+                       "offers": [{"px": {"value": "0.4100"}, "qty": "9.0"}]})
+        probe.update_polymarket(pm_book)
+        p_map: dict = {}
+        for name, side in p_sides.items():
+            kind = {0.41: "long", 0.71: "short"}.get(side.ask)
+            if kind is None or side.ref != slug:
+                return None
+            p_map[name] = (slug, kind)
+        if set(k_map) != set(k_sides) or set(p_map) != set(p_sides):
+            return None
+        if len(set(p_map.values())) != len(p_map):
+            return None
+        return {"kalshi": k_map, "pm": p_map}
+    except Exception:  # noqa: BLE001 - unmappable shape -> never trades
+        return None
+
+
+def _maybe_execute(live, combo: dict, risk_manager, now: float) -> None:
+    """
+    Decide whether THIS tick is worth a real execution attempt (2026-10-10,
+    Michael: "lets do all three"). Called on the window's opening tick AND
+    on every later tick it stays open in the same direction - windows are
+    almost never clean on their opening tick (5 of 3,120 in a ~23h sample)
+    but often become clean partway through (42 of 1,069 were clean at
+    close in one ~70-minute stretch). Cheap pre-filters only - the executor
+    re-applies the flag gate, recheck, sizing and dedup itself:
+      - only allow-listed families (_EXECUTION_FEE_FN);
+      - the same flag gate the executor uses (so a flagged tick costs
+        nothing and logs nothing);
+      - at most one attempt per ARB_RETRY_COOLDOWN_S per live object.
+    """
+    if type(live) not in _EXECUTION_FEE_FN:
+        return
+    if not hasattr(live, "exec_map"):
+        live.exec_map = derive_exec_map(live)   # once per live object
+    if live.exec_map is None:
+        return
+    blocking = [f for f in live.matched.flags
+                if not (config.ALLOW_DISAGREEMENT_TRADES and f.startswith("DISAGREEMENT"))]
+    if blocking:
+        return
+    last = getattr(live, "last_exec_attempt", None)
+    if last is not None and now - last < config.ARB_RETRY_COOLDOWN_S:
+        return
+    live.last_exec_attempt = now
+    _attempt_real_execution(live, combo, risk_manager)
 
 
 def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
@@ -2151,11 +2297,46 @@ def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
     NOT caught - it must propagate and stop this process too, the same
     real safety mechanism bot.main already relies on.
     """
+    fee_fn = _EXECUTION_FEE_FN.get(type(live))
+    if fee_fn is None:
+        # Defense in depth: only explicitly allow-listed families may ever
+        # reach the real executor, whatever forwards a risk_manager.
+        log.error("Refusing real execution for %s: %s is not allow-listed "
+                  "for real orders", live.matched.game_key, type(live).__name__)
+        return
+    def live_quotes() -> dict:
+        # Read at call time from the SAME side objects the WebSocket
+        # callbacks keep updating - ask AND top-of-book size for both legs
+        # (2026-10-10, Michael: "use the websocket to find price"). No REST
+        # call before sending.
+        team_kalshi = combo["leg_1"].split(":", 1)[1]
+        team_poly = combo["leg_2"].split(":", 1)[1]
+        k = live.matched.kalshi.sides[team_kalshi]
+        p = live.matched.polymarket.sides[team_poly]
+        return {"kalshi_ask": k.ask, "kalshi_size": k.ask_size,
+                "poly_ask": p.ask, "poly_size": p.ask_size}
+
+    leg_map = None
+    exec_map = getattr(live, "exec_map", None)
+    if exec_map is not None:
+        try:
+            k_name = combo["leg_1"].split(":", 1)[1]
+            p_name = combo["leg_2"].split(":", 1)[1]
+            k_ref, k_kind = exec_map["kalshi"][k_name]
+            p_ref, p_kind = exec_map["pm"][p_name]
+            leg_map = {"kalshi_ref": k_ref, "kalshi_side": k_kind,
+                       "poly_ref": p_ref, "poly_side": p_kind}
+        except (KeyError, ValueError, TypeError):
+            log.error("No execution mapping for %s legs %s/%s - refusing.",
+                      live.matched.game_key, combo.get("leg_1"), combo.get("leg_2"))
+            return
     try:
         executor.execute_matched_opportunity(
             live.matched, combo, risk_manager,
             trade_size_dollars=config.MAX_TRADE_SIZE_DOLLARS,
-            source="live_detector")
+            source="live_detector", fee_fn=fee_fn,
+            allow_disagreement=config.ALLOW_DISAGREEMENT_TRADES,
+            live_quotes=live_quotes, leg_map=leg_map)
     except executor.LegFailure:
         log.error(
             "Leg failure on %s (fast path) - see `python -m "
@@ -2881,6 +3062,8 @@ def _recompute_window(live, combo: dict | None, out, threshold: float,
             if edge > (live.window_peak or float("-inf")):
                 live.window_peak = edge
                 live.window_peak_combo = combo
+            if risk_manager is not None:
+                _maybe_execute(live, combo, risk_manager, now)
             return
         if live.window_open_since is not None:
             _close_window(live, out, now)
@@ -3459,6 +3642,12 @@ if __name__ == "__main__":
     # process double-execution is prevented at the db.arb_fills layer,
     # not by sharing this object - see executor.execute_matched_
     # opportunity()'s own docstring.
+    # Added 2026-10-09: every Polymarket price this process uses comes from
+    # the WebSocket (confirmed live: a full book snapshot arrives within
+    # ~0.6s of subscribing, even on quiet markets), so its ingest step's
+    # per-market REST bbo() calls were pure overhead that kept tripping the
+    # shared rate-limit cooldown - see polymarket_client.disable_rest_prices().
+    polymarket_client.disable_rest_prices()
     try:
         asyncio.run(run(risk_manager=RiskManager()))
     except KeyboardInterrupt:

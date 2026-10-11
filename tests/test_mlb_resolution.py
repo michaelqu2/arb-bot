@@ -148,7 +148,7 @@ _KALSHI_SPREAD_OK = {"market": {
 }}
 _POLY_SPREAD_OK = {"market": {
     "description": "This market will settle to Yes if the Arizona "
-                   "Diamondbacks win by more than 2.5 runs in the Arizona "
+                   "Diamondbacks cover a -2.5 run spread in the Arizona "
                    "Diamondbacks vs Texas Rangers MLB game scheduled for "
                    "2026-09-11 at 9:40PM ET. If the game is delayed, "
                    "postponed, or suspended and not rescheduled to a date "
@@ -343,7 +343,7 @@ _KALSHI_F5SPREAD_OK = {"market": {
 }}
 _POLY_F5SPREAD_OK = {"market": {
     "description": "This market will settle to Yes if the Pittsburgh "
-                   "Pirates lead by more than 1.5 runs at the end of the "
+                   "Pirates cover a -1.5 run spread at the end of the "
                    "first 5 innings in the Pittsburgh Pirates vs Chicago "
                    "Cubs MLB game scheduled for 2026-09-11 at 2:20PM ET. "
                    "If the game is delayed, postponed, or suspended "

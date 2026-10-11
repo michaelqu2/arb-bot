@@ -25,17 +25,28 @@ from bot.live_detector import (
 from bot.polymarket_orderbook import OrderBook as PMBook
 
 
-def _side(venue, s):
-    return Side(side=s, ref=f"{venue}-{s}", bid=None, ask=None, price_source="t")
+def _side(venue, s, price_source="t"):
+    return Side(side=s, ref=f"{venue}-{s}", bid=None, ask=None, price_source=price_source)
 
 
-def _matched_match():
+def _player_sides(venue, long_player):
+    """Polymarket sides carry their real ingest-time long/short label -
+    the live update must route by THAT, not by alphabetical player_a/b."""
+    def ps(name, letter):
+        if venue != "polymarket_us":
+            return _side(venue, letter)
+        return _side(venue, letter, "pmus_long_quote" if name == long_player
+                     else "pmus_short_quote")
+    return {"alexander zverev": ps("alexander zverev", "a"),
+            "ben shelton": ps("ben shelton", "b")}
+
+
+def _matched_match(long_player="alexander zverev"):
     def nm(venue):
         return NormalizedMatch(venue=venue, sport="tennis", tour="atp",
                                match_date=date(2026, 9, 14), player_a="alexander zverev",
                                player_b="ben shelton", event_ref=venue,
-                               sides={"alexander zverev": _side(venue, "a"),
-                                     "ben shelton": _side(venue, "b")},
+                               sides=_player_sides(venue, long_player),
                                match_key="k", game_key="tennisatpmatch|k")
     return MatchedMatch(tour="atp", match_key="k", match_date=date(2026, 9, 14),
                         player_a="alexander zverev", player_b="ben shelton",
@@ -163,13 +174,12 @@ def test_build_live_tennis_spreads_wraps_each_matched():
     assert all(isinstance(s, LiveTennisSpread) for s in ss)
 
 
-def _matched_set_winner():
+def _matched_set_winner(long_player="alexander zverev"):
     def nsw(venue):
         return NormalizedSetWinner(venue=venue, sport="tennis", tour="atp", set_number=2,
                                    match_date=date(2026, 9, 14), player_a="alexander zverev",
                                    player_b="ben shelton", event_ref=venue,
-                                   sides={"alexander zverev": _side(venue, "a"),
-                                         "ben shelton": _side(venue, "b")},
+                                   sides=_player_sides(venue, long_player),
                                    match_key="k", game_key="k")
     return MatchedSetWinner(tour="atp", set_number=2, match_key="k", match_date=date(2026, 9, 14),
                             player_a="alexander zverev", player_b="ben shelton",
@@ -201,3 +211,32 @@ def test_build_live_tennis_set_winners_wraps_each_matched():
     sws = build_live_tennis_set_winners([_matched_set_winner(), _matched_set_winner()])
     assert len(sws) == 2
     assert all(isinstance(sw, LiveTennisSetWinner) for sw in sws)
+
+
+# --- 2026-10-09 regression: Polymarket's long side is NOT always player_a.
+# player_a/player_b are alphabetical; the live update used to assign
+# long -> player_a, swapping both players' prices whenever the
+# alphabetically-first player was on the short side (seen live on ATP
+# Fery vs Khachanov - a fake, exactly-mirrored 47c DISAGREEMENT).
+
+
+def test_match_update_polymarket_when_long_side_is_player_b():
+    m = LiveTennisMatch(_matched_match(long_player="ben shelton"))
+    book = PMBook(m.pm_slug)
+    book.apply({"marketSlug": m.pm_slug,
+               "bids": [{"px": {"value": "0.4300"}, "qty": "10.0"}],
+               "offers": [{"px": {"value": "0.4500"}, "qty": "20.0"}]})
+    m.update_polymarket(book)
+    assert m.matched.polymarket.sides["ben shelton"].ask == 0.45       # long
+    assert m.matched.polymarket.sides["alexander zverev"].ask == 0.57  # short
+
+
+def test_set_winner_update_polymarket_when_long_side_is_player_b():
+    sw = LiveTennisSetWinner(_matched_set_winner(long_player="ben shelton"))
+    book = PMBook(sw.pm_slug)
+    book.apply({"marketSlug": sw.pm_slug,
+               "bids": [{"px": {"value": "0.5000"}, "qty": "10.0"}],
+               "offers": [{"px": {"value": "0.5300"}, "qty": "5.0"}]})
+    sw.update_polymarket(book)
+    assert sw.matched.polymarket.sides["ben shelton"].ask == 0.53
+    assert sw.matched.polymarket.sides["alexander zverev"].ask == 0.5

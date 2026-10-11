@@ -249,19 +249,27 @@ def _kalshi_spread_market(unit="games", player="Alexander Zverev", other="Ben Sh
 
 
 def _pm_spread_entry(unit="games", subject="Alexander Zverev", other="Ben Shelton",
-                     line=4.5, subject_is_long=True,
-                     slug="asc-atp-zveale-shebe1-2026-09-13-gs-neg-4pt5",
+                     line=4.5, subject_is_long=True, slug=None,
                      ticker="atp-zveale-shebe1-2026-09-13", start_time="2026-09-13T21:00:00Z"):
+    """`subject`/`subject_is_long`: which player must win by more than
+    `line`, and whether that player is the long side. 2026-10-09 "covers a
+    +/-L" wording: the description always names the LONG player (Zverev
+    here) - "Zverev covers -L" when Zverev is the one who must win by more
+    than L, "Zverev covers +L" (== NOT "Shelton wins by more than L") when
+    it's Shelton."""
     market_type = (ti.polymarket_client.TENNIS_GAME_SPREAD_TYPE if unit == "games"
                   else ti.polymarket_client.TENNIS_SET_SPREAD_TYPE)
-    unit_word = "games" if unit == "games" else "sets"
-    desc = (f"This market will settle to Yes if {subject} wins by more than "
-           f"{line} {unit_word} across the full Alexander Zverev vs. Ben "
-           f"Shelton ATP match scheduled for September 13, 2026." if unit == "games" else
-           f"This market will settle to Yes if {subject} wins by more than "
-           f"{line} sets in the Alexander Zverev vs. Ben Shelton ATP match "
-           f"scheduled for September 13, 2026.")
+    sign = "-" if subject_is_long else "+"
+    seg = "gs" if unit == "games" else "ss"
+    slug = slug or (f"asc-atp-zveale-shebe1-2026-09-13-{seg}-"
+                    f"{'neg' if sign == '-' else 'pos'}-{str(line).replace('.', 'pt')}")
     long_player, short_player = ("Alexander Zverev", "Ben Shelton")
+    desc = (f"This market will settle to Yes if {long_player} covers a {sign}{line} "
+           f"game spread against {short_player} across the full Alexander Zverev "
+           f"vs. Ben Shelton ATP match scheduled for September 13, 2026." if unit == "games" else
+           f"This market will settle to Yes if {long_player} covers a {sign}{line} "
+           f"set spread against {short_player} in the Alexander Zverev vs. Ben "
+           f"Shelton ATP match scheduled for September 13, 2026.")
     event = {
         "ticker": ticker, "slug": slug, "startTime": start_time, "period": "NS",
         "teams": [{"safeName": long_player, "abbreviation": "zveale"},
@@ -272,8 +280,8 @@ def _pm_spread_entry(unit="games", subject="Alexander Zverev", other="Ben Shelto
         "slug": slug, "sportsMarketType": market_type, "closed": False, "line": signed_line,
         "description": desc,
         "marketSides": [
-            {"long": True, "team": {"name": long_player}, "description": f"{-line:.2f}"},
-            {"long": False, "team": {"name": short_player}, "description": f"{line:.2f}"},
+            {"long": True, "team": {"name": long_player}, "description": f"{signed_line:+.2f}"},
+            {"long": False, "team": {"name": short_player}, "description": f"{-signed_line:+.2f}"},
         ],
     }
     bbo = {"longQuote": {"value": "0.4500"}, "shortQuote": {"value": "0.5700"},

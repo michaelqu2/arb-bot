@@ -83,6 +83,8 @@ def _reset_circuit_state(monkeypatch, tmp_path):
     # cached events list from one test could leak into an unrelated
     # later test's assertions about how many real calls were made.
     monkeypatch.setattr(pc, "_events_cache", {})
+    monkeypatch.setattr(pc, "_events_last_good", {})
+    monkeypatch.setattr(pc, "_rest_prices_enabled", True)
     # The cross-process pacing file (added 2026-09-21) must NEVER be the
     # real data/polymarket_pacing.json - a real run (or a live process)
     # could have written a REAL epoch timestamp there, which a test using
@@ -733,3 +735,67 @@ def test_list_nfl_markets_with_fetch_prices_false_never_calls_bbo(monkeypatch):
     assert len(entries) == 1
     assert entries[0]["bbo"] == {}
     assert client.bbo_calls == []
+
+
+# --- Added 2026-10-09: stale-events fallback + disable_rest_prices() ----
+# Live finding: during a shared cooldown _events_list() returned [], so
+# every family ingested in that window saw 0 Polymarket markets and
+# bot/live_detector.py locked in an 8-market roster for a full rescan.
+
+
+class _SwitchableEventsClient:
+    def __init__(self):
+        self.result = {"events": [{"id": "e1"}]}
+        self.calls = 0
+        outer = self
+
+        class _E:
+            def list(self, params):
+                outer.calls += 1
+                if isinstance(outer.result, Exception):
+                    raise outer.result
+                return outer.result
+        self.events = _E()
+
+
+def test_events_list_serves_last_good_list_while_circuit_is_open(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(pc.time, "time", clock.time)
+    client = _SwitchableEventsClient()
+    assert pc._events_list(client, {"seriesId": [1]}, cache_key="nfl") == [{"id": "e1"}]
+
+    clock.advance(config.POLYMARKET_EVENTS_CACHE_TTL_S + 1)  # short cache expired
+    client.result = _rate_limit_error()
+    assert pc._events_list(client, {"seriesId": [1]}, cache_key="nfl") == [{"id": "e1"}]
+    # and while the circuit it just tripped is open, no request at all
+    calls = client.calls
+    assert pc._events_list(client, {"seriesId": [1]}, cache_key="nfl") == [{"id": "e1"}]
+    assert client.calls == calls
+
+
+def test_events_list_stale_fallback_expires(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(pc.time, "time", clock.time)
+    client = _SwitchableEventsClient()
+    pc._events_list(client, {"seriesId": [1]}, cache_key="nfl")
+
+    clock.advance(config.POLYMARKET_EVENTS_STALE_MAX_AGE_S + 1)
+    client.result = RuntimeError("boom")
+    assert pc._events_list(client, {"seriesId": [1]}, cache_key="nfl") == []
+
+
+def test_events_list_stale_fallback_is_per_key(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(pc.time, "time", clock.time)
+    client = _SwitchableEventsClient()
+    pc._events_list(client, {"seriesId": [1]}, cache_key="nfl")
+
+    client.result = RuntimeError("boom")
+    assert pc._events_list(client, {"seriesId": [2]}, cache_key="cfb") == []
+
+
+def test_disable_rest_prices_makes_bbo_skip_the_network():
+    client = _FakeClient({"slug-a": {"marketData": {"longQuote": 0.5}}})
+    pc.disable_rest_prices()
+    assert pc._bbo(client, "slug-a") == {}
+    assert client.markets.calls == []

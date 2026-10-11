@@ -45,6 +45,7 @@ not silently misreading a response into a false "filled".
 """
 
 import logging
+import time
 import uuid
 
 import requests
@@ -132,7 +133,7 @@ def _resolve_arb_fill(row_id, status: str, realized_pnl: float | None = None) ->
 
 
 def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
-                        *, reduce_only: bool = False):
+                        *, reduce_only: bool = False, count: int | None = None):
     """
     side: 'yes' (buy the "<team> wins"/"cover"/"over" contract) or 'no'
     (buy the complementary side) - the SAME yes/no vocabulary every other
@@ -180,7 +181,13 @@ def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
 
     api_side = "bid" if side == "yes" else "ask"
     api_price = price if side == "yes" else round(1 - price, 4)
-    count = max(1, round(size / price))
+    # `count` (added 2026-10-10): an explicit contract count, used by the arb
+    # executor so both legs hold the SAME number of contracts - see
+    # execute_matched_opportunity()'s sizing note. Without it, the old
+    # dollars/price conversion still applies (unwind, +EV callers).
+    count = int(count) if count is not None else max(1, round(size / price))
+    if count < 1:
+        raise ValueError(f"count must be >= 1, got {count}")
 
     url = f"{config.KALSHI_API_BASE}/portfolio/events/orders"
     headers = kalshi_auth.auth_headers("POST", _KALSHI_ORDER_PATH)
@@ -229,7 +236,7 @@ def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
 
 
 def _build_polymarket_order_request(market_slug: str, side: str, price: float,
-                                    size: float) -> dict:
+                                    size: float, count: int | None = None) -> dict:
     """
     Build the CreateOrderParams body `_place_polymarket_order` sends to
     `orders.create()` - pulled out as its own pure function (2026-09-16) so
@@ -250,7 +257,9 @@ def _build_polymarket_order_request(market_slug: str, side: str, price: float,
     _validate_order_inputs(price, size)
 
     intent = "ORDER_INTENT_BUY_LONG" if side == "long" else "ORDER_INTENT_BUY_SHORT"
-    quantity = max(1, round(size / price))
+    quantity = int(count) if count is not None else max(1, round(size / price))
+    if quantity < 1:
+        raise ValueError(f"quantity must be >= 1, got {quantity}")
     return {
         "marketSlug": market_slug,
         "intent": intent,
@@ -291,7 +300,8 @@ def _parse_polymarket_fill(resp: dict, quantity: int) -> dict:
     }
 
 
-def _place_polymarket_order(market_slug: str, side: str, price: float, size: float):
+def _place_polymarket_order(market_slug: str, side: str, price: float, size: float,
+                            count: int | None = None):
     """
     Polymarket US. side: 'long' (buy the away team) or 'short' (buy the
     home team) of the full-game winner market - matching mlb_ingest.py's
@@ -316,7 +326,7 @@ def _place_polymarket_order(market_slug: str, side: str, price: float, size: flo
     on this leg specifically cannot be made safely idempotent at this
     layer - a real gap, not an oversight; noted rather than papered over.
     """
-    body = _build_polymarket_order_request(market_slug, side, price, size)
+    body = _build_polymarket_order_request(market_slug, side, price, size, count=count)
 
     client = _polymarket_client()
     try:
@@ -412,7 +422,8 @@ def _unwind_kalshi_position(ticker: str, held_count: float,
     no_price = round(1 - sell_price, 4)  # _place_kalshi_order's own price-of-"no" convention
     size_dollars = held_count * no_price  # recovers count == held_count inside that function
 
-    return _place_kalshi_order(ticker, "no", no_price, size_dollars, reduce_only=True)
+    return _place_kalshi_order(ticker, "no", no_price, size_dollars, reduce_only=True,
+                               count=max(1, int(round(held_count))))
 
 
 def _remaining_polymarket_position(positions_resp: dict, market_slug: str):
@@ -592,13 +603,17 @@ def _resolve_via_unwind(row_id, *, platform: str, ref: str, held_count: float,
                 row_id, e)
 
 
-def _dry_run_order(platform: str, market_id: str, side: str, price: float, size: float):
+def _dry_run_order(platform: str, market_id: str, side: str, price: float, size: float,
+                   count: int | None = None):
     log.info(
         "[DRY RUN] would place order: platform=%s market=%s side=%s "
-        "price=%.4f size=%.2f",
-        platform, market_id, side, price, size,
+        "price=%.4f size=%.2f count=%s",
+        platform, market_id, side, price, size, count,
     )
-    return {"status": "filled", "fill_price": price}
+    out = {"status": "filled", "fill_price": price}
+    if count is not None:
+        out["fill_count"] = count
+    return out
 
 
 def _polymarket_us_ask(market_slug: str, want_away_team: bool) -> float | None:
@@ -616,7 +631,9 @@ def _polymarket_us_ask(market_slug: str, want_away_team: bool) -> float | None:
 
 
 def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
-                                trade_size_dollars: float, source: str = "main"):
+                                trade_size_dollars: float, source: str = "main",
+                                fee_fn=None, allow_disagreement: bool = False,
+                                live_quotes=None, leg_map: dict | None = None):
     """
     `matched` is a bot.mlb_matcher.MatchedGame, `opportunity` one dict from
     arb_scanner.check_matched_game(). `source` distinguishes which process
@@ -641,10 +658,44 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     """
     pair = matched.game_key
 
-    if matched.flags:
+    # fee_fn (added 2026-10-09, when CFB moneyline got real execution): the
+    # fresh-recheck fee estimate MUST use the traded sport's own Kalshi fee
+    # - CFB's Kalshi coefficient is double MLB's (0.07 vs 0.035), so
+    # rechecking a CFB trade with MLB fees would understate costs and could
+    # send a trade that loses after fees. Default stays MLB (bot/main.py).
+    #
+    # allow_disagreement (Michael approved 2026-10-09): a DISAGREEMENT flag
+    # fires whenever the two venues' asks are >~5c apart - but a real arb
+    # almost REQUIRES that gap, so the strict "any flag blocks" rule let
+    # through only 5 of 3,120 live windows in a ~23h sample. CLAUDE.md
+    # already says DISAGREEMENT "is not a dismissal". Only the WebSocket
+    # fast path passes True, because only it also runs the per-tick
+    # hazard checks (STALE QUOTE / STALE PRICE / THIN BOOK) that guard the
+    # actual stale-quote pick-off risk DISAGREEMENT stood in for - every
+    # flag OTHER than DISAGREEMENT (those, rules drift, missing asks, ...)
+    # still blocks. bot/main.py's REST path keeps the strict rule.
+    blocking = [f for f in matched.flags
+                if not (allow_disagreement and f.startswith("DISAGREEMENT"))]
+    if blocking:
         log.warning(
             "Not executing %s — match is flagged, treat as un-hedged: %s",
-            pair, " | ".join(matched.flags))
+            pair, " | ".join(blocking))
+        return None
+    if matched.flags:
+        log.warning("Executing %s despite DISAGREEMENT-only flags (allowed on "
+                    "the fast path): %s", pair, " | ".join(matched.flags))
+
+    # Clean-miss retry policy (2026-10-10): an attempt whose Kalshi leg
+    # filled nothing is archived by release_arb_fill_after_miss(), so the
+    # checks below only lock a game out for real fills/unknown states;
+    # these two cap how often a game may be retried after misses.
+    misses, last_miss = db.arb_miss_stats(pair)
+    if misses >= config.ARB_MAX_ATTEMPTS_PER_GAME:
+        log.debug("%s: %d clean misses already - attempt cap reached.", pair, misses)
+        return None
+    if last_miss is not None and time.time() - last_miss < config.ARB_RETRY_COOLDOWN_S:
+        log.debug("%s: last clean miss %.0fs ago - in retry cooldown.",
+                  pair, time.time() - last_miss)
         return None
 
     if risk_manager.has_executed(pair) or db.has_arb_fill_attempt(pair):
@@ -666,15 +717,69 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     team_poly = opportunity["leg_2"].split(":", 1)[1]
     kalshi_ref = opportunity["leg_1_ref"]
     poly_ref = opportunity["leg_2_ref"]
-    poly_side = "long" if team_poly == matched.polymarket.away else "short"
 
-    # --- Step 1: re-check the two specific contracts right now ---
-    try:
-        fresh_kalshi_ask = kalshi_client.get_market(kalshi_ref)["yes_ask"]
-        fresh_poly_ask = _polymarket_us_ask(poly_ref, poly_side == "long")
-    except Exception as e:  # noqa: BLE001 - network layer, log and bail
-        log.error("Recheck fetch failed for %s: %s", pair, e)
-        return None
+    # leg_map (2026-10-10, Michael: "expand to more markets"): for families
+    # beyond moneyline, WHICH Kalshi contract side (yes/no) and WHICH
+    # Polymarket physical side (long/short) a combo leg trades is not
+    # guessable from names - the fast path derives it empirically from the
+    # live object's own streaming code (live_detector.derive_exec_map) and
+    # passes it here. Its refs must equal the combo's own refs (a mismatch
+    # is a bug, never traded through). Only Kalshi "yes" legs are traded
+    # for now: the sell-back logic (_unwind_kalshi_position) and fill-price
+    # bookkeeping assume a held YES position.
+    if leg_map is not None:
+        if (leg_map.get("kalshi_ref") != kalshi_ref
+                or leg_map.get("poly_ref") != poly_ref
+                or leg_map.get("poly_side") not in ("long", "short")
+                or leg_map.get("kalshi_side") not in ("yes", "no")):
+            log.error("Leg map for %s disagrees with the combo (%s vs %s/%s) - "
+                      "refusing.", pair, leg_map, kalshi_ref, poly_ref)
+            return None
+        if leg_map["kalshi_side"] != "yes":
+            log.debug("%s: Kalshi leg is a NO contract - not traded yet.", pair)
+            return None
+    # Prefer the side's own ingest-time label over a team-name comparison
+    # (the tennis long/short swap bug, 2026-10-09, came from assuming an
+    # orientation instead of reading it); fall back for records without one.
+    poly_source = getattr((getattr(matched.polymarket, "sides", None) or {}).get(team_poly),
+                          "price_source", None)
+    if leg_map is not None:
+        poly_side = leg_map["poly_side"]
+    elif poly_source == "pmus_long_quote":
+        poly_side = "long"
+    elif poly_source == "pmus_short_quote":
+        poly_side = "short"
+    else:
+        poly_side = "long" if team_poly == matched.polymarket.away else "short"
+
+    # --- Step 1: fresh prices for the two specific contracts ---
+    # live_quotes (added 2026-10-10, Michael: "use the websocket to find
+    # price"): the WebSocket fast path passes a callable that reads both
+    # legs' CURRENT top-of-book ask AND size straight from the live WS
+    # books - fresher than any REST call, not rate-limited (the REST
+    # recheck was blocked by Polymarket's Cloudflare "Access denied" page
+    # on 74 of 85 attempts on 2026-10-10), and it supplies the top-of-book
+    # SIZE the sizing below needs. Without it (bot/main.py), the REST
+    # recheck is used as before, with no size information.
+    kalshi_size = poly_size = None
+    if live_quotes is not None:
+        try:
+            q = live_quotes()
+        except Exception as e:  # noqa: BLE001 - never send on a bad read
+            log.error("Live quote read failed for %s: %s", pair, e)
+            return None
+        fresh_kalshi_ask, kalshi_size = q.get("kalshi_ask"), q.get("kalshi_size")
+        fresh_poly_ask, poly_size = q.get("poly_ask"), q.get("poly_size")
+        if kalshi_size is None or poly_size is None:
+            log.info("Live book size unknown for %s - not sending blind.", pair)
+            return None
+    else:
+        try:
+            fresh_kalshi_ask = kalshi_client.get_market(kalshi_ref)["yes_ask"]
+            fresh_poly_ask = _polymarket_us_ask(poly_ref, poly_side == "long")
+        except Exception as e:  # noqa: BLE001 - network layer, log and bail
+            log.error("Recheck fetch failed for %s: %s", pair, e)
+            return None
 
     if fresh_kalshi_ask is None or fresh_poly_ask is None:
         log.info("No live ask on recheck for %s — skipping.", pair)
@@ -682,135 +787,183 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
 
     from . import arb_scanner
     combined = fresh_kalshi_ask + fresh_poly_ask
-    fees = arb_scanner.compute_mlb_fees(fresh_kalshi_ask, fresh_poly_ask)
+    fees = (fee_fn or arb_scanner.compute_mlb_fees)(fresh_kalshi_ask, fresh_poly_ask)
     net_edge = 1.0 - combined - fees
     if net_edge <= config.MIN_ARB_EDGE:
         log.info("Opportunity for %s gone on recheck (net edge %.3f) — skipping.",
                  pair, net_edge)
         return None
 
+    # --- Limit prices: quoted ask + a bounded slippage budget ---
+    # (2026-10-10) Highest slippage s (in 1c steps, <= ARB_MAX_SLIPPAGE_CENTS)
+    # for which the trade STILL clears MIN_ARB_EDGE if BOTH legs fill at
+    # ask + s. s = 0 (exactly the old behavior) when even 1c would break it.
+    fee_of = fee_fn or arb_scanner.compute_mlb_fees
+    slip = 0.0
+    for cents in range(max(0, config.ARB_MAX_SLIPPAGE_CENTS), 0, -1):
+        s_ = cents / 100.0
+        kl, pl = min(0.99, fresh_kalshi_ask + s_), min(0.99, fresh_poly_ask + s_)
+        if 1.0 - kl - pl - fee_of(kl, pl) > config.MIN_ARB_EDGE:
+            slip = s_
+            break
+    kalshi_limit = round(min(0.99, fresh_kalshi_ask + slip), 2)   # Kalshi: 1c ticks
+    poly_limit = round(min(0.99, fresh_poly_ask + slip), 4)
+    combined = kalshi_limit + poly_limit   # size against the WORST case
+
+    # --- Sizing: the SAME contract count on both legs ---
+    # REAL BUG fixed 2026-10-10, before any real CFB order was sent: this
+    # used to send trade_size/2 DOLLARS per leg, i.e. UNEQUAL contract
+    # counts whenever the two prices differ (Kalshi 0.14 + Polymarket 0.745:
+    # $5 -> 36 vs 7 contracts - a lopsided bet, not a hedge). An arb pays
+    # $1 per contract PAIR, so both legs must hold the same count N. N is
+    # the most pairs trade_size_dollars buys at the combined price, capped
+    # by the top-of-book size on each leg when known (so a fill-or-cancel
+    # order at that price can actually fill in full).
+    n = int(trade_size_dollars // combined)
+    for avail in (kalshi_size, poly_size):
+        if avail is not None:
+            n = min(n, int(avail))
+    if n < 1:
+        log.info("Not enough size/budget for even 1 contract pair on %s "
+                 "(combined %.3f, sizes %s/%s) — skipping.",
+                 pair, combined, kalshi_size, poly_size)
+        return None
+
     # Committing to a real send attempt from here on - mark it BEFORE
-    # sending, unconditionally, so even a leg failure or an exception in
-    # Step 2 below still blocks this game_key from being retried next
-    # cycle (see RiskManager.executed_game_keys for the full reasoning).
-    # db.record_arb_fill_attempt() is the ATOMIC version of that same
-    # guarantee, cross-process (see its own docstring) - a None return
-    # means another process won the race in the gap since the earlier
-    # has_arb_fill_attempt() check, and this attempt must abort before
-    # sending anything real.
+    # sending, unconditionally, so even a leg failure or an exception
+    # below still blocks this game_key from being retried (see
+    # RiskManager.executed_game_keys). db.record_arb_fill_attempt() is the
+    # ATOMIC cross-process version of that guarantee - a None return means
+    # another process won the race and this attempt must abort.
     risk_manager.mark_executed(pair)
     arb_fill_row_id = db.record_arb_fill_attempt(
         pair, source, kalshi_ref, poly_ref, fresh_kalshi_ask, fresh_poly_ask,
-        trade_size_dollars)
+        round(n * combined, 2))
     if arb_fill_row_id is None:
         log.info(
             "Lost the cross-process race for %s to another process's "
             "execute_matched_opportunity() call - not sending.", pair)
         return None
 
-    size_per_leg = trade_size_dollars / 2
-
-    def send_leg(platform, ref, side, price):
+    def send_leg(platform, ref, side, price, count):
         if config.DRY_RUN:
-            return _dry_run_order(platform, pair, side, price, size_per_leg)
+            return _dry_run_order(platform, pair, side, price, count * price, count=count)
         if platform == "kalshi":
-            return _place_kalshi_order(ref, side, price, size_per_leg)
-        return _place_polymarket_order(ref, side, price, size_per_leg)
+            return _place_kalshi_order(ref, side, price, count * price, count=count)
+        return _place_polymarket_order(ref, side, price, count * price, count=count)
 
-    # --- Step 2: send both legs ---
-    # Each send is wrapped individually: a network/API exception (timeout,
-    # 5xx, rate limit, ...) must NOT propagate straight out of this
-    # function, because that would skip Step 3 entirely - including the
-    # naked-position LEG FAILURE warning below - the one time it matters
-    # most (leg 1 already real and filled, leg 2's send blows up with no
-    # record of what actually happened). Converting the exception to a
-    # None result routes it through the SAME leg_X_filled=False path an
-    # honest "unfilled" response already takes, so the failure is always
-    # loud, never silent.
-    log.info("Sending both legs for %s (DRY_RUN=%s): kalshi %s @ %.4f + "
-             "polymarket_us %s (%s) @ %.4f", pair, config.DRY_RUN, team_kalshi,
-             fresh_kalshi_ask, team_poly, poly_side, fresh_poly_ask)
+    def filled_count(result):
+        """Whole contracts filled, or None if the venue claims a fill but
+        gives no usable count (state unknown - never read that as 0)."""
+        if not result:
+            return 0
+        raw = result.get("fill_count")
+        if raw is None:
+            return None if result.get("status") in ("filled", "partially_filled") else 0
+        try:
+            return int(float(raw) + 1e-9)
+        except (TypeError, ValueError):
+            return None
+
+    # --- Step 2: leg in - Kalshi first, then Polymarket for EXACTLY what
+    # Kalshi filled (2026-10-10). The old flow sent both legs blind and
+    # could leave either venue naked; now Polymarket is only ever sent
+    # once a real Kalshi fill exists, and only for that many contracts. ---
+    log.info("Sending kalshi leg for %s (DRY_RUN=%s): %s x%d limit %.4f "
+             "(ask %.4f + %.0fc slippage budget; then polymarket_us %s/%s limit "
+             "%.4f; prices from %s)",
+             pair, config.DRY_RUN, team_kalshi, n, kalshi_limit, fresh_kalshi_ask,
+             slip * 100, team_poly, poly_side, poly_limit,
+             "websocket" if live_quotes else "rest")
     try:
-        leg_1_result = send_leg("kalshi", kalshi_ref, "yes", fresh_kalshi_ask)
-    except Exception as e:  # noqa: BLE001 - must not skip leg-failure handling below
+        leg_1_result = send_leg("kalshi", kalshi_ref, "yes", kalshi_limit, n)
+    except Exception as e:  # noqa: BLE001 - outcome unknown: alert, never send leg 2
         log.error(
             "SEND FAILED for kalshi leg of %s - the order may or may not "
             "have actually gone through (e.g. a timeout after Kalshi "
-            "already processed it) - CHECK MANUALLY: %s", pair, e)
-        leg_1_result = None
-    try:
-        leg_2_result = send_leg("polymarket_us", poly_ref, poly_side, fresh_poly_ask)
-    except Exception as e:  # noqa: BLE001 - same reasoning as the kalshi leg above
-        log.error(
-            "SEND FAILED for polymarket_us leg of %s - the order may or "
-            "may not have actually gone through - CHECK MANUALLY: %s", pair, e)
-        leg_2_result = None
-
-    # --- Step 3: handle leg failure ---
-    leg_1_filled = leg_1_result and leg_1_result.get("status") == "filled"
-    leg_2_filled = leg_2_result and leg_2_result.get("status") == "filled"
-
-    if leg_1_filled and leg_2_filled:
-        realized_pnl = net_edge * trade_size_dollars
-        log.info("Both legs filled for %s. Est realized PnL: $%.2f",
-                 pair, realized_pnl)
-        risk_manager.record_fill_result(realized_pnl, position_closed=True)
-        _resolve_arb_fill(arb_fill_row_id, "complete", realized_pnl)
-        return {"status": "complete", "pnl": realized_pnl}
-
-    if leg_1_filled and not leg_2_filled:
-        entry_price = leg_1_result.get("fill_price") or fresh_kalshi_ask
-        held_count = leg_1_result.get("fill_count")
-        log.error(
-            "LEG FAILURE on %s: kalshi %s filled, polymarket_us %s did not. "
-            "You are holding a naked position, not an arb. Recording it "
-            "and attempting an automated unwind.", pair, team_kalshi, team_poly)
-        row_id = _record_naked_position(
+            "already processed it) - NOT sending Polymarket. CHECK "
+            "MANUALLY: %s", pair, e)
+        _record_naked_position(
             pair, filled_platform="kalshi", filled_ref=kalshi_ref,
-            filled_side="yes", filled_price=entry_price,
-            size_per_leg=size_per_leg, other_platform="polymarket_us",
+            filled_side="yes", filled_price=fresh_kalshi_ask,
+            size_per_leg=n * fresh_kalshi_ask, other_platform="polymarket_us",
+            other_ref=poly_ref, other_side=poly_side,
+            other_price_attempted=fresh_poly_ask)
+        risk_manager.record_fill_result(0.0, position_closed=False)
+        _resolve_arb_fill(arb_fill_row_id, "kalshi_send_error")
+        raise LegFailure(f"kalshi leg send error for {pair} - state unknown")
+
+    k_filled = filled_count(leg_1_result)
+    if k_filled is None:
+        log.error(
+            "Kalshi leg for %s reports a fill but no usable fill_count - "
+            "state unknown, NOT sending Polymarket and NOT guessing a size "
+            "to unwind. CHECK MANUALLY (`python -m bot.naked_positions`).", pair)
+        _record_naked_position(
+            pair, filled_platform="kalshi", filled_ref=kalshi_ref,
+            filled_side="yes", filled_price=leg_1_result.get("fill_price") or fresh_kalshi_ask,
+            size_per_leg=n * fresh_kalshi_ask, other_platform="polymarket_us",
             other_ref=poly_ref, other_side=poly_side,
             other_price_attempted=fresh_poly_ask)
         risk_manager.record_fill_result(0.0, position_closed=False)
         _resolve_arb_fill(arb_fill_row_id, "naked_kalshi")
-        if held_count:
-            _resolve_via_unwind(
-                row_id, platform="kalshi", ref=kalshi_ref, held_count=held_count,
-                entry_price=entry_price, risk_manager=risk_manager, pair=pair)
-        else:
-            log.error(
-                "UNWIND SKIPPED for %s: kalshi's own fill response had no "
-                "usable fill_count, refusing to guess a size to close - "
-                "see `python -m bot.naked_positions`.", pair)
-        raise LegFailure(f"polymarket_us leg failed for {pair}")
+        raise LegFailure(f"kalshi fill count unknown for {pair}")
+    if k_filled < 1:
+        log.warning("Kalshi leg did not fill for %s - nothing sent to "
+                    "Polymarket, no exposure (retry allowed after %.0fs, "
+                    "attempt %d of max %d).", pair, config.ARB_RETRY_COOLDOWN_S,
+                    misses + 1, config.ARB_MAX_ATTEMPTS_PER_GAME)
+        # No position was opened, so this game may be tried again later -
+        # archive the attempt (frees the UNIQUE game_key) and clear this
+        # process's in-memory lock. Best-effort: if the DB write fails the
+        # game simply stays locked, the conservative outcome.
+        try:
+            db.release_arb_fill_after_miss(arb_fill_row_id)
+            risk_manager.unmark_executed(pair)
+        except Exception as e:  # noqa: BLE001
+            log.error("Could not release %s for retry (%s) - it stays locked.", pair, e)
+            _resolve_arb_fill(arb_fill_row_id, "unfilled")
+        return None
+    k_price = leg_1_result.get("fill_price") or kalshi_limit   # worst case if unreported
 
-    if leg_2_filled and not leg_1_filled:
-        entry_price = leg_2_result.get("fill_price") or fresh_poly_ask
-        held_count = leg_2_result.get("fill_count")
+    try:
+        leg_2_result = send_leg("polymarket_us", poly_ref, poly_side, poly_limit, k_filled)
+    except Exception as e:  # noqa: BLE001 - treated as 0 filled -> unwind below
         log.error(
-            "LEG FAILURE on %s: polymarket_us %s filled, kalshi %s did not. "
-            "You are holding a naked position, not an arb. Recording it "
-            "and attempting an automated unwind.", pair, team_poly, team_kalshi)
-        row_id = _record_naked_position(
-            pair, filled_platform="polymarket_us", filled_ref=poly_ref,
-            filled_side=poly_side, filled_price=entry_price,
-            size_per_leg=size_per_leg, other_platform="kalshi",
-            other_ref=kalshi_ref, other_side="yes",
-            other_price_attempted=fresh_kalshi_ask)
-        risk_manager.record_fill_result(0.0, position_closed=False)
-        _resolve_arb_fill(arb_fill_row_id, "naked_polymarket_us")
-        if held_count:
-            _resolve_via_unwind(
-                row_id, platform="polymarket_us", ref=poly_ref,
-                held_count=held_count, entry_price=entry_price,
-                risk_manager=risk_manager, pair=pair)
-        else:
-            log.error(
-                "UNWIND SKIPPED for %s: polymarket_us's own fill response "
-                "had no usable fill_count, refusing to guess a size to "
-                "close - see `python -m bot.naked_positions`.", pair)
-        raise LegFailure(f"kalshi leg failed for {pair}")
+            "SEND FAILED for polymarket_us leg of %s - the order may or "
+            "may not have actually gone through - CHECK MANUALLY: %s", pair, e)
+        leg_2_result = None
+    # An unusable Polymarket count is treated as 0 filled: the excess-unwind
+    # below then sells the Kalshi side back, the conservative direction.
+    p_filled = min(filled_count(leg_2_result) or 0, k_filled)
 
-    log.warning("Neither leg filled for %s.", pair)
-    _resolve_arb_fill(arb_fill_row_id, "unfilled")
-    return None
+    # --- Step 3: reconcile ---
+    if p_filled == k_filled:
+        # Book the ACTUAL fill prices (anything from the quoted ask up to the
+        # slippage-budget limit), not the quote.
+        p_price = (leg_2_result or {}).get("fill_price") or poly_limit
+        realized_pnl = k_filled * (1.0 - k_price - p_price - fee_of(k_price, p_price))
+        log.info("Both legs filled for %s: %d contract pairs. Est realized "
+                 "PnL: $%.2f", pair, k_filled, realized_pnl)
+        risk_manager.record_fill_result(realized_pnl, position_closed=True)
+        _resolve_arb_fill(arb_fill_row_id, "complete", realized_pnl)
+        return {"status": "complete", "pnl": realized_pnl, "contracts": k_filled}
+
+    excess = k_filled - p_filled
+    log.error(
+        "LEG FAILURE on %s: kalshi %s filled %d, polymarket_us %s filled %d. "
+        "%d kalshi contract(s) are naked, not hedged - recording and "
+        "selling exactly that excess back (the %d hedged pair(s) stay).",
+        pair, team_kalshi, k_filled, team_poly, p_filled, excess, p_filled)
+    row_id = _record_naked_position(
+        pair, filled_platform="kalshi", filled_ref=kalshi_ref,
+        filled_side="yes", filled_price=k_price,
+        size_per_leg=excess * k_price, other_platform="polymarket_us",
+        other_ref=poly_ref, other_side=poly_side,
+        other_price_attempted=fresh_poly_ask)
+    risk_manager.record_fill_result(0.0, position_closed=False)
+    _resolve_arb_fill(arb_fill_row_id, "naked_kalshi")
+    _resolve_via_unwind(
+        row_id, platform="kalshi", ref=kalshi_ref, held_count=excess,
+        entry_price=k_price, risk_manager=risk_manager, pair=pair)
+    raise LegFailure(f"polymarket_us leg filled {p_filled}/{k_filled} for {pair}")

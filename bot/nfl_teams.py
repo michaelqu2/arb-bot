@@ -82,7 +82,10 @@ TEAMS = [
     _t("dolphins", "Miami Dolphins", "miami", "mia dolphins", "mia"),
     _t("vikings", "Minnesota Vikings", "minnesota", "min vikings", "min"),
     _t("patriots", "New England Patriots", "new england", "ne patriots", "ne"),
-    _t("saints", "New Orleans Saints", "new orleans", "no saints", "no"),
+    # "nola saints"/"nola": Kalshi's vs-clause form, seen live 2026-10-09
+    # ("MIN Vikings vs NOLA Saints") - unambiguous, only one NOLA team.
+    _t("saints", "New Orleans Saints", "new orleans", "no saints", "no",
+       "nola saints", "nola"),
     _t("giants", "New York Giants", "new york g", "ny giants", "nyg"),
     _t("jets", "New York Jets", "new york j", "ny jets", "nyj"),
     _t("eagles", "Philadelphia Eagles", "philadelphia", "phi eagles", "phi"),

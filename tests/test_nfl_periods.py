@@ -95,15 +95,16 @@ def pm_winner_entry(period, away_abbr="den", home_abbr="kc", away_name="Denver",
         "market": {
             "slug": mkslug, "sportsMarketType": meta["pm_winner_type"],
             "closed": False, "gameStartTime": f"{event_date}T20:00:00Z",
-            "description": (f"This market will settle to the winner of the "
-                            f"{meta['pm_phrase']} in the {away_name} vs {home_name} "
+            "description": (f"This market will settle to the team that scores "
+                            f"more points in the {meta['pm_phrase']} of the "
+                            f"{away_name} vs {home_name} "
                             f"professional football game scheduled for "
                             f"{_iso_to_text_date(event_date)}. If both teams "
                             f"score the same number of points in the "
                             f"{meta['pm_phrase']}, the market will settle to "
                             f"Tie.{ot_sentence} If the game is delayed, "
                             f"postponed, or suspended and not rescheduled to a "
-                            f"date within two days of the originally scheduled "
+                            f"date within two weeks of the originally scheduled "
                             f"date, the market will settle to the last fair "
                             f"market price."),
             "marketSides": [
@@ -141,11 +142,17 @@ def kalshi_spread_market(period, team="Kansas City", away="Denver", home="Kansas
 def pm_spread_entry(period, away_abbr="den", home_abbr="kc", away_name="Denver",
                     home_name="Kansas City", covering="home", line=6.5,
                     event_date="2026-09-14", long_ask="0.4900", short_ask="0.5100"):
+    # 2026-10-09 "covers a +/-L" wording. The long side is always the away
+    # team here (as before): away covering -> a "neg" market ("away covers
+    # -L", cover on the long side); home covering -> a "pos" market ("away
+    # covers +L" == NOT "home wins by more than L", so "home covers" is the
+    # SHORT side).
     meta = PERIODS[period]
     slug = f"nfl-{away_abbr}-{home_abbr}-{event_date}"
-    mkslug = f"asc-{slug}-{meta['pm_slug']}-neg-{str(line).replace('.', 'pt')}"
-    covering_name = home_name if covering == "home" else away_name
-    other_name = away_name if covering == "home" else home_name
+    sign = "-" if covering == "away" else "+"
+    mkslug = (f"asc-{slug}-{meta['pm_slug']}-{'neg' if sign == '-' else 'pos'}-"
+              f"{str(line).replace('.', 'pt')}")
+    long_line = -line if sign == "-" else line
     ot_sentence = " Overtime is not included if played." if meta["overtime_excluded"] else ""
     return {
         "event": {"slug": slug, "startTime": f"{event_date}T20:00:00Z",
@@ -153,20 +160,20 @@ def pm_spread_entry(period, away_abbr="den", home_abbr="kc", away_name="Denver",
         "market": {
             "slug": mkslug, "sportsMarketType": meta["pm_spread_type"],
             "closed": False, "gameStartTime": f"{event_date}T20:00:00Z",
-            "line": -line,
-            "description": (f"This market will settle to Yes if {covering_name} "
-                            f"outscores {other_name} by more than {line} points "
+            "line": long_line,
+            "description": (f"This market will settle to Yes if {away_name} "
+                            f"covers a {sign}{line} point spread "
                             f"in the {meta['pm_phrase']} of the {away_name} vs "
                             f"{home_name} professional football game scheduled "
                             f"for {_iso_to_text_date(event_date)}.{ot_sentence} "
                             f"If the game is delayed, postponed, or suspended "
-                            f"and not rescheduled to a date within two days of "
+                            f"and not rescheduled to a date within two weeks of "
                             f"the originally scheduled date, the market will "
                             f"settle to the last fair market price."),
             "marketSides": [
-                {"long": True, "description": "-6.50",
+                {"long": True, "description": f"{long_line:+.2f}",
                  "team": {"abbreviation": away_abbr, "name": away_name}},
-                {"long": False, "description": "+6.50",
+                {"long": False, "description": f"{-long_line:+.2f}",
                  "team": {"abbreviation": home_abbr, "name": home_name}},
             ],
         },
@@ -220,7 +227,7 @@ def pm_total_entry(period, away_abbr="den", home_abbr="kc", away_name="Denver",
                             f"{home_name} professional football game scheduled "
                             f"for {_iso_to_text_date(event_date)}.{ot_sentence} "
                             f"If the game is delayed, postponed, or suspended "
-                            f"and not rescheduled to a date within two days of "
+                            f"and not rescheduled to a date within two weeks of "
                             f"the originally scheduled date, the market will "
                             f"settle to the last fair market price."),
             "marketSides": [
@@ -480,9 +487,10 @@ def test_total_two_day_window_is_flagged_as_drift(period):
     k, _ = normalize_kalshi_period_total(kalshi_total_market(period), period)
     p, _ = normalize_polymarket_period_total(pm_total_entry(period), period)
     p.raw["market"]["description"] = p.raw["market"]["description"].replace(
-        "two days", "two weeks")
+        "two weeks", "two days")
     flags = period_total_resolution_mismatch_flags(k, p, period)
-    assert any("2-day replay window" in f for f in flags)
+    # NFL expects "two weeks" since 2026-10-09; the old "two days" is drift
+    assert any("2-week replay window" in f for f in flags)
 
 
 # --------------------------------------------------------------------------

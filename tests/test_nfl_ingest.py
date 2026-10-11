@@ -284,25 +284,29 @@ def kalshi_spread_market(team="Detroit", away="Detroit", home="Buffalo",
 def pm_spread_entry(away_abbr="chi", home_abbr="car", away_name="Chicago Bears",
                     home_name="Carolina Panthers", covering="home", line=16.5,
                     event_date="2026-09-13", long_ask="0.6200", short_ask="0.7300"):
+    # 2026-10-09 "covers a +/-L" wording; the long side is always the away
+    # team: away covering -> "neg" ("away covers -L"), home covering ->
+    # "pos" ("away covers +L" == NOT "home wins by more than L").
     slug = f"nfl-{away_abbr}-{home_abbr}-{event_date}"
-    mkslug = f"asc-{slug}-pos-{str(line).replace('.', 'pt')}"
-    covering_name = home_name if covering == "home" else away_name
+    sign = "-" if covering == "away" else "+"
+    mkslug = f"asc-{slug}-{'neg' if sign == '-' else 'pos'}-{str(line).replace('.', 'pt')}"
+    long_line = -line if sign == "-" else line
     return {
         "event": {"slug": slug, "startTime": f"{event_date}T16:00:00Z",
                   "closed": False, "period": ""},
         "market": {
             "slug": mkslug, "sportsMarketType": "football_team_full_game_spread",
             "closed": False, "gameStartTime": f"{event_date}T16:00:00Z",
-            "line": line,
+            "line": long_line,
             "description": (f"This market will settle to Yes if "
-                            f"{covering_name} wins by more than {line} in "
-                            f"the {covering_name} vs XXX professional "
+                            f"{away_name} covers a {sign}{line} point spread "
+                            f"in the {away_name} vs {home_name} professional "
                             f"football game scheduled for "
                             f"{_iso_to_text_date(event_date)}."),
             "marketSides": [
-                {"long": True, "description": "+16.50",
+                {"long": True, "description": f"{long_line:+.2f}",
                  "team": {"abbreviation": away_abbr, "name": away_name}},
-                {"long": False, "description": "-16.50",
+                {"long": False, "description": f"{-long_line:+.2f}",
                  "team": {"abbreviation": home_abbr, "name": home_name}},
             ],
         },
@@ -340,10 +344,10 @@ def test_polymarket_spread_covering_on_long_side():
 def test_polymarket_spread_rejects_when_team_matches_neither_side():
     entry = pm_spread_entry()
     entry["market"]["description"] = entry["market"]["description"].replace(
-        "Carolina Panthers", "Dallas Cowboys")
+        "Yes if Chicago Bears", "Yes if Dallas Cowboys")
     spread, reject = normalize_polymarket_spread(entry)
     assert spread is None
-    assert "neither" in reject.reason
+    assert "not the long (Yes) side's team" in reject.reason
 
 
 def test_kalshi_and_polymarket_spread_agree_on_match_key():
@@ -402,9 +406,9 @@ def pm_team_total_entry(away_abbr="den", home_abbr="kc", away_name="Denver",
             "slug": mkslug, "sportsMarketType": "football_team_points_full_game_total",
             "closed": False, "gameStartTime": f"{event_date}T16:00:00Z",
             "line": line,
-            "description": (f"This market will settle to Yes if "
-                            f"{subject_name} scores over {line} points in "
-                            f"the {away_name} vs {home_name} professional "
+            "description": (f"Team Point Total settles Over if "
+                            f"{subject_name} scores more than {line} points in "
+                            f"the full game of the {away_name} vs {home_name} professional "
                             f"football game scheduled for Sep 14, 2026."),
             "marketSides": [
                 {"long": True, "description": "Over", "team": subject_team},
@@ -479,7 +483,7 @@ def pm_overtime_entry(away_abbr="det", home_abbr="buf", away_name="Detroit",
             "slug": mkslug, "sportsMarketType": "football_game_overtime",
             "closed": False, "gameStartTime": f"{event_date}T16:00:00Z",
             "line": 0.5,
-            "description": (f"This market will settle to Yes if overtime "
+            "description": (f"This market settles Yes if overtime "
                             f"is played in the {away_name} vs {home_name} "
                             f"professional football game scheduled for "
                             f"Sep 17, 2026."),
@@ -612,8 +616,8 @@ def pm_1h_winner_entry(away_abbr="den", home_abbr="kc", away_name="Denver",
         "market": {
             "slug": mkslug, "sportsMarketType": "football_team_first_half_winner",
             "closed": False, "gameStartTime": f"{event_date}T20:00:00Z",
-            "description": (f"This market will settle to the winner of the "
-                            f"first half in the {away_name} vs {home_name} "
+            "description": (f"This market will settle to the team that scores "
+                            f"more points in the first half of the {away_name} vs {home_name} "
                             f"professional football game scheduled for "
                             f"{_iso_to_text_date(event_date)}. If both teams "
                             f"score the same number of points in the first "
@@ -736,20 +740,21 @@ def pm_1h_spread_entry(away_abbr="den", home_abbr="kc", away_name="Denver",
                        home_name="Kansas City", covering="home", line=6.5,
                        event_date="2026-09-14", long_ask="0.4900",
                        short_ask="0.5400"):
+    # 2026-10-09 "covers a +/-L" wording - same layout as pm_spread_entry.
     slug = f"nfl-{away_abbr}-{home_abbr}-{event_date}"
-    mkslug = f"asc-{slug}-1h-neg-{str(line).replace('.', 'pt')}"
-    covering_name = home_name if covering == "home" else away_name
-    other_name = away_name if covering == "home" else home_name
+    sign = "-" if covering == "away" else "+"
+    mkslug = f"asc-{slug}-1h-{'neg' if sign == '-' else 'pos'}-{str(line).replace('.', 'pt')}"
+    long_line = -line if sign == "-" else line
     return {
         "event": {"slug": slug, "startTime": f"{event_date}T20:00:00Z",
                   "closed": False, "period": ""},
         "market": {
             "slug": mkslug, "sportsMarketType": "football_team_first_half_spread",
             "closed": False, "gameStartTime": f"{event_date}T20:00:00Z",
-            "line": -line,
+            "line": long_line,
             "description": (f"This market will settle to Yes if "
-                            f"{covering_name} outscores {other_name} by "
-                            f"more than {line} points in the first half of "
+                            f"{away_name} covers a {sign}{line} point spread "
+                            f"in the first half of "
                             f"the {away_name} vs {home_name} professional "
                             f"football game scheduled for "
                             f"{_iso_to_text_date(event_date)}. If the game "
@@ -758,9 +763,9 @@ def pm_1h_spread_entry(away_abbr="den", home_abbr="kc", away_name="Denver",
                             f"originally scheduled date, the market will "
                             f"settle to the last fair market price."),
             "marketSides": [
-                {"long": True, "description": "-6.50",
+                {"long": True, "description": f"{long_line:+.2f}",
                  "team": {"abbreviation": away_abbr, "name": away_name}},
-                {"long": False, "description": "+6.50",
+                {"long": False, "description": f"{-long_line:+.2f}",
                  "team": {"abbreviation": home_abbr, "name": home_name}},
             ],
         },
@@ -855,8 +860,8 @@ def pm_1h_team_total_entry(away_abbr="den", home_abbr="kc", away_name="Denver",
             "slug": mkslug, "sportsMarketType": "football_team_first_half_total",
             "closed": False, "gameStartTime": f"{event_date}T20:00:00Z",
             "line": line,
-            "description": (f"This market will settle to Yes if "
-                            f"{subject_name} scores over {line} points in "
+            "description": (f"Team 1st Half Point Total settles Over if "
+                            f"{subject_name} scores more than {line} points in "
                             f"the first half of the {away_name} vs "
                             f"{home_name} professional football game "
                             f"scheduled for {_iso_to_text_date(event_date)}. "

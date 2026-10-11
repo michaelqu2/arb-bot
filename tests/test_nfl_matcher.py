@@ -29,7 +29,7 @@ _GOOD_POLY_RAW = {"moneyline": {"description": (
     "football game scheduled for Sep 13, 2026. If the game ends in a "
     "tie, the market will settle to $0.50. If the game is delayed, "
     "postponed, or suspended and not rescheduled to a date within two "
-    "days of the originally scheduled date, the market will settle to "
+    "weeks of the originally scheduled date, the market will settle to "
     "the last fair market price. Outcome sourced from the relevant "
     "governing body.")}}
 
@@ -119,7 +119,7 @@ def make_total(line=57.5, over_ask=0.48, under_ask=0.53):
         "This market will settle to Yes if X and Y combine for over 57.5 "
         "points in the X vs Y professional football game scheduled for "
         "Sep 13, 2026. If the game is delayed, postponed, or suspended "
-        "and not rescheduled to a date within two days of the originally "
+        "and not rescheduled to a date within two weeks of the originally "
         "scheduled date, the market will settle to the last fair market "
         "price.")}}
     k = NormalizedTotal(venue="kalshi", sport="nfl", game_date=date(2026, 9, 13),
@@ -163,11 +163,11 @@ def make_spread(team="panthers", line=16.5, cover_ask=0.62, no_cover_ask=0.42):
         "rules_secondary": _GOOD_KALSHI_RAW["markets"][0]["rules_secondary"],
     }}
     poly_raw = {"market": {"description": (
-        f"This market will settle to Yes if Carolina Panthers wins by "
-        f"more than {line} in the Carolina Panthers vs Chicago Bears "
+        f"This market will settle to Yes if Carolina Panthers covers a "
+        f"-{line} point spread in the Carolina Panthers vs Chicago Bears "
         f"professional football game scheduled for Sep 13, 2026. If the "
         f"game is delayed, postponed, or suspended and not rescheduled "
-        f"to a date within two days of the originally scheduled date, "
+        f"to a date within two weeks of the originally scheduled date, "
         f"the market will settle to the last fair market price.")}}
     k = NormalizedSpread(venue="kalshi", sport="nfl", game_date=date(2026, 9, 13),
                          away="bears", home="panthers", team=team, line=line,
@@ -212,11 +212,11 @@ def make_team_total(team="panthers", line=17.5, yes_ask=0.47, no_ask=0.55):
         "rules_secondary": _GOOD_KALSHI_RAW["markets"][0]["rules_secondary"],
     }}
     poly_raw = {"market": {"description": (
-        f"This market will settle to Yes if Carolina Panthers scores "
-        f"over {line} points in the Chicago Bears vs Carolina Panthers "
+        f"Team Point Total settles Over if Carolina Panthers scores "
+        f"more than {line} points in the full game of the Chicago Bears vs Carolina Panthers "
         f"professional football game scheduled for Sep 13, 2026. If the "
         f"game is delayed, postponed, or suspended and not rescheduled "
-        f"to a date within two days of the originally scheduled date, "
+        f"to a date within two weeks of the originally scheduled date, "
         f"the market will settle to the last fair market price.")}}
     k = NormalizedTeamTotal(venue="kalshi", sport="nfl", game_date=date(2026, 9, 13),
                             away="bears", home="panthers", team=team, line=line,
@@ -250,7 +250,7 @@ def make_overtime(yes_ask=0.12, no_ask=0.90):
         "rules_secondary": _GOOD_KALSHI_RAW["markets"][0]["rules_secondary"],
     }}
     poly_raw = {"market": {"description": (
-        "This market will settle to Yes if overtime is played in the "
+        "This market settles Yes if overtime is played in the "
         "Chicago Bears vs Carolina Panthers professional football game "
         "scheduled for Sep 13, 2026. If the game is delayed, postponed, "
         "or suspended and not rescheduled to a date within two days of "
@@ -313,12 +313,12 @@ def make_1h_winner(outcome="panthers", yes_ask=0.45, no_ask=0.56):
         "rules_secondary": _GOOD_1H_WINNER_SECONDARY,
     }}
     poly_raw = {"market": {"description": (
-        "This market will settle to the winner of the first half in the "
+        "This market will settle to the team that scores more points in the first half of the "
         "Chicago Bears vs Carolina Panthers professional football game "
         "scheduled for Sep 13, 2026. If both teams score the same number "
         "of points in the first half, the market will settle to Tie. If "
         "the game is delayed, postponed, or suspended and not rescheduled "
-        "to a date within two days of the originally scheduled date, the "
+        "to a date within two weeks of the originally scheduled date, the "
         "market will settle to the last fair market price.")}}
     k = NormalizedFirstHalfWinner(
         venue="kalshi", sport="nfl", game_date=date(2026, 9, 13),
@@ -374,12 +374,12 @@ def make_1h_spread(team="panthers", line=6.5, cover_ask=0.49, no_cover_ask=0.54)
         "rules_secondary": "generic disclaimer only",
     }}
     poly_raw = {"market": {"description": (
-        f"This market will settle to Yes if Carolina Panthers outscores "
-        f"Chicago Bears by more than {line} points in the first half of "
+        f"This market will settle to Yes if Carolina Panthers covers a "
+        f"-{line} point spread in the first half of "
         f"the Chicago Bears vs Carolina Panthers professional football "
         f"game scheduled for Sep 13, 2026. If the game is delayed, "
         f"postponed, or suspended and not rescheduled to a date within "
-        f"two days of the originally scheduled date, the market will "
+        f"two weeks of the originally scheduled date, the market will "
         f"settle to the last fair market price.")}}
     k = NormalizedFirstHalfSpread(
         venue="kalshi", sport="nfl", game_date=date(2026, 9, 13),
@@ -425,11 +425,11 @@ def make_1h_team_total(team="panthers", line=10.5, yes_ask=0.50, no_ask=0.53):
         "rules_secondary": "generic disclaimer only",
     }}
     poly_raw = {"market": {"description": (
-        f"This market will settle to Yes if Carolina Panthers scores over "
+        f"Team 1st Half Point Total settles Over if Carolina Panthers scores more than "
         f"{line} points in the first half of the Chicago Bears vs Carolina "
         f"Panthers professional football game scheduled for Sep 13, 2026. "
         f"If the game is delayed, postponed, or suspended and not "
-        f"rescheduled to a date within two days of the originally "
+        f"rescheduled to a date within two weeks of the originally "
         f"scheduled date, the market will settle to the last fair market "
         f"price.")}}
     k = NormalizedFirstHalfTeamTotal(
@@ -471,7 +471,7 @@ def make_1h_total(line=16.5, over_ask=0.48, under_ask=0.55):
         f"the Chicago Bears vs Carolina Panthers professional football "
         f"game scheduled for Sep 13, 2026. If the game is delayed, "
         f"postponed, or suspended and not rescheduled to a date within "
-        f"two days of the originally scheduled date, the market will "
+        f"two weeks of the originally scheduled date, the market will "
         f"settle to the last fair market price.")}}
     k = NormalizedFirstHalfTotal(
         venue="kalshi", sport="nfl", game_date=date(2026, 9, 13),

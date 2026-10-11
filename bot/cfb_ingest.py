@@ -81,6 +81,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import config, kalshi_client, polymarket_client, polymarket_price_filter
+from . import pm_spread_wording
 from .cfb_teams import resolve
 
 try:
@@ -1175,41 +1176,22 @@ def normalize_polymarket_spread(entry: dict) -> tuple:
             f"slug abbreviations {slug_away_abbr}/{slug_home_abbr} disagree "
             f"with market side abbreviations {long_abbr}/{short_abbr}")
 
-    desc = market.get("description") or ""
-    parsed = _parse_polymarket_spread_description(desc)
-    if not parsed:
-        return None, Reject(VENUE_PM, ref,
-                            "description did not match expected spread wording")
-
-    # NOTE: the marketSide's own top-level `description` field is the
-    # SIGNED LINE ("+7.50"/"-7.50") on a spread market, NOT a mascot -
-    # confirmed live 2026-09-12 (unlike the winner market, where that same
-    # field IS the mascot). The mascot lives at team.name (== team.alias).
-    #
-    # SECOND confirmed inconsistency, found the same live run: the
-    # covering team in the description is NOT reliably a mascot either -
-    # some games name it by MASCOT ("Boilermakers"), others by SCHOOL NAME
-    # ("Virginia Tech" for an Old Dominion vs Virginia Tech market), with
-    # no pattern found to predict which. So both are tried: a literal
-    # mascot match against team.name, OR a cfb_teams-resolved match
-    # against the already-resolved slug_away/slug_home school names.
-    long_mascot = ((sides_by_long[True].get("team") or {}).get("name") or "").strip().lower()
-    short_mascot = ((sides_by_long[False].get("team") or {}).get("name") or "").strip().lower()
-    covering_text = parsed["team"].strip()
-    covering_mascot = covering_text.lower()
-    covering_school = resolve(covering_text)
-    if covering_mascot == long_mascot or (covering_school and covering_school == slug_away):
-        cover_is_long = True
-        team = slug_away
-    elif covering_mascot == short_mascot or (covering_school and covering_school == slug_home):
-        cover_is_long = False
-        team = slug_home
-    else:
-        return None, Reject(
-            VENUE_PM, ref,
-            f"description covering team {parsed['team']!r} matches neither "
-            f"physical side by mascot ({long_mascot!r}/{short_mascot!r}) "
-            f"or by school name ({slug_away!r}/{slug_home!r})")
+    # Which team must cover - decoded from the "covers a +/-L point spread"
+    # wording (2026-10-09) AND cross-checked against each physical side's
+    # own signed line; see bot/pm_spread_wording.py. The subject is matched
+    # to the long side either by school name (cfb_teams) or by mascot
+    # (team.name) - the same two conventions the old wording mixed.
+    def _same(subj, side):
+        school = resolve(subj)
+        return bool(school) and school == _pm_side_school(side)
+    info, why = pm_spread_wording.decode(
+        market, "point", same_team=_same,
+        scope=r" in the (?!first|second|third|fourth)")
+    if info is None:
+        return None, Reject(VENUE_PM, ref, why)
+    parsed = {"line": info["line"], "date": info["date"]}
+    cover_is_long = info["cover_is_long"]
+    team = slug_away if cover_is_long else slug_home
 
     line = parsed["line"]
     struct_line = _num(market.get("line"))
