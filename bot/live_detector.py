@@ -86,6 +86,8 @@ from .kalshi_fills import KalshiFillStream
 # config.MAKER_MODE is on and a real risk_manager is given; None otherwise,
 # which makes every maker hook below a no-op.
 _MAKER = None
+# Paper (no-order) maker simulation, config.MAKER_PAPER - see maker.PaperMaker.
+_PAPER_MAKER = None
 
 log = logging.getLogger("live_detector")
 
@@ -3088,6 +3090,13 @@ def _recompute_window(live, combo: dict | None, out, threshold: float,
     open/close pair instead of disappearing into whichever one happens to
     have the single highest peak edge over an entire game.
     """
+    if _PAPER_MAKER is not None:
+        paper_fee_fn = _EXECUTION_FEE_FN.get(type(live))
+        if paper_fee_fn is not None and hasattr(live, "exec_map"):
+            try:
+                _PAPER_MAKER.on_tick(live, paper_fee_fn, now)
+            except Exception:  # noqa: BLE001 - a simulation must never break trading
+                log.exception("paper maker tick failed")
     if _MAKER is not None and risk_manager is not None:
         maker_fee_fn = _EXECUTION_FEE_FN.get(type(live))
         if maker_fee_fn is not None:
@@ -3556,7 +3565,16 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     out_path = out_path or time.strftime("data/live_windows_%Y%m%d.jsonl")
     out = open(out_path, "a", buffering=1)
 
-    global _MAKER
+    global _MAKER, _PAPER_MAKER
+    paper_task = None
+    if config.MAKER_PAPER:
+        _PAPER_MAKER = maker.PaperMaker(time.strftime("data/maker_paper_%Y%m%d.jsonl"))
+
+        async def _paper_summary(pm=_PAPER_MAKER):
+            while True:
+                await asyncio.sleep(300)
+                log.warning("PAPER MAKER %s", pm.summary())
+        paper_task = asyncio.ensure_future(_paper_summary())
     fill_stream = fill_task = backstop_task = release_task = None
     if risk_manager is not None:
         started_at = time.time()
@@ -3736,6 +3754,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
             backstop_task.cancel()
         if release_task is not None:
             release_task.cancel()
+        if paper_task is not None:
+            paper_task.cancel()
         _MAKER = None
         out.close()
 

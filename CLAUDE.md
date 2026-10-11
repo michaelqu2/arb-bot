@@ -4381,3 +4381,14 @@ UNWIND_KALSHI_SLIPPAGE_CENTS and retries up to UNWIND_KALSHI_ATTEMPTS (3)
 times, one more 5c step lower each time, summing partial fills. Pricing
 below the real bid costs nothing extra (an IOC sell fills at the resting
 bid), it only makes the exit near-certain. 1,600 tests.
+Same day, maker fix attempt: `maker.MoveTracker` + `config.MAKER_GUARD`
+(default "both_quiet") - quote only while Kalshi's ask on our side hasn't
+DROPPED and Polymarket's hedge ask hasn't RISEN for MAKER_QUIET_S (5s),
+after watching the game at least that long; missing prices fail closed.
+`maker.PaperMaker` (`config.MAKER_PAPER`, default on, independent of
+MAKER_MODE) simulates three variants side by side - none / kalshi_quiet /
+both_quiet - with NO orders: 0.3s to land and 0.3s to cancel, fill when
+Kalshi's ask reaches the bid (queue ignored -> optimistic fill counts),
+hedge judged 0.3s later; outcomes in data/maker_paper_<date>.jsonl and a
+"PAPER MAKER" log summary every 5 min. Real maker stays OFF until the
+paper adverse rate says otherwise. 1,610 tests.

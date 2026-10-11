@@ -103,9 +103,74 @@ def _blocking_flags(flags) -> list:
     return out
 
 
-def best_quote(live, fee_fn, *, now: float) -> Quote | None:
+class MoveTracker:
+    """Short per-side ask history for every allow-listed live object
+    (2026-10-11 fix). The first live day showed every maker fill was ADVERSE:
+    Kalshi's ask dropped onto the resting bid and Polymarket followed a
+    moment later, so the hedge was already gone. The guard therefore only
+    quotes while the book is NOT moving against the bid: Kalshi's ask on the
+    side we bid hasn't dropped, and (level "both_quiet") Polymarket's ask on
+    the hedge side hasn't risen, for config.MAKER_QUIET_S."""
+
+    def __init__(self, keep_s: float = 60.0):
+        self.keep_s = keep_s
+        self.hist: dict[tuple, list] = {}          # (game, venue, side) -> [(t, ask)]
+        self.first_seen: dict[str, float] = {}
+
+    def observe(self, live, now: float) -> None:
+        gk = live.matched.game_key
+        self.first_seen.setdefault(gk, now)
+        for venue, rec in (("k", live.matched.kalshi), ("p", live.matched.polymarket)):
+            for name, side in rec.sides.items():
+                h = self.hist.setdefault((gk, venue, name), [])
+                if not h or h[-1][1] != side.ask:
+                    h.append((now, side.ask))
+                while len(h) > 1 and h[1][0] < now - self.keep_s:
+                    h.pop(0)
+
+    def _window(self, key, now, secs):
+        h = self.hist.get(key) or []
+        start = None
+        for t, a in h:              # price in force at (now - secs), then every change since
+            if t <= now - secs:
+                start = a
+        vals = [start] if start is not None else []
+        vals += [a for t, a in h if t > now - secs]
+        return vals
+
+    def moved(self, gk, venue, name, now, secs, direction) -> bool:
+        """True if that ask went `direction` ('down'|'up') within `secs`, or
+        if the history can't tell (missing prices) - fail closed."""
+        vals = self._window((gk, venue, name), now, secs)
+        if not vals or any(v is None for v in vals):
+            return True
+        cur = vals[-1]
+        if direction == "down":
+            return max(vals) > cur + 1e-9
+        return min(vals) < cur - 1e-9
+
+    def guard(self, level, live, now: float, secs: float):
+        """A (k_name, p_name) -> allowed predicate for best_quote, or None."""
+        if level in (None, "", "none"):
+            return None
+        gk = live.matched.game_key
+
+        def ok(k_name, p_name):
+            if now - self.first_seen.get(gk, now) < secs:
+                return False                      # not watched long enough yet
+            if self.moved(gk, "k", k_name, now, secs, "down"):
+                return False
+            if level == "both_quiet" and self.moved(gk, "p", p_name, now, secs, "up"):
+                return False
+            return True
+        return ok
+
+
+def best_quote(live, fee_fn, *, now: float, guard=None) -> Quote | None:
     """The best resting Kalshi bid for this live object right now, or None.
-    Pure - reads the live object's WebSocket-fed sides and exec_map only."""
+    Pure - reads the live object's WebSocket-fed sides and exec_map only.
+    `guard(k_name, p_name)`, if given, must return True for a side to be
+    quoted (see MoveTracker)."""
     exec_map = getattr(live, "exec_map", None)
     if not exec_map or _blocking_flags(live.matched.flags):
         return None
@@ -120,6 +185,8 @@ def best_quote(live, fee_fn, *, now: float) -> Quote | None:
         p_ask, p_size = p_sides[p_name].ask, p_sides[p_name].ask_size
         k_ask = k_sides[k_name].ask
         if p_ask is None or not p_size or k_ask is None:
+            continue
+        if guard is not None and not guard(k_name, p_name):
             continue
         p_limit = min(0.99, p_ask + slip)
         bid = None
@@ -162,6 +229,7 @@ class MakerManager:
         self.pending_fills: dict[str, list] = {}     # fills for not-yet-known order ids
         self.live_by_game: dict[str, object] = {}
         self.fatal: BaseException | None = None
+        self.tracker = MoveTracker()
 
     # ---------- event-loop side (must stay cheap / non-blocking) ----------
 
@@ -183,7 +251,9 @@ class MakerManager:
                 return
             self.live_by_game[gk] = live
             existing = self.by_game.get(gk)
-        q = best_quote(live, fee_fn, now=now)
+        self.tracker.observe(live, now)
+        q = best_quote(live, fee_fn, now=now,
+                       guard=self.tracker.guard(config.MAKER_GUARD, live, now, config.MAKER_QUIET_S))
         if existing is not None:
             if (existing.closing and existing.order_id is not None and existing.filled == 0
                     and now - existing.placed_at > config.MAKER_ORDER_TTL_S + 15):
@@ -449,3 +519,133 @@ class MakerManager:
         if n:
             log.warning("canceled %d leftover maker order(s) from a previous run", n)
         return n
+
+
+def _p_max(bid: float, fee_fn) -> float | None:
+    """Highest Polymarket hedge price whose locked result is no worse than
+    -MAKER_MAX_HEDGE_LOSS_CENTS per pair (same bound as the real hedge)."""
+    for c in range(99, 0, -1):
+        pp = c / 100.0
+        if 1.0 - bid - pp - fee_fn(bid, pp) >= -config.MAKER_MAX_HEDGE_LOSS_CENTS / 100.0 - 1e-9:
+            return pp
+    return None
+
+
+class PaperMaker:
+    """Maker mode with NO real orders (2026-10-11): runs several guard
+    variants side by side on the live feed and records what WOULD have
+    happened, so a guard can be judged on live games before risking money.
+
+    Fill model, per variant per game: a virtual bid becomes live
+    MAKER_PAPER_LATENCY_S after it is "placed" (an order takes ~300ms to
+    land), and stays fillable for the same latency after a cancel. It fills
+    on the first tick where Kalshi's ask on that side is at or below the
+    bid (with a real resting bid there, the ask could not go lower without
+    hitting it). Queue position is ignored, so fills are OPTIMISTIC in
+    number - the point is the adverse rate. MAKER_PAPER_LATENCY_S after a
+    fill, the hedge is checked against Polymarket's ask then: within
+    MAKER_MAX_HEDGE_LOSS_CENTS -> "hedged" (pnl = locked edge), else
+    "adverse" with a mark-to-market estimate: (1 - Polymarket hedge ask)
+    is Polymarket's price for the side we hold, minus 2c to get out.
+    """
+
+    VARIANTS = ("none", "kalshi_quiet", "both_quiet")
+
+    def __init__(self, out_path: str | None, *, variants=VARIANTS):
+        self.out = open(out_path, "a", buffering=1) if out_path else None
+        self.variants = variants
+        self.tracker = MoveTracker()
+        self.state: dict[tuple, dict] = {}       # (variant, game) -> state
+        self.stats = {v: {"quotes": 0, "fills": 0, "hedged": 0, "adverse": 0, "pnl": 0.0}
+                      for v in variants}
+        self.records: list[dict] = []
+
+    def _write(self, rec: dict) -> None:
+        import json
+        self.records.append(rec)
+        if self.out is not None:
+            self.out.write(json.dumps(rec) + "\n")
+
+    def _settle(self, v, st, live, fee_fn, now):
+        f = st["fill"]
+        q = f["q"]
+        p_now = live.matched.polymarket.sides[q.poly_name].ask
+        p_max = _p_max(q.price, fee_fn)
+        rec = {"t": now, "variant": v, "game_key": live.matched.game_key,
+               "kalshi_side": q.kalshi_name, "bid": q.price, "count": q.count,
+               "poly_ask_at_quote": q.poly_ask, "poly_ask_at_hedge": p_now, "p_max": p_max,
+               "fill_after_place_s": round(f["at"] - f["placed_at"], 3)}
+        if p_now is not None and p_max is not None and p_now <= p_max + 1e-9:
+            pnl = q.count * (1.0 - q.price - p_now - fee_fn(q.price, p_now))
+            rec.update(outcome="hedged", pnl=round(pnl, 4))
+            self.stats[v]["hedged"] += 1
+        else:
+            held = (1.0 - p_now) if p_now is not None else q.price
+            pnl = q.count * (held - 0.02 - q.price)
+            rec.update(outcome="adverse", pnl=round(pnl, 4))
+            self.stats[v]["adverse"] += 1
+        self.stats[v]["pnl"] += pnl
+        self._write(rec)
+        st["fill"] = None
+        st["cool"] = now + 30.0
+
+    def on_tick(self, live, fee_fn, now: float) -> None:
+        self.tracker.observe(live, now)
+        lat = config.MAKER_PAPER_LATENCY_S
+        gk = live.matched.game_key
+        k_sides = live.matched.kalshi.sides
+        for v in self.variants:
+            st = self.state.setdefault((v, gk), {"order": None, "fill": None,
+                                                 "cool": 0.0, "last": -1e18})
+            if st["fill"] is not None:
+                if now >= st["fill"]["at"] + lat:
+                    self._settle(v, st, live, fee_fn, now)
+                continue
+            guard = self.tracker.guard(v, live, now, config.MAKER_QUIET_S)
+            o = st["order"]
+            if o is not None:
+                q = o["q"]
+                k_ask = k_sides[q.kalshi_name].ask
+                # The ask seen at the previous tick was in force until now:
+                # if that span overlaps the order's live window and that ask
+                # was at/below the bid, it filled when it landed (or at the
+                # previous tick) - not only at tick instants.
+                prev_t, prev_ask = o["seen"]
+                fill_at = None
+                if (prev_ask is not None and prev_ask <= q.price + 1e-9
+                        and max(prev_t, o["live_from"]) <= min(now, o["dead_after"])):
+                    fill_at = max(prev_t, o["live_from"])
+                elif (o["live_from"] <= now <= o["dead_after"] and k_ask is not None
+                        and k_ask <= q.price + 1e-9):
+                    fill_at = now
+                o["seen"] = (now, k_ask)
+                if fill_at is not None:
+                    st["fill"] = {"at": fill_at, "q": q, "placed_at": o["placed_at"]}
+                    st["order"] = None
+                    self.stats[v]["fills"] += 1
+                    if now >= fill_at + lat:
+                        self._settle(v, st, live, fee_fn, now)
+                    continue
+                if now > o["dead_after"]:
+                    st["order"] = None
+                elif o["dead_after"] == float("inf"):
+                    want = best_quote(live, fee_fn, now=now, guard=guard)
+                    if (want is None or want.price != q.price or want.kalshi_name != q.kalshi_name
+                            or now - o["placed_at"] > config.MAKER_ORDER_TTL_S):
+                        o["dead_after"] = now + lat          # cancel in flight
+                continue
+            if now < st["cool"] or now - st["last"] < config.MAKER_REQUOTE_MIN_S:
+                continue
+            q = best_quote(live, fee_fn, now=now, guard=guard)
+            if q is None:
+                continue
+            st["order"] = {"q": q, "placed_at": now, "live_from": now + lat,
+                           "dead_after": float("inf"),
+                           "seen": (now, k_sides[q.kalshi_name].ask)}
+            st["last"] = now
+            self.stats[v]["quotes"] += 1
+
+    def summary(self) -> str:
+        return " | ".join(
+            f"{v}: quotes {s['quotes']} fills {s['fills']} hedged {s['hedged']} "
+            f"adverse {s['adverse']} pnl ${s['pnl']:+.2f}" for v, s in self.stats.items())

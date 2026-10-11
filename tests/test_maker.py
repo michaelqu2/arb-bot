@@ -48,6 +48,9 @@ def _cfg(monkeypatch):
     monkeypatch.setattr(config, "MAKER_REQUOTE_MIN_S", 3)
     monkeypatch.setattr(config, "MAKER_MAX_HEDGE_LOSS_CENTS", 1)
     monkeypatch.setattr(config, "MAX_TRADE_SIZE_DOLLARS", 10.0)
+    monkeypatch.setattr(config, "MAKER_GUARD", "none")   # guard has its own tests below
+    monkeypatch.setattr(config, "MAKER_QUIET_S", 5)
+    monkeypatch.setattr(config, "MAKER_PAPER_LATENCY_S", 0.3)
     monkeypatch.setattr(maker.db, "has_arb_fill_attempt", lambda k: False)
     monkeypatch.setattr(maker.db, "record_arb_fill_attempt", lambda *a, **k: 7)
     monkeypatch.setattr(executor.db, "resolve_arb_fill_attempt", lambda *a, **k: None)
@@ -387,3 +390,118 @@ def test_reconcile_ignores_orders_with_no_new_fill_and_unreadable_records(monkey
     monkeypatch.setattr(executor, "_get_kalshi_order",
                         lambda oid: {"order_id": oid, "fill_count_fp": "0.00"})
     assert m.reconcile() == 0 and pm_calls == []
+
+
+# ---------------- adverse-move guard (2026-10-11) ----------------
+
+def _set(live, venue, name, ask):
+    rec = live.matched.kalshi if venue == "k" else live.matched.polymarket
+    rec.sides[name].ask = ask
+
+
+def test_guard_blocks_until_the_book_has_been_watched_long_enough():
+    live, tr = _live(), maker.MoveTracker()
+    tr.observe(live, 100.0)
+    assert maker.best_quote(live, FEE, now=102, guard=tr.guard("both_quiet", live, 102, 5)) is None
+    tr.observe(live, 106.0)
+    assert maker.best_quote(live, FEE, now=106, guard=tr.guard("both_quiet", live, 106, 5)) is not None
+
+
+def test_guard_blocks_right_after_kalshi_ask_drops_on_our_side():
+    live, tr = _live(k_away=0.45), maker.MoveTracker()
+    tr.observe(live, 100.0)
+    _set(live, "k", "SD", 0.42)          # Kalshi SD ask just dropped toward our bid
+    tr.observe(live, 108.0)
+    g = tr.guard("kalshi_quiet", live, 110.0, 5)
+    assert maker.best_quote(live, FEE, now=110, guard=g) is None
+    assert maker.best_quote(live, FEE, now=110, guard=None) is not None   # unguarded would quote
+    g = tr.guard("kalshi_quiet", live, 114.0, 5)                          # quiet again 6s later
+    assert maker.best_quote(live, FEE, now=114, guard=g) is not None
+
+
+def test_a_rising_kalshi_ask_does_not_block():
+    live, tr = _live(k_away=0.40), maker.MoveTracker()
+    tr.observe(live, 100.0)
+    _set(live, "k", "SD", 0.42)
+    tr.observe(live, 109.0)
+    assert maker.best_quote(live, FEE, now=110, guard=tr.guard("kalshi_quiet", live, 110, 5))
+
+
+def test_both_quiet_also_blocks_when_the_polymarket_hedge_just_got_dearer():
+    live, tr = _live(p_home=0.51), maker.MoveTracker()
+    tr.observe(live, 100.0)
+    _set(live, "p", "SF", 0.53)          # hedge side rising on Polymarket
+    tr.observe(live, 108.0)
+    assert maker.best_quote(live, FEE, now=110, guard=tr.guard("kalshi_quiet", live, 110, 5))
+    assert maker.best_quote(live, FEE, now=110, guard=tr.guard("both_quiet", live, 110, 5)) is None
+
+
+def test_guard_fails_closed_on_a_missing_price_in_the_window():
+    live, tr = _live(), maker.MoveTracker()
+    _set(live, "k", "SD", None)
+    tr.observe(live, 100.0)
+    _set(live, "k", "SD", 0.42)
+    tr.observe(live, 103.0)
+    assert maker.best_quote(live, FEE, now=104, guard=tr.guard("kalshi_quiet", live, 104, 5)) is None
+
+
+def test_real_manager_applies_the_configured_guard(monkeypatch):
+    m, placed, _ = _manager(monkeypatch)
+    monkeypatch.setattr(config, "MAKER_GUARD", "both_quiet")
+    live = _live()
+    m.on_tick(live, FEE, now=100.0)      # first sight: not watched long enough
+    assert not placed
+    m.on_tick(live, FEE, now=106.0)
+    assert placed
+
+
+# ---------------- paper maker ----------------
+
+def _paper():
+    return maker.PaperMaker(None, variants=("none", "both_quiet"))
+
+
+def test_paper_fill_then_hedge_available_is_hedged_with_positive_pnl():
+    pm, live = _paper(), _live()
+    pm.on_tick(live, FEE, 100.0)                  # "none" quotes at once
+    bid = pm.state[("none", live.matched.game_key)]["order"]["q"].price
+    _set(live, "k", "SD", bid)
+    pm.on_tick(live, FEE, 100.1)                  # before the order has landed: no fill
+    assert pm.stats["none"]["fills"] == 0
+    pm.on_tick(live, FEE, 100.5)                  # landed, ask at our bid -> fill
+    assert pm.stats["none"]["fills"] == 1
+    pm.on_tick(live, FEE, 100.9)                  # 0.3s later, hedge still at 0.53
+    r = pm.records[-1]
+    assert r["outcome"] == "hedged" and r["pnl"] > 0
+
+
+def test_paper_adverse_when_polymarket_moves_before_the_hedge():
+    pm, live = _paper(), _live()
+    pm.on_tick(live, FEE, 100.0)
+    bid = pm.state[("none", live.matched.game_key)]["order"]["q"].price
+    _set(live, "k", "SD", bid - 0.03)             # Kalshi gaps through us
+    pm.on_tick(live, FEE, 100.5)
+    _set(live, "p", "SF", 0.62)                   # Polymarket follows
+    pm.on_tick(live, FEE, 100.9)
+    r = [x for x in pm.records if x["variant"] == "none"][-1]
+    assert r["outcome"] == "adverse" and r["pnl"] < 0
+
+
+def test_paper_guard_variant_skips_the_move_the_unguarded_one_gets_hit_by():
+    pm, live = _paper(), _live(k_away=0.46)
+    for t in (100.0, 106.0):                      # watched, quiet, but no quote yet (gap > 2c)
+        pm.on_tick(live, FEE, t)
+    _set(live, "k", "SD", 0.42)                   # Kalshi drops into quoting range
+    pm.on_tick(live, FEE, 107.0)
+    assert pm.stats["none"]["quotes"] == 1
+    assert pm.stats["both_quiet"]["quotes"] == 0  # guard: Kalshi just dropped
+
+
+def test_paper_cancel_stays_fillable_for_the_latency():
+    pm, live = _paper(), _live()
+    pm.on_tick(live, FEE, 100.0)
+    _set(live, "p", "SF", 0.60)                   # quote no longer wanted -> cancel in flight
+    pm.on_tick(live, FEE, 101.0)
+    _set(live, "k", "SD", 0.30)                   # hit before the cancel lands
+    pm.on_tick(live, FEE, 101.2)
+    assert pm.stats["none"]["fills"] == 1

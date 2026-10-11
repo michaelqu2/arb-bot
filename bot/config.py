@@ -373,6 +373,15 @@ MAKER_MAX_GAP_CENTS = int(os.environ.get("MAKER_MAX_GAP_CENTS", "2"))  # bid <= 
 MAKER_ORDER_TTL_S = float(os.environ.get("MAKER_ORDER_TTL_S", "30"))   # re-quote/expire after
 MAKER_REQUOTE_MIN_S = float(os.environ.get("MAKER_REQUOTE_MIN_S", "3"))  # per game, between placements
 MAKER_MAX_HEDGE_LOSS_CENTS = int(os.environ.get("MAKER_MAX_HEDGE_LOSS_CENTS", "1"))
+# Adverse-move guard (2026-10-11, after 3/3 live maker fills were adverse):
+# only quote while Kalshi's ask on our side hasn't dropped ("kalshi_quiet")
+# and also Polymarket's hedge ask hasn't risen ("both_quiet") for
+# MAKER_QUIET_S seconds. "none" = the original, unguarded behavior.
+MAKER_GUARD = os.environ.get("MAKER_GUARD", "both_quiet")
+MAKER_QUIET_S = float(os.environ.get("MAKER_QUIET_S", "5"))
+# Paper maker: simulate every guard variant on live data, no orders.
+MAKER_PAPER = os.environ.get("MAKER_PAPER", "1") == "1"
+MAKER_PAPER_LATENCY_S = float(os.environ.get("MAKER_PAPER_LATENCY_S", "0.3"))
 
 # --- Ingestion ---
 # Ignore games whose first pitch is more than this many days in the future.
