@@ -112,18 +112,32 @@ class MoveTracker:
     side we bid hasn't dropped, and (level "both_quiet") Polymarket's ask on
     the hedge side hasn't risen, for config.MAKER_QUIET_S."""
 
-    def __init__(self, keep_s: float = 60.0):
+    def __init__(self, keep_s: float = 60.0, game_state=None):
         self.keep_s = keep_s
         self.hist: dict[tuple, list] = {}          # (game, venue, side) -> [(t, ask)]
         self.first_seen: dict[str, float] = {}
+        self.group_jump: dict[str, float] = {}     # real game -> last >= 2c move, any market
+        self.game_state = game_state               # bot.game_state.GameStatePoller or None
+
+    @staticmethod
+    def group_of(game_key: str) -> str:
+        """The REAL game a market belongs to: 'nfltotal|2026-10-11|a@b|44.5'
+        and 'nflspread|2026-10-11|a@b|b+3.5' -> '2026-10-11|a@b'."""
+        parts = game_key.split("|")
+        return "|".join(parts[1:3]) if len(parts) >= 3 else game_key
 
     def observe(self, live, now: float) -> None:
         gk = live.matched.game_key
+        grp = self.group_of(gk)
         self.first_seen.setdefault(gk, now)
         for venue, rec in (("k", live.matched.kalshi), ("p", live.matched.polymarket)):
             for name, side in rec.sides.items():
                 h = self.hist.setdefault((gk, venue, name), [])
                 if not h or h[-1][1] != side.ask:
+                    prev = h[-1][1] if h else None
+                    if (prev is not None and side.ask is not None
+                            and abs(side.ask - prev) >= config.MAKER_GAME_JUMP_CENTS / 100.0 - 1e-9):
+                        self.group_jump[grp] = now
                     h.append((now, side.ask))
                 while len(h) > 1 and h[1][0] < now - self.keep_s:
                     h.pop(0)
@@ -150,17 +164,32 @@ class MoveTracker:
         return min(vals) < cur - 1e-9
 
     def guard(self, level, live, now: float, secs: float):
-        """A (k_name, p_name) -> allowed predicate for best_quote, or None."""
+        """A (k_name, p_name) -> allowed predicate for best_quote, or None.
+        Levels, each including the ones before it:
+          kalshi_quiet - Kalshi ask on our side hasn't dropped for `secs`
+          both_quiet   - + Polymarket hedge ask hasn't risen for `secs`
+          game_calm    - + no market of the same REAL game moved >=
+                         MAKER_GAME_JUMP_CENTS for MAKER_GAME_CALM_S
+          break_only   - both_quiet + the game is in a break in play
+                         (bot.game_state); unknown state = not a break"""
         if level in (None, "", "none"):
             return None
         gk = live.matched.game_key
+        grp = self.group_of(gk)
+        if level == "break_only":
+            gs = self.game_state
+            if gs is None or not gs.in_break(getattr(live, "pm_slug", None)):
+                return lambda k_name, p_name: False
+        if level == "game_calm" and \
+                now - self.group_jump.get(grp, -1e18) < config.MAKER_GAME_CALM_S:
+            return lambda k_name, p_name: False
 
         def ok(k_name, p_name):
             if now - self.first_seen.get(gk, now) < secs:
                 return False                      # not watched long enough yet
             if self.moved(gk, "k", k_name, now, secs, "down"):
                 return False
-            if level == "both_quiet" and self.moved(gk, "p", p_name, now, secs, "up"):
+            if level != "kalshi_quiet" and self.moved(gk, "p", p_name, now, secs, "up"):
                 return False
             return True
         return ok
@@ -549,12 +578,12 @@ class PaperMaker:
     is Polymarket's price for the side we hold, minus 2c to get out.
     """
 
-    VARIANTS = ("none", "kalshi_quiet", "both_quiet")
+    VARIANTS = ("none", "kalshi_quiet", "both_quiet", "game_calm", "break_only")
 
-    def __init__(self, out_path: str | None, *, variants=VARIANTS):
+    def __init__(self, out_path: str | None, *, variants=VARIANTS, game_state=None):
         self.out = open(out_path, "a", buffering=1) if out_path else None
         self.variants = variants
-        self.tracker = MoveTracker()
+        self.tracker = MoveTracker(game_state=game_state)
         self.state: dict[tuple, dict] = {}       # (variant, game) -> state
         self.stats = {v: {"quotes": 0, "fills": 0, "hedged": 0, "adverse": 0, "pnl": 0.0}
                       for v in variants}

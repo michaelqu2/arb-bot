@@ -4392,3 +4392,18 @@ Kalshi's ask reaches the bid (queue ignored -> optimistic fill counts),
 hedge judged 0.3s later; outcomes in data/maker_paper_<date>.jsonl and a
 "PAPER MAKER" log summary every 5 min. Real maker stays OFF until the
 paper adverse rate says otherwise. 1,610 tests.
+Same day, two more paper variants. First paper results (~25 min of live
+NFL): every simulated fill (2) was adverse, at the instant a score moved
+the game - the history-based guard can't see a score coming. Added:
+`game_calm` (no market of the same REAL game - `MoveTracker.group_of`,
+e.g. '2026-10-11|a@b' - moved >= MAKER_GAME_JUMP_CENTS (2) within
+MAKER_GAME_CALM_S (10s)) and `break_only` (quote only while
+`bot/game_state.py` says the game is in a break: halftime / "End Qn" /
+MLB "Mid/End <inning>"; anything else or a state older than 90s = in
+play, no quote). `GameStatePoller` polls each sport's Polymarket events
+list (period/live) every 30s through `_events_list` (shared rate-limit
+breaker) and logs every distinct period string to
+data/game_periods_<date>.jsonl - the real wording isn't documented, so
+the break regex must be checked against what shows up. Also found:
+SportsGameOdds key is INACTIVE ("Inactive API key", 403) - the Pro trial
+ended, so the +EV pipeline has no sharp data. 1,630 tests.

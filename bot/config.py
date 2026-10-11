@@ -379,6 +379,10 @@ MAKER_MAX_HEDGE_LOSS_CENTS = int(os.environ.get("MAKER_MAX_HEDGE_LOSS_CENTS", "1
 # MAKER_QUIET_S seconds. "none" = the original, unguarded behavior.
 MAKER_GUARD = os.environ.get("MAKER_GUARD", "both_quiet")
 MAKER_QUIET_S = float(os.environ.get("MAKER_QUIET_S", "5"))
+# "game_calm": no market of the same real game moved >= this many cents ...
+MAKER_GAME_JUMP_CENTS = int(os.environ.get("MAKER_GAME_JUMP_CENTS", "2"))
+# ... within this many seconds.
+MAKER_GAME_CALM_S = float(os.environ.get("MAKER_GAME_CALM_S", "10"))
 # Paper maker: simulate every guard variant on live data, no orders.
 MAKER_PAPER = os.environ.get("MAKER_PAPER", "1") == "1"
 MAKER_PAPER_LATENCY_S = float(os.environ.get("MAKER_PAPER_LATENCY_S", "0.3"))

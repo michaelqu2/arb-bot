@@ -3567,8 +3567,24 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
 
     global _MAKER, _PAPER_MAKER
     paper_task = None
+    game_state_task = None
+    gstate = None
+    if config.MAKER_PAPER or config.MAKER_MODE:
+        from . import game_state as _gs
+        gstate = _gs.GameStatePoller(time.strftime("data/game_periods_%Y%m%d.jsonl"))
+
+        async def _poll_game_state(g=gstate):
+            loop = asyncio.get_running_loop()
+            while True:
+                try:
+                    await loop.run_in_executor(None, g.poll_once)
+                except Exception:  # noqa: BLE001 - keep polling
+                    log.exception("game state poll failed")
+                await asyncio.sleep(_gs.POLL_S)
+        game_state_task = asyncio.ensure_future(_poll_game_state())
     if config.MAKER_PAPER:
-        _PAPER_MAKER = maker.PaperMaker(time.strftime("data/maker_paper_%Y%m%d.jsonl"))
+        _PAPER_MAKER = maker.PaperMaker(time.strftime("data/maker_paper_%Y%m%d.jsonl"),
+                                        game_state=gstate)
 
         async def _paper_summary(pm=_PAPER_MAKER):
             while True:
@@ -3592,6 +3608,7 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
         release_task = asyncio.ensure_future(_release_positions())
     if config.MAKER_MODE and risk_manager is not None:
         _MAKER = maker.MakerManager(risk_manager)
+        _MAKER.tracker.game_state = gstate
         await asyncio.get_running_loop().run_in_executor(None, _MAKER.cancel_leftovers)
         fill_stream = KalshiFillStream(_MAKER.on_fill)
         fill_task = asyncio.ensure_future(fill_stream.run())
@@ -3756,6 +3773,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
             release_task.cancel()
         if paper_task is not None:
             paper_task.cancel()
+        if game_state_task is not None:
+            game_state_task.cancel()
         _MAKER = None
         out.close()
 
