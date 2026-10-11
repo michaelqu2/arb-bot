@@ -192,8 +192,19 @@ SPORT = "tennis"
 # --------------------------------------------------------------------------
 
 TOURS: dict[str, dict] = {
+    # extra_match_series (2026-10-11, Michael: "add atp market"): Kalshi lists
+    # ATP Challenger match winners as their OWN series (KXATPCHALLENGERMATCH,
+    # 134 open markets at add time) with rules text word-for-word identical
+    # to KXATPMATCH (same "after a ball has been played" / fair-price
+    # template, same fee_multiplier 1) - while Polymarket US lists those same
+    # matches inside its main ATP series (16): 128 of 133 Kalshi Challenger
+    # players were present there. So they flow through the identical
+    # match-winner normalize/match path; only the Kalshi series list grows.
+    # Like main-tour match winner, these inherit the retirement-settlement
+    # mismatch (bot/tennis_resolution.py) and stay monitor-only.
     "atp": dict(label="ATP", kalshi_prefix="KXATP",
-               pm_series_id=config.POLYMARKET_US_TENNIS_ATP_SERIES_ID),
+               pm_series_id=config.POLYMARKET_US_TENNIS_ATP_SERIES_ID,
+               extra_match_series=("KXATPCHALLENGERMATCH",)),
     "wta": dict(label="WTA", kalshi_prefix="KXWTA",
                pm_series_id=config.POLYMARKET_US_TENNIS_WTA_SERIES_ID),
 }
@@ -593,6 +604,9 @@ def ingest_matches(tour: str, kalshi_markets: list | None = None,
     if kalshi_markets is None:
         kalshi_markets = kalshi_client.list_markets(
             series_ticker=_kalshi_series(tour, "match"), status="open")
+        for extra in TOURS[tour].get("extra_match_series", ()):
+            kalshi_markets = kalshi_markets + kalshi_client.list_markets(
+                series_ticker=extra, status="open")
     if polymarket_matches is None:
         polymarket_matches = polymarket_client.list_tennis_matches(
             TOURS[tour]["pm_series_id"], max_days_ahead)

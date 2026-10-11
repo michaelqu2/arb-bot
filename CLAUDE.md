@@ -4213,3 +4213,29 @@ the encoding and that it's accepted without an existing position. The NO
 *sell-back* path (reduce_only buy-yes against a real NO holding) has NOT
 been exercised live - it only runs after a partial Polymarket fill.
 1,548 tests. live_detector restarted 21:58.
+
+## ATP Challenger added; tennis match winner now trades — 2026-10-11
+
+Michael: "add atp market". Of Kalshi's ATP series with open markets, the
+only head-to-head one not covered was **KXATPCHALLENGERMATCH** (134 open)
+- the rest are props/futures (exact score, doubles, rankings, tournament
+winner) and stay out of scope. Kalshi's Challenger rules text is word-for-
+word KXATPMATCH's, same fee_multiplier 1; Polymarket US lists these matches
+inside its MAIN ATP series 16 (128 of 133 Kalshi Challenger players
+present; series 156 "ATP Challenger Qualifiers" was empty). So
+`tennis_ingest.TOURS["atp"]["extra_match_series"]` adds it to the same
+match-winner path - nothing else changed. Live: 67 Kalshi Challenger
+records, 62 cross-venue matches, 0 rejects; all 62 pairs' raw full names
+identical on both venues (Spanish/Portuguese double surnames make Kalshi's
+ticker codes look mismatched - e.g. ...RODCUE for "Agustin Eduardo Cuellar
+Lorberg" vs "Lorenzo Joaquin Rodriguez" - but the names agree). Tennis
+match-winner objects 13-24 -> 69.
+
+**Tennis match winner (ATP, ATP Challenger, WTA) now places real orders**
+- Michael explicitly chose "Allow trading match winners" after being told
+the retirement-settlement mismatch (PM: opponent wins; Kalshi: discretionary
+fair price) can turn a trade into a loss of most of its stake. This
+REVERSES the earlier "monitor-only indefinitely" stance above; the
+mismatch is now accepted tail risk like the MLB/NFL postponement-window
+difference. `LiveTennisMatch` is in `_EXECUTION_FEE_FN` (tennis fees).
+1,550 tests. Both bots restarted ~01:45-01:49.

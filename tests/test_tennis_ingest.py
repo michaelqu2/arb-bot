@@ -438,3 +438,26 @@ def test_polymarket_set_winner_rejects_wrong_set_number_in_description():
     sw, reject = ti.normalize_polymarket_set_winner("atp", entry)
     assert sw is None
     assert "!=" in reject.reason
+
+
+# --- 2026-10-11: ATP Challenger match winners (KXATPCHALLENGERMATCH) ---
+
+def test_atp_match_ingest_also_reads_the_challenger_series(monkeypatch):
+    asked = []
+    monkeypatch.setattr(ti.kalshi_client, "list_markets",
+                        lambda series_ticker, status=None: asked.append(series_ticker) or [])
+    monkeypatch.setattr(ti.polymarket_client, "list_tennis_matches", lambda *a, **k: [])
+    ti.ingest_matches("atp")
+    assert asked == ["KXATPMATCH", "KXATPCHALLENGERMATCH"]
+    asked.clear()
+    ti.ingest_matches("wta")
+    assert asked == ["KXWTAMATCH"]
+
+
+def test_challenger_rules_text_parses_like_main_tour():
+    rules = ("If Leonardo Suarez wins the Suarez vs Huertas Del Pino Cordova "
+             "professional tennis match in the 2026 ATP Challenger Santa Cruz 2 "
+             "Qualification Round 1 after a ball has been played, then the "
+             "market resolves to Yes.")
+    m = ti._KALSHI_MATCH_RE.search(rules)
+    assert m and m.group("player") == "Leonardo Suarez"

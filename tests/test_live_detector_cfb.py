@@ -234,9 +234,9 @@ def test_build_live_cfb_overtimes_wraps_each_matched_overtime():
 # orders. The allow-list is the safety boundary - pin it exactly. ---
 
 def test_execution_allow_list_and_each_familys_fee_formula():
-    """Pinned exactly (2026-10-10 expansion): every family except tennis
-    match winner (retirement-settlement mismatch, monitor-only), each with
-    ITS sport's fee formula - a wrong fee formula would mis-price the
+    """Pinned exactly: every family (tennis match winner added 2026-10-11 at
+    Michael's explicit choice, retirement mismatch accepted), each with ITS
+    sport's fee formula - a wrong fee formula would mis-price the
     pre-trade edge check."""
     from bot import live_detector as ld, arb_scanner as a
     mlb = {ld.LiveGame, ld.LiveTotal, ld.LiveSpread, ld.LiveF5Winner,
@@ -247,11 +247,11 @@ def test_execution_allow_list_and_each_familys_fee_formula():
            ld.LiveNflOvertime, ld.LiveNflFirstHalfWinner, ld.LiveNflFirstHalfSpread,
            ld.LiveNflFirstHalfTotal, ld.LiveNflFirstHalfTeamTotal,
            ld.LivePeriodWinner, ld.LivePeriodSpread, ld.LivePeriodTotal}
-    tennis = {ld.LiveTennisTotal, ld.LiveTennisSpread, ld.LiveTennisSetWinner}
+    tennis = {ld.LiveTennisMatch, ld.LiveTennisTotal, ld.LiveTennisSpread,
+              ld.LiveTennisSetWinner}
     expected = {**{c: a.compute_mlb_fees for c in mlb}, **{c: a.compute_cfb_fees for c in cfb},
                 **{c: a.compute_nfl_fees for c in nfl}, **{c: a.compute_tennis_fees for c in tennis}}
     assert ld._EXECUTION_FEE_FN == expected
-    assert ld.LiveTennisMatch not in ld._EXECUTION_FEE_FN
 
 
 def test_non_allow_listed_family_is_refused_even_with_a_risk_manager(monkeypatch):

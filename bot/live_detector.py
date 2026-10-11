@@ -2148,9 +2148,13 @@ _EXECUTION_FEE_FN = {
 # Expanded 2026-10-10 (Michael: "expand to more markets that is currently
 # running"): every family whose order mapping can be DERIVED from its own
 # streaming code (derive_exec_map below) may trade, with its sport's fees.
-# Deliberately excluded: LiveTennisMatch - Polymarket US settles a mid-match
-# retirement as a win for the opponent, Kalshi at a discretionary fair price
-# (bot/tennis_resolution.py) - not the same bet, monitor-only indefinitely.
+# LiveTennisMatch (ATP main tour + ATP Challenger + WTA match winner) was
+# excluded at first: Polymarket US settles a mid-match retirement as a win
+# for the opponent, Kalshi at a discretionary fair price (bot/tennis_
+# resolution.py), so a retirement can turn the "locked" arb into a loss on
+# one side. 2026-10-11 Michael explicitly chose "Allow trading match
+# winners" - accepted as tail risk, like the MLB/NFL postponement-window
+# difference - after being told it can lose most of that trade's stake.
 for _cls in (LiveTotal, LiveSpread, LiveF5Winner, LiveF5Total, LiveF5Spread):
     _EXECUTION_FEE_FN[_cls] = arb_scanner.compute_mlb_fees
 for _cls in (LiveCfbTotal, LiveCfbSpread, LiveCfbTeamTotal, LiveCfbOvertime):
@@ -2160,7 +2164,7 @@ for _cls in (LiveNflGame, LiveNflTotal, LiveNflSpread, LiveNflTeamTotal, LiveNfl
              LiveNflFirstHalfTeamTotal, LivePeriodWinner, LivePeriodSpread,
              LivePeriodTotal):
     _EXECUTION_FEE_FN[_cls] = arb_scanner.compute_nfl_fees
-for _cls in (LiveTennisTotal, LiveTennisSpread, LiveTennisSetWinner):
+for _cls in (LiveTennisMatch, LiveTennisTotal, LiveTennisSpread, LiveTennisSetWinner):
     _EXECUTION_FEE_FN[_cls] = arb_scanner.compute_tennis_fees
 
 
