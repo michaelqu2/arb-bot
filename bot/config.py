@@ -361,6 +361,19 @@ ARB_MAX_ATTEMPTS_PER_GAME = int(os.environ.get("ARB_MAX_ATTEMPTS_PER_GAME", "10"
 # price - a limit is a cap, not a target.
 ARB_MAX_SLIPPAGE_CENTS = int(os.environ.get("ARB_MAX_SLIPPAGE_CENTS", "2"))
 
+# --- Maker mode (bot/maker.py), 2026-10-11 ---------------------------------
+# Built ON TOP of the fill-or-cancel fast path, not instead of it (Michael:
+# "build one on top so if doesnt work just go back to the current one").
+# MAKER_MODE=0 turns it off completely - the bot then behaves exactly as it
+# did before maker mode existed. See bot/maker.py's docstring.
+MAKER_MODE = os.environ.get("MAKER_MODE", "1") == "1"
+MAKER_CONTRACTS = int(os.environ.get("MAKER_CONTRACTS", "5"))          # per resting order
+MAKER_MAX_ACTIVE = int(os.environ.get("MAKER_MAX_ACTIVE", "2"))        # resting orders at once
+MAKER_MAX_GAP_CENTS = int(os.environ.get("MAKER_MAX_GAP_CENTS", "2"))  # bid <= this far below ask
+MAKER_ORDER_TTL_S = float(os.environ.get("MAKER_ORDER_TTL_S", "30"))   # re-quote/expire after
+MAKER_REQUOTE_MIN_S = float(os.environ.get("MAKER_REQUOTE_MIN_S", "3"))  # per game, between placements
+MAKER_MAX_HEDGE_LOSS_CENTS = int(os.environ.get("MAKER_MAX_HEDGE_LOSS_CENTS", "1"))
+
 # --- Ingestion ---
 # Ignore games whose first pitch is more than this many days in the future.
 # Keeps the scan focused on markets that are actually tradable soon.

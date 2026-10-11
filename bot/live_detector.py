@@ -79,6 +79,13 @@ from .kalshi_ws import KalshiOrderBookStream
 from .polymarket_orderbook import OrderBook as PMBook
 from .polymarket_ws import PolymarketCredentialsError, PolymarketOrderBookStream
 from .risk_manager import RiskManager
+from . import maker
+from .kalshi_fills import KalshiFillStream
+
+# Maker mode manager for this process (bot/maker.py) - set by run() when
+# config.MAKER_MODE is on and a real risk_manager is given; None otherwise,
+# which makes every maker hook below a no-op.
+_MAKER = None
 
 log = logging.getLogger("live_detector")
 
@@ -2278,6 +2285,8 @@ def _maybe_execute(live, combo: dict, risk_manager, now: float) -> None:
     """
     if type(live) not in _EXECUTION_FEE_FN:
         return
+    if _MAKER is not None and _MAKER.has_order(live.matched.game_key):
+        return          # maker mode owns this game right now (no double-trading)
     if not hasattr(live, "exec_map"):
         live.exec_map = derive_exec_map(live)   # once per live object
     if live.exec_map is None:
@@ -3079,6 +3088,12 @@ def _recompute_window(live, combo: dict | None, out, threshold: float,
     open/close pair instead of disappearing into whichever one happens to
     have the single highest peak edge over an entire game.
     """
+    if _MAKER is not None and risk_manager is not None:
+        maker_fee_fn = _EXECUTION_FEE_FN.get(type(live))
+        if maker_fee_fn is not None:
+            if not hasattr(live, "exec_map"):
+                live.exec_map = derive_exec_map(live)
+            _MAKER.on_tick(live, maker_fee_fn, now)
     if combo is None:
         if live.window_open_since is not None:
             _close_window(live, out, now)
@@ -3541,9 +3556,47 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     out_path = out_path or time.strftime("data/live_windows_%Y%m%d.jsonl")
     out = open(out_path, "a", buffering=1)
 
+    global _MAKER
+    fill_stream = fill_task = backstop_task = None
+    if config.MAKER_MODE and risk_manager is not None:
+        _MAKER = maker.MakerManager(risk_manager)
+        await asyncio.get_running_loop().run_in_executor(None, _MAKER.cancel_leftovers)
+        fill_stream = KalshiFillStream(_MAKER.on_fill)
+        fill_task = asyncio.ensure_future(fill_stream.run())
+
+        async def _maker_backstop(m=_MAKER):
+            # every 10s: catch any fill the feed missed, prune old orders
+            loop = asyncio.get_running_loop()
+            while True:
+                await asyncio.sleep(10)
+                try:
+                    await loop.run_in_executor(None, m.reconcile)
+                    m.prune()
+                except Exception:  # noqa: BLE001 - keep the backstop alive
+                    log.exception("maker backstop round failed")
+        backstop_task = asyncio.ensure_future(_maker_backstop())
+        log.warning("MAKER MODE ON: resting Kalshi bids up to %d contracts, max %d at "
+                    "once, <= %dc below the ask, %.0fs TTL (MAKER_MODE=0 to turn off)",
+                    config.MAKER_CONTRACTS, config.MAKER_MAX_ACTIVE,
+                    config.MAKER_MAX_GAP_CENTS, config.MAKER_ORDER_TTL_S)
+
     try:
         while stop is None or not stop.is_set():
-            live_things = _ingest_all()
+            # Off the event loop (2026-10-11): the ~40s blocking ingest
+            # used to freeze every WebSocket task, and with maker mode the
+            # Kalshi fill feed dropped on keepalive timeouts during it.
+            live_things = await asyncio.get_running_loop().run_in_executor(None, _ingest_all)
+            # Derive every allow-listed object's execution map off the event
+            # loop too: ~2,100 deep copies on the first wave of live ticks
+            # froze the loop long enough (seen live 2026-10-11, ~90s after
+            # startup) for the Kalshi fill feed to drop on a keepalive
+            # timeout. Doing it here means no tick ever derives one.
+            if _MAKER is not None or risk_manager is not None:
+                def _precompute_exec_maps(objs=live_things):
+                    for obj in objs:
+                        if type(obj) in _EXECUTION_FEE_FN and not hasattr(obj, "exec_map"):
+                            obj.exec_map = derive_exec_map(obj)
+                await asyncio.get_running_loop().run_in_executor(None, _precompute_exec_maps)
             if not live_things:
                 log.warning(
                     "no matched MLB, CFB, or NFL markets on this ingest "
@@ -3663,6 +3716,11 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
     finally:
+        if fill_stream is not None:
+            fill_stream.stop()
+            fill_task.cancel()
+            backstop_task.cancel()
+        _MAKER = None
         out.close()
 
 

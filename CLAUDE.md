@@ -4303,3 +4303,45 @@ Verified on the real order: old reading "unfilled 0", new reading
 "filled 1 @ 0.035". 1,557 tests. live_detector restarted 02:40.
 Next step proposed (not built): "maker mode" - rest Kalshi limit orders
 at arb-locking prices instead of IOC-chasing flickering asks.
+
+## Maker mode — built ON TOP of the IOC fast path, 2026-10-11
+
+Michael: "build it but dont completely replace the current. just build one
+on top so if doesnt work just go back to the current one". Motivation:
+10/10 live IOC misses vs an instant fill on a quiet market; a 10-minute
+side-by-side measurement on 10 live tennis matches showed Kalshi's best
+ask flickers (leaves a price and returns within 2s) ~7.9x per side per
+minute (55% of its price moves) vs ~2.7x on Polymarket.
+
+`bot/maker.py` (`MakerManager`, `best_quote`): on every tick of every
+allow-listed live object, the highest Kalshi bid that still locks
+MIN_ARB_EDGE against Polymarket's current ask (+ slippage budget) is
+RESTED - only when it sits <= MAKER_MAX_GAP_CENTS (2) below Kalshi's ask
+(a crossing price is left to the IOC path). Kalshi-side STALE/THIN and
+DISAGREEMENT flags don't block (a maker posts, it doesn't hit); Polymarket-
+side flags and rules drift do. Fill -> hedge exactly that count on
+Polymarket (IOC, confirmed fill); if Polymarket moved beyond
+MAKER_MAX_HEDGE_LOSS_CENTS (1) or fills short -> sell the excess Kalshi
+back; unknown -> alert, no sell-back. One game, one fill.
+New plumbing: `bot/kalshi_fills.py` (private "fill" WS channel - the REST
+order lookup LAGS, verified live: a fresh order 404s, a canceled one still
+reads "resting"), `executor._place_kalshi_order(..., resting_until=,
+client_order_id_prefix="mk-")` (GTC + expiration_time +
+cancel_order_on_pause; verified live that Kalshi itself cancels at expiry),
+`_cancel_kalshi_order`, `_get_kalshi_order`, `_list_resting_kalshi_orders`.
+Safety: MAKER_MODE=0 -> exactly the pre-maker behavior; the IOC path skips
+games the maker owns; 5 contracts/order, max 2 resting, resting orders count
+toward MAX_CONCURRENT_POSITIONS; orders re-quoted on any price change,
+expire on Kalshi after TTL(30)+5s; leftover "mk-" orders canceled at
+startup; a cancel that fails/removes nothing keeps the game locked until
+the Kalshi expiry passes; `reconcile()` every 10s hedges any fill the
+feed missed; kill-switch SystemExit in the worker re-raised on the loop.
+Found + fixed going live: the fill feed dropped on keepalive timeouts
+because `_ingest_all()` (~40s) and first-tick `derive_exec_map` (~2,100
+deep copies) ran ON the event loop - both now run in an executor thread
+(this also stops the 10-minute rescan freezing the price feeds). First
+live run (3-4am, ATP Challenger in play): ~25 resting orders, correctly
+priced, re-quoted as Polymarket moved, 0 fills; no fill-feed drops after
+the fix. Read-only probe at the same hour: of 2,057 priced markets, 0 came
+within 2c of a locking bid at once (normal pre-game overround needs 6-10c)
+- maker mode is for live-play swings, not quiet books. 1,593 tests.

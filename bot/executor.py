@@ -133,7 +133,9 @@ def _resolve_arb_fill(row_id, status: str, realized_pnl: float | None = None) ->
 
 
 def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
-                        *, reduce_only: bool = False, count: int | None = None):
+                        *, reduce_only: bool = False, count: int | None = None,
+                        resting_until: int | None = None,
+                        client_order_id_prefix: str = ""):
     """
     side: 'yes' (buy the "<team> wins"/"cover"/"over" contract) or 'no'
     (buy the complementary side) - the SAME yes/no vocabulary every other
@@ -197,7 +199,14 @@ def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
         "side": api_side,
         "count": f"{count:.2f}",
         "price": f"{api_price:.4f}",
-        "time_in_force": "immediate_or_cancel",
+        # `resting_until` (2026-10-11, maker mode - bot/maker.py): a Unix
+        # second. Makes this a RESTING order (good_till_canceled) that Kalshi
+        # itself cancels at that time - verified live: an 8s-expiry order
+        # was canceled by the exchange with no action from the bot - so an
+        # order can never outlive a crashed bot. Kalshi rejects
+        # expiration_time with immediate_or_cancel, and reduce_only with
+        # anything BUT immediate_or_cancel. Default (None): IOC, unchanged.
+        "time_in_force": "good_till_canceled" if resting_until else "immediate_or_cancel",
         "self_trade_prevention_type": "taker_at_cross",
         # A unique id per call, for tracing/reconciling a specific order
         # against Kalshi's own records later. NOTE: this alone does NOT
@@ -207,8 +216,13 @@ def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
         # - see execute_matched_opportunity's try/except around send_leg).
         # If retry logic is ever added, it MUST reuse one client_order_id
         # across attempts, not generate a fresh one each time.
-        "client_order_id": str(uuid.uuid4()),
+        "client_order_id": client_order_id_prefix + str(uuid.uuid4()),
     }
+    if resting_until:
+        if reduce_only:
+            raise ValueError("reduce_only orders must be immediate_or_cancel")
+        body["expiration_time"] = int(resting_until)
+        body["cancel_order_on_pause"] = True
     if reduce_only:
         body["reduce_only"] = True
 
@@ -233,6 +247,54 @@ def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
         "fill_count": fill_count,
         "raw": data,
     }
+
+
+def _cancel_kalshi_order(order_id: str, ticker: str) -> float:
+    """Cancel one resting Kalshi order (maker mode). Returns the number of
+    contracts actually removed (`reduced_by`) - 0 means it had already
+    filled or expired. Endpoint verified live 2026-10-11:
+    DELETE /portfolio/events/orders/{id}?market_ticker=..."""
+    path = f"{_KALSHI_ORDER_PATH}/{order_id}"
+    url = f"{config.KALSHI_API_BASE}/portfolio/events/orders/{order_id}"
+    resp = requests.delete(url, params={"market_ticker": ticker},
+                           headers=kalshi_auth.auth_headers("DELETE", path), timeout=10)
+    if resp.status_code == 404:
+        return 0.0   # already gone (filled, expired, or canceled)
+    resp.raise_for_status()
+    return float(resp.json().get("reduced_by") or 0)
+
+
+def _get_kalshi_order(order_id: str) -> dict | None:
+    """One order's record (maker-mode reconciliation). Verified live: this
+    lags a few seconds behind reality (a fresh order can 404), so callers
+    use it only as a backstop, never as the primary fill signal. None if
+    not found (yet)."""
+    path = f"/trade-api/v2/portfolio/orders/{order_id}"
+    resp = requests.get(f"{config.KALSHI_API_BASE}/portfolio/orders/{order_id}",
+                        headers=kalshi_auth.auth_headers("GET", path), timeout=10)
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    return resp.json().get("order")
+
+
+def _list_resting_kalshi_orders() -> list[dict]:
+    """Every resting order on the account (maker-mode startup cleanup)."""
+    out, cursor = [], None
+    path = "/trade-api/v2/portfolio/orders"
+    for _ in range(20):
+        params = {"status": "resting", "limit": 200}
+        if cursor:
+            params["cursor"] = cursor
+        resp = requests.get(f"{config.KALSHI_API_BASE}/portfolio/orders", params=params,
+                            headers=kalshi_auth.auth_headers("GET", path), timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        out += data.get("orders") or []
+        cursor = data.get("cursor")
+        if not cursor:
+            break
+    return out
 
 
 def _build_polymarket_order_request(market_slug: str, side: str, price: float,
