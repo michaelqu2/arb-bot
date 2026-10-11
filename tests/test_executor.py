@@ -1340,8 +1340,9 @@ def test_no_position_unwind_buys_yes_reduce_only_and_reports_no_terms(monkeypatc
     monkeypatch.setattr(executor, "_place_kalshi_order", k)
     monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5)
     result = executor._unwind_kalshi_position("K-TICK", 4, 0.31, held_side="no")
-    # sell NO at 0.40 - 0.05 = 0.35  ==  buy YES at 0.65, reduce-only
-    assert seen == {"side": "yes", "price": 0.65, "reduce_only": True, "count": 4}
+    # priced from min(no_bid 0.40, entry 0.31) = 0.31: sell NO at 0.26 ==
+    # buy YES at 0.74, reduce-only (an IOC still fills at the real bid)
+    assert seen == {"side": "yes", "price": 0.74, "reduce_only": True, "count": 4}
     assert result["fill_price"] == 0.37   # YES fill 0.63 -> NO exit 0.37
 
 
@@ -1366,3 +1367,47 @@ def test_leg_map_that_disagrees_with_the_combo_is_refused(monkeypatch, bad):
     assert executor.execute_matched_opportunity(
         _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0, leg_map=_leg_map(**bad)) is None
     assert sent == []
+
+
+def test_unwind_never_prices_above_entry_when_the_rest_bid_lags(monkeypatch):
+    # 2026-10-11 live: bought 0.73, REST still showed bid 0.81 -> offered 0.76, missed
+    prices = []
+    monkeypatch.setattr(executor.kalshi_client, "get_market", lambda t: {"yes_bid": 0.81})
+    def k(ticker, side, price, size, *, reduce_only=False, count=None):
+        prices.append(round(1 - price, 2))   # side="no" price -> the yes sell price
+        return {"status": "filled", "fill_price": 0.70, "fill_count": float(count)}
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5)
+    r = executor._unwind_kalshi_position("ZVE", 5, 0.73)
+    assert prices == [0.68]
+    assert r["status"] == "filled" and r["fill_count"] == 5
+
+
+def test_unwind_retries_lower_and_sums_partial_fills(monkeypatch):
+    calls = []
+    fills = iter([0, 2, 3])
+    monkeypatch.setattr(executor.kalshi_client, "get_market", lambda t: {"yes_bid": 0.50})
+    def k(ticker, side, price, size, *, reduce_only=False, count=None):
+        calls.append((round(1 - price, 2), count))
+        got = next(fills)
+        return {"status": "filled" if got else "unfilled",
+                "fill_price": round(1 - price, 2) if got else None, "fill_count": float(got)}
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5)
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_ATTEMPTS", 3)
+    r = executor._unwind_kalshi_position("T", 5, 0.60)
+    assert calls == [(0.45, 5), (0.40, 5), (0.35, 3)]
+    assert r["status"] == "filled" and r["fill_count"] == 5
+    assert r["fill_price"] == round((2 * 0.40 + 3 * 0.35) / 5, 4)
+
+
+def test_unwind_gives_up_after_the_last_attempt(monkeypatch):
+    n = []
+    monkeypatch.setattr(executor.kalshi_client, "get_market", lambda t: {"yes_bid": 0.50})
+    def k(ticker, side, price, size, *, reduce_only=False, count=None):
+        n.append(1)
+        return {"status": "unfilled", "fill_price": None, "fill_count": 0.0}
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_ATTEMPTS", 3)
+    r = executor._unwind_kalshi_position("T", 2, 0.50)
+    assert len(n) == 3 and r["status"] == "unfilled" and r["fill_count"] == 0

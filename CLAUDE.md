@@ -4373,3 +4373,11 @@ fills today (NFL props, totals, an MLB F5 total) have no bot
 client_order_id - Michael's manual trades or another tool. Watchdog
 (scratchpad watchdog.ps1, logs/watchdog.log) restarts either bot if it
 dies and keeps the PC awake. 1,597 tests.
+Same day, sell-back fix: Kalshi's REST bid lags the WebSocket, so all
+three sell-backs were offered ABOVE their own entry price (0.73 -> 0.76,
+0.09 -> 0.12, 0.16 -> 0.20) and missed. `executor._unwind_ladder()` (both
+YES and NO unwinds) now starts from min(REST bid, entry price) minus
+UNWIND_KALSHI_SLIPPAGE_CENTS and retries up to UNWIND_KALSHI_ATTEMPTS (3)
+times, one more 5c step lower each time, summing partial fills. Pricing
+below the real bid costs nothing extra (an IOC sell fills at the resting
+bid), it only makes the exit near-certain. 1,600 tests.

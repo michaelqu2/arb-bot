@@ -614,6 +614,9 @@ LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill
 # SWEEP_PRICE_SLIPPAGE_CENTS above).
 UNWIND_KALSHI_SLIPPAGE_CENTS = float(
     os.environ.get("UNWIND_KALSHI_SLIPPAGE_CENTS", "5"))
+# How many reduce-only IOC sell-back tries, each one more slippage step
+# lower (2026-10-11: single tries priced off a lagging REST bid all missed).
+UNWIND_KALSHI_ATTEMPTS = int(os.environ.get("UNWIND_KALSHI_ATTEMPTS", "3"))
 UNWIND_POLYMARKET_SLIPPAGE_BIPS = int(
     os.environ.get("UNWIND_POLYMARKET_SLIPPAGE_BIPS", "1000"))  # 10%
 

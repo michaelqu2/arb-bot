@@ -593,14 +593,53 @@ def _unwind_kalshi_position(ticker: str, held_count: float,
             "pricing the close off the stale entry price instead.", ticker, e)
         bid = None
 
-    base = bid if bid is not None else reference_price
-    sell_price = max(0.01, min(0.99,
-                     round(base - config.UNWIND_KALSHI_SLIPPAGE_CENTS / 100.0, 4)))
-    no_price = round(1 - sell_price, 4)  # _place_kalshi_order's own price-of-"no" convention
-    size_dollars = held_count * no_price  # recovers count == held_count inside that function
+    def sell_yes(price, count):
+        no_price = round(1 - price, 4)  # _place_kalshi_order's own price-of-"no" convention
+        return _place_kalshi_order(ticker, "no", no_price, count * no_price,
+                                   reduce_only=True, count=count)
 
-    return _place_kalshi_order(ticker, "no", no_price, size_dollars, reduce_only=True,
-                               count=max(1, int(round(held_count))))
+    return _unwind_ladder(ticker, held_count, bid, reference_price, sell_yes)
+
+
+def _unwind_ladder(ticker: str, held_count: float, bid, reference_price: float,
+                   sell_one) -> dict:
+    """
+    Shared sell-back loop (2026-10-11). Found live: all three maker sell-
+    backs that day missed because Kalshi's REST bid LAGS the WebSocket - it
+    still showed the pre-move bid, so "bid - 5c" was ABOVE what we had just
+    paid (bought 0.73, offered 0.76; 0.09 -> 0.12; 0.16 -> 0.20) and nothing
+    crossed. Now: start from min(REST bid, entry price) - the market just
+    moved against us, so the real bid is very likely <= entry - minus
+    UNWIND_KALSHI_SLIPPAGE_CENTS, and if that doesn't fully fill, retry up to
+    UNWIND_KALSHI_ATTEMPTS times in total, another slippage step lower each
+    time. `sell_one(price, count)` places one reduce-only IOC sell in the
+    HELD side's price terms and returns a result in those terms. Returns the
+    combined result (fill_count summed, fill_price volume-weighted).
+    """
+    base = min(bid, reference_price) if bid is not None else reference_price
+    step = config.UNWIND_KALSHI_SLIPPAGE_CENTS / 100.0
+    remaining = max(1, int(round(held_count)))
+    filled, notional, last = 0, 0.0, {}
+    for attempt in range(1, max(1, config.UNWIND_KALSHI_ATTEMPTS) + 1):
+        price = max(0.01, min(0.99, round(base - step * attempt, 2)))
+        last = sell_one(price, remaining)
+        got = int(float(last.get("fill_count") or 0) + 1e-9)
+        if got > 0:
+            filled += got
+            notional += got * (last.get("fill_price") or price)
+            remaining -= got
+        if remaining <= 0:
+            break
+        log.warning("UNWIND %s attempt %d @ %.2f: %d still held - %s", ticker, attempt,
+                    price, remaining, "retrying lower" if attempt < config.UNWIND_KALSHI_ATTEMPTS
+                    else "giving up")
+        if price <= 0.01:
+            break
+    out = dict(last)
+    out["fill_count"] = filled
+    out["fill_price"] = round(notional / filled, 4) if filled else None
+    out["status"] = "filled" if remaining <= 0 else ("partial" if filled else "unfilled")
+    return out
 
 
 def _remaining_polymarket_position(positions_resp: dict, market_slug: str):
@@ -720,15 +759,15 @@ def _unwind_kalshi_no_position(ticker: str, held_count: float,
             "Unwind: could not fetch a fresh Kalshi quote for %s (%s) - "
             "pricing the NO close off the stale entry price instead.", ticker, e)
         bid = None
-    base = bid if bid is not None else reference_price
-    sell_no = max(0.01, min(0.99, round(base - config.UNWIND_KALSHI_SLIPPAGE_CENTS / 100.0, 2)))
-    buy_yes = round(1 - sell_no, 2)
-    result = _place_kalshi_order(ticker, "yes", buy_yes, held_count * buy_yes,
-                                 reduce_only=True, count=max(1, int(round(held_count))))
-    yes_fill = result.get("fill_price")
-    result = dict(result)
-    result["fill_price"] = round(1 - yes_fill, 4) if yes_fill is not None else None
-    return result
+    def sell_no(price, count):
+        buy_yes = round(1 - price, 2)
+        result = dict(_place_kalshi_order(ticker, "yes", buy_yes, count * buy_yes,
+                                          reduce_only=True, count=count))
+        yes_fill = result.get("fill_price")
+        result["fill_price"] = round(1 - yes_fill, 4) if yes_fill is not None else None
+        return result
+
+    return _unwind_ladder(ticker, held_count, bid, reference_price, sell_no)
 
 
 def _attempt_unwind(platform: str, ref: str, held_count: float,
