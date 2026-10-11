@@ -761,7 +761,7 @@ def test_attempt_unwind_dry_run_never_touches_the_network(monkeypatch):
 def test_attempt_unwind_dispatches_by_platform(monkeypatch):
     monkeypatch.setattr(executor.config, "DRY_RUN", False)
     monkeypatch.setattr(executor, "_unwind_kalshi_position",
-                        lambda ref, held, price: {"status": "filled", "which": "kalshi"})
+                        lambda ref, held, price, held_side="yes": {"status": "filled", "which": "kalshi"})
     monkeypatch.setattr(executor, "_unwind_polymarket_position",
                         lambda ref: {"status": "filled", "which": "poly"})
 
@@ -773,7 +773,7 @@ def test_resolve_via_unwind_success_records_realized_loss_and_resolves_row(monke
     monkeypatch.setattr(executor.config, "DRY_RUN", False)
     monkeypatch.setattr(
         executor, "_attempt_unwind",
-        lambda platform, ref, held, price: {"status": "filled", "fill_price": 0.30,
+        lambda platform, ref, held, price, held_side="yes": {"status": "filled", "fill_price": 0.30,
                                             "fill_count": held})
     resolved = []
     monkeypatch.setattr(executor.db, "resolve_naked_position",
@@ -796,7 +796,7 @@ def test_resolve_via_unwind_kalshi_partial_fill_does_not_resolve(monkeypatch):
     monkeypatch.setattr(executor.config, "DRY_RUN", False)
     monkeypatch.setattr(
         executor, "_attempt_unwind",
-        lambda platform, ref, held, price: {"status": "partially_filled",
+        lambda platform, ref, held, price, held_side="yes": {"status": "partially_filled",
                                             "fill_price": 0.30, "fill_count": 4.0})
     resolved = []
     monkeypatch.setattr(executor.db, "resolve_naked_position",
@@ -816,7 +816,7 @@ def test_resolve_via_unwind_polymarket_nonzero_remaining_does_not_resolve(monkey
     monkeypatch.setattr(executor.config, "DRY_RUN", False)
     monkeypatch.setattr(
         executor, "_attempt_unwind",
-        lambda platform, ref, held, price: {"status": "filled", "fill_price": 0.30,
+        lambda platform, ref, held, price, held_side="yes": {"status": "filled", "fill_price": 0.30,
                                             "fill_count": 10.0, "remaining_position": 3.0})
     resolved = []
     monkeypatch.setattr(executor.db, "resolve_naked_position",
@@ -866,7 +866,7 @@ def test_leg_failure_with_successful_unwind_ends_with_zero_open_positions(monkey
     monkeypatch.setattr(executor.db, "resolve_naked_position", lambda row_id: True)
     monkeypatch.setattr(
         executor, "_attempt_unwind",
-        lambda platform, ref, held, price: {"status": "filled", "fill_price": 0.35,
+        lambda platform, ref, held, price, held_side="yes": {"status": "filled", "fill_price": 0.35,
                                             "fill_count": held})
 
     m = _FakeMatchedGame()
@@ -889,7 +889,7 @@ def test_leg_failure_with_failed_unwind_keeps_position_open(monkeypatch):
     _stub_naked_position_db(monkeypatch)
     monkeypatch.setattr(
         executor, "_attempt_unwind",
-        lambda platform, ref, held, price: {"status": "unfilled", "fill_price": None,
+        lambda platform, ref, held, price, held_side="yes": {"status": "unfilled", "fill_price": None,
                                             "fill_count": 0.0})
 
     m = _FakeMatchedGame()
@@ -1224,13 +1224,68 @@ def test_leg_map_sets_the_polymarket_side(monkeypatch):
     assert sent[1][1] == "long"
 
 
-def test_leg_map_with_a_kalshi_no_leg_is_not_traded_yet(monkeypatch):
-    _stub_recheck(monkeypatch)
+def test_kalshi_no_leg_sends_a_no_order_priced_from_no_ask(monkeypatch):
+    # REST path: the recheck must read no_ask (not yes_ask) for a NO leg.
+    monkeypatch.setattr(executor.kalshi_client, "get_market",
+                        lambda ref: {"yes_ask": 0.70, "no_ask": 0.31})
+    monkeypatch.setattr(executor, "_polymarket_us_ask", lambda ref, want_long: 0.62)
     sent = _record_orders(monkeypatch)
-    assert executor.execute_matched_opportunity(
-        _FakeMatchedGame(), _opportunity(), RiskManager(), 10.0,
-        leg_map=_leg_map(kalshi_side="no")) is None
-    assert sent == []
+    result = executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(0.31, 0.62), RiskManager(), 10.0,
+        leg_map=_leg_map(kalshi_side="no"))
+    assert sent[0][:3] == ("kalshi", "no", 0.31)
+    assert sent[1][0] == "polymarket_us" and sent[0][3] == sent[1][3]
+    assert result["status"] == "complete"
+
+
+def test_kalshi_no_leg_books_pnl_at_the_limit_not_the_reported_price(monkeypatch):
+    from bot import arb_scanner
+    quotes = lambda: {"kalshi_ask": 0.31, "kalshi_size": 50, "poly_ask": 0.62, "poly_size": 50}
+    sent = []
+
+    def k(ticker, side, price, size, *, reduce_only=False, count=None):
+        sent.append(price)
+        # a reported price in some OTHER convention must not be trusted
+        return {"status": "filled", "fill_price": 0.69, "fill_count": float(count)}
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda slug, side, price, size, count=None:
+                        {"status": "filled", "fill_price": price, "fill_count": float(count)})
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor.config, "ARB_MAX_SLIPPAGE_CENTS", 0)
+    result = executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(0.31, 0.62), RiskManager(), 10.0,
+        live_quotes=quotes, leg_map=_leg_map(kalshi_side="no"))
+    n = result["contracts"]
+    expected = n * (1 - 0.31 - 0.62 - arb_scanner.compute_mlb_fees(0.31, 0.62))
+    assert abs(result["pnl"] - expected) < 1e-9
+
+
+def test_no_position_unwind_buys_yes_reduce_only_and_reports_no_terms(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(executor.kalshi_client, "get_market", lambda t: {"no_bid": 0.40})
+    def k(ticker, side, price, size, *, reduce_only=False, count=None):
+        seen.update(side=side, price=price, reduce_only=reduce_only, count=count)
+        return {"status": "filled", "fill_price": 0.63, "fill_count": float(count)}
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5)
+    result = executor._unwind_kalshi_position("K-TICK", 4, 0.31, held_side="no")
+    # sell NO at 0.40 - 0.05 = 0.35  ==  buy YES at 0.65, reduce-only
+    assert seen == {"side": "yes", "price": 0.65, "reduce_only": True, "count": 4}
+    assert result["fill_price"] == 0.37   # YES fill 0.63 -> NO exit 0.37
+
+
+def test_partial_polymarket_fill_on_a_no_leg_unwinds_the_no_side(monkeypatch):
+    quotes = lambda: {"kalshi_ask": 0.31, "kalshi_size": 50, "poly_ask": 0.62, "poly_size": 50}
+    _record_orders(monkeypatch, poly_fill=2)
+    _stub_naked_position_db(monkeypatch)
+    unwinds = []
+    monkeypatch.setattr(executor, "_resolve_via_unwind", lambda row_id, **k: unwinds.append(k))
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(
+            _FakeMatchedGame(), _opportunity(0.31, 0.62), RiskManager(), 10.0,
+            live_quotes=quotes, leg_map=_leg_map(kalshi_side="no"))
+    assert unwinds[0]["held_side"] == "no"
 
 
 @pytest.mark.parametrize("bad", [{"kalshi_ref": "OTHER"}, {"poly_ref": "OTHER"},

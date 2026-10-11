@@ -4190,3 +4190,26 @@ formula (mlb/cfb/nfl/tennis); all 27 classes forward risk_manager into
 Everything else unchanged: clean windows only, equal contracts, Kalshi
 first, slippage budget, retry-after-miss, $10/$30/3 caps. 1,545 tests.
 live_detector restarted 21:41.
+
+## Kalshi NO legs tradeable — 2026-10-10 (Michael: "commit and continue the next step")
+
+Committed the session's work first: e84af1f on branch
+`arb-execution-and-polymarket-fixes` (not pushed, `main` untouched).
+Then: combos whose Kalshi leg is a NO contract (under, no_cover, ...) now
+trade - roughly doubling eligible directions in every single-ticker
+family. `kalshi_side` comes from the derived leg map; a NO buy is
+`_place_kalshi_order(side="no")` (Kalshi encodes it as a YES sell at
+1 - price); the REST recheck reads `no_ask` for NO legs. Sell-back of an
+unhedged NO excess: `_unwind_kalshi_no_position()` - BUY YES with
+reduce_only (Kalshi nets YES/NO on one market, so this reduces the NO
+holding and can never flip it), priced off a fresh no_bid minus
+UNWIND_KALSHI_SLIPPAGE_CENTS; the YES fill price is converted back to NO
+terms for PnL. NO-leg PnL is booked at the LIMIT price (worst case) since
+the reported fill-price convention for these orders isn't proven.
+Live zero-risk probe: 1 contract "buy NO @ $0.01" (unmarketable, IOC) on
+KXMLBGAME-26OCT122000CLETB-CLE - accepted, canceled, 0 filled, balance
+unchanged ($237.05); Kalshi recorded it as "sell yes @ 0.99", confirming
+the encoding and that it's accepted without an existing position. The NO
+*sell-back* path (reduce_only buy-yes against a real NO holding) has NOT
+been exercised live - it only runs after a partial Polymarket fill.
+1,548 tests. live_detector restarted 21:58.

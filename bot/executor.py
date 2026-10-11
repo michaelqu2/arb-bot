@@ -388,7 +388,7 @@ def _polymarket_client():
 
 
 def _unwind_kalshi_position(ticker: str, held_count: float,
-                            reference_price: float) -> dict:
+                            reference_price: float, held_side: str = "yes") -> dict:
     """
     Close a Kalshi 'yes' position (the only side execute_matched_
     opportunity ever sends for the Kalshi leg) by selling it back via
@@ -407,6 +407,8 @@ def _unwind_kalshi_position(ticker: str, held_count: float,
     reduce_only is that over-requesting is safe, but the caller should
     still pass the true count, not a guess, whenever it's known.
     """
+    if held_side == "no":
+        return _unwind_kalshi_no_position(ticker, held_count, reference_price)
     try:
         fresh = kalshi_client.get_market(ticker)
         bid = fresh.get("yes_bid")
@@ -523,8 +525,39 @@ def _unwind_polymarket_position(market_slug: str) -> dict:
     }
 
 
+def _unwind_kalshi_no_position(ticker: str, held_count: float,
+                               reference_price: float) -> dict:
+    """
+    Close a held Kalshi NO position (2026-10-10, when NO legs became
+    tradeable). Kalshi nets YES and NO on one market, so selling NO is
+    BUYING YES with reduce_only=True - the exchange caps the fill at what is
+    actually held, so it can never flip the position into a YES holding.
+    Priced off a FRESH no_bid minus UNWIND_KALSHI_SLIPPAGE_CENTS (certainty
+    over price, same as the YES unwind): selling NO at q == buying YES at
+    1 - q. Kalshi reports that fill as a YES price; it is converted back to
+    the NO price actually realized so the caller's PnL math (exit - entry,
+    in NO terms) stays correct.
+    """
+    try:
+        bid = kalshi_client.get_market(ticker).get("no_bid")
+    except Exception as e:  # noqa: BLE001 - fall back to the stale price below
+        log.error(
+            "Unwind: could not fetch a fresh Kalshi quote for %s (%s) - "
+            "pricing the NO close off the stale entry price instead.", ticker, e)
+        bid = None
+    base = bid if bid is not None else reference_price
+    sell_no = max(0.01, min(0.99, round(base - config.UNWIND_KALSHI_SLIPPAGE_CENTS / 100.0, 2)))
+    buy_yes = round(1 - sell_no, 2)
+    result = _place_kalshi_order(ticker, "yes", buy_yes, held_count * buy_yes,
+                                 reduce_only=True, count=max(1, int(round(held_count))))
+    yes_fill = result.get("fill_price")
+    result = dict(result)
+    result["fill_price"] = round(1 - yes_fill, 4) if yes_fill is not None else None
+    return result
+
+
 def _attempt_unwind(platform: str, ref: str, held_count: float,
-                    reference_price: float) -> dict:
+                    reference_price: float, held_side: str = "yes") -> dict:
     """
     Dispatch to the right venue's close primitive - respects config.
     DRY_RUN the same way `send_leg` does inside execute_matched_
@@ -539,12 +572,13 @@ def _attempt_unwind(platform: str, ref: str, held_count: float,
         return {"status": "filled", "fill_price": reference_price,
                "fill_count": held_count}
     if platform == "kalshi":
-        return _unwind_kalshi_position(ref, held_count, reference_price)
+        return _unwind_kalshi_position(ref, held_count, reference_price, held_side)
     return _unwind_polymarket_position(ref)
 
 
 def _resolve_via_unwind(row_id, *, platform: str, ref: str, held_count: float,
-                        entry_price: float, risk_manager, pair: str) -> None:
+                        entry_price: float, risk_manager, pair: str,
+                        held_side: str = "yes") -> None:
     """
     Attempt an automated close for a naked position that was JUST recorded
     (the `naked_positions` row already exists by the time this is called -
@@ -560,7 +594,7 @@ def _resolve_via_unwind(row_id, *, platform: str, ref: str, held_count: float,
     already documents for the DB write itself).
     """
     try:
-        result = _attempt_unwind(platform, ref, held_count, entry_price)
+        result = _attempt_unwind(platform, ref, held_count, entry_price, held_side)
     except Exception as e:  # noqa: BLE001 - see docstring
         log.error(
             "UNWIND FAILED for %s (%s %s): %s — still holding a naked "
@@ -735,9 +769,10 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             log.error("Leg map for %s disagrees with the combo (%s vs %s/%s) - "
                       "refusing.", pair, leg_map, kalshi_ref, poly_ref)
             return None
-        if leg_map["kalshi_side"] != "yes":
-            log.debug("%s: Kalshi leg is a NO contract - not traded yet.", pair)
-            return None
+    # Which Kalshi contract the leg buys. NO legs trade since 2026-10-10: a NO
+    # buy is _place_kalshi_order(side="no") (a YES sell at 1 - price, Kalshi's
+    # own encoding) and its sell-back is _unwind_kalshi_no_position().
+    kalshi_side = leg_map["kalshi_side"] if leg_map is not None else "yes"
     # Prefer the side's own ingest-time label over a team-name comparison
     # (the tennis long/short swap bug, 2026-10-09, came from assuming an
     # orientation instead of reading it); fall back for records without one.
@@ -775,7 +810,8 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             return None
     else:
         try:
-            fresh_kalshi_ask = kalshi_client.get_market(kalshi_ref)["yes_ask"]
+            fresh_kalshi_ask = kalshi_client.get_market(kalshi_ref)[
+                "no_ask" if kalshi_side == "no" else "yes_ask"]
             fresh_poly_ask = _polymarket_us_ask(poly_ref, poly_side == "long")
         except Exception as e:  # noqa: BLE001 - network layer, log and bail
             log.error("Recheck fetch failed for %s: %s", pair, e)
@@ -876,7 +912,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
              slip * 100, team_poly, poly_side, poly_limit,
              "websocket" if live_quotes else "rest")
     try:
-        leg_1_result = send_leg("kalshi", kalshi_ref, "yes", kalshi_limit, n)
+        leg_1_result = send_leg("kalshi", kalshi_ref, kalshi_side, kalshi_limit, n)
     except Exception as e:  # noqa: BLE001 - outcome unknown: alert, never send leg 2
         log.error(
             "SEND FAILED for kalshi leg of %s - the order may or may not "
@@ -885,7 +921,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             "MANUALLY: %s", pair, e)
         _record_naked_position(
             pair, filled_platform="kalshi", filled_ref=kalshi_ref,
-            filled_side="yes", filled_price=fresh_kalshi_ask,
+            filled_side=kalshi_side, filled_price=fresh_kalshi_ask,
             size_per_leg=n * fresh_kalshi_ask, other_platform="polymarket_us",
             other_ref=poly_ref, other_side=poly_side,
             other_price_attempted=fresh_poly_ask)
@@ -901,7 +937,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             "to unwind. CHECK MANUALLY (`python -m bot.naked_positions`).", pair)
         _record_naked_position(
             pair, filled_platform="kalshi", filled_ref=kalshi_ref,
-            filled_side="yes", filled_price=leg_1_result.get("fill_price") or fresh_kalshi_ask,
+            filled_side=kalshi_side, filled_price=leg_1_result.get("fill_price") or fresh_kalshi_ask,
             size_per_leg=n * fresh_kalshi_ask, other_platform="polymarket_us",
             other_ref=poly_ref, other_side=poly_side,
             other_price_attempted=fresh_poly_ask)
@@ -925,6 +961,10 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             _resolve_arb_fill(arb_fill_row_id, "unfilled")
         return None
     k_price = leg_1_result.get("fill_price") or kalshi_limit   # worst case if unreported
+    if kalshi_side == "no":
+        # The fill price Kalshi reports for a NO buy (sent as a YES sell) is
+        # not proven to be in NO terms - book the limit, the worst case.
+        k_price = kalshi_limit
 
     try:
         leg_2_result = send_leg("polymarket_us", poly_ref, poly_side, poly_limit, k_filled)
@@ -957,7 +997,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
         pair, team_kalshi, k_filled, team_poly, p_filled, excess, p_filled)
     row_id = _record_naked_position(
         pair, filled_platform="kalshi", filled_ref=kalshi_ref,
-        filled_side="yes", filled_price=k_price,
+        filled_side=kalshi_side, filled_price=k_price,
         size_per_leg=excess * k_price, other_platform="polymarket_us",
         other_ref=poly_ref, other_side=poly_side,
         other_price_attempted=fresh_poly_ask)
@@ -965,5 +1005,6 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     _resolve_arb_fill(arb_fill_row_id, "naked_kalshi")
     _resolve_via_unwind(
         row_id, platform="kalshi", ref=kalshi_ref, held_count=excess,
-        entry_price=k_price, risk_manager=risk_manager, pair=pair)
+        entry_price=k_price, risk_manager=risk_manager, pair=pair,
+        held_side=kalshi_side)
     raise LegFailure(f"polymarket_us leg filled {p_filled}/{k_filled} for {pair}")
