@@ -100,6 +100,20 @@ class RiskManager:
 
         return True, "ok"
 
+    def record_pnl(self, realized_pnl: float) -> None:
+        """A trade that opened and closed in one go (a fully hedged arb):
+        books its PnL without touching the open-position count. Before
+        2026-10-11 these went through record_fill_result(position_closed=
+        True), which decremented a count they had never incremented - i.e.
+        silently freed a slot held by a real naked position."""
+        self._maybe_reset_daily()
+        self.daily_loss += realized_pnl
+        if self.daily_loss <= -self.max_daily_loss_dollars:
+            self.kill(
+                f"Daily loss cap hit: ${-self.daily_loss:.2f} >= "
+                f"${self.max_daily_loss_dollars:.2f}"
+            )
+
     def record_fill_result(self, realized_pnl: float, position_closed: bool):
         self._maybe_reset_daily()
         self.daily_loss += realized_pnl

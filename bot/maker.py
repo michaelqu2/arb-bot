@@ -373,7 +373,7 @@ class MakerManager:
         if got == count:
             pnl = count * (1.0 - k_price - p_fill - fee_fn(k_price, p_fill))
             log.warning("MAKER ARB COMPLETE %s: %d pairs, est PnL $%.2f", q.game_key, count, pnl)
-            self.risk_manager.record_fill_result(pnl, position_closed=True)
+            self.risk_manager.record_pnl(pnl)
             executor._resolve_arb_fill(row, "complete", pnl)
             return
         log.error("MAKER HEDGE SHORT %s: Polymarket filled %d of %d - selling %d Kalshi back",

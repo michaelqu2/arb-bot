@@ -263,7 +263,7 @@ def test_kill_switch_in_the_worker_surfaces_on_the_next_tick(monkeypatch):
     rm = RiskManager()
     m, _, _ = _manager(monkeypatch, rm=rm)
     _hedge_fakes(monkeypatch, lambda c, p: {"status": "filled", "fill_count": float(c), "fill_price": p})
-    monkeypatch.setattr(rm, "record_fill_result",
+    monkeypatch.setattr(rm, "record_pnl",
                         lambda *a, **k: (_ for _ in ()).throw(SystemExit("KILL SWITCH")))
     m.on_tick(_live(), FEE, now=100.0)
     m.on_fill({"order_id": "o1", "client_order_id": "mk-a", "count_fp": "1.00"})

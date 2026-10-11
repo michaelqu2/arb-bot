@@ -264,6 +264,65 @@ def _cancel_kalshi_order(order_id: str, ticker: str) -> float:
     return float(resp.json().get("reduced_by") or 0)
 
 
+_SETTLED_MARKET_STATUSES = {"finalized", "settled", "determined"}
+
+
+def _kalshi_position_state(ticker: str) -> str:
+    """'settled' (market resolved), 'flat' (we hold nothing there any more),
+    or 'open'. Raises on a network/API error - the caller just tries again."""
+    path = f"/trade-api/v2/markets/{ticker}"
+    r = requests.get(f"{config.KALSHI_API_BASE}/markets/{ticker}",
+                     headers=kalshi_auth.auth_headers("GET", path), timeout=10)
+    r.raise_for_status()
+    m = r.json().get("market") or {}
+    if m.get("status") in _SETTLED_MARKET_STATUSES or m.get("result") in ("yes", "no"):
+        return "settled"
+    path = "/trade-api/v2/portfolio/positions"
+    r = requests.get(f"{config.KALSHI_API_BASE}/portfolio/positions",
+                     headers=kalshi_auth.auth_headers("GET", path),
+                     params={"ticker": ticker}, timeout=10)
+    r.raise_for_status()
+    for p in r.json().get("market_positions") or []:
+        if p.get("ticker") == ticker and abs(float(p.get("position_fp") or 0)) > 1e-9:
+            return "open"
+    return "flat"
+
+
+def release_settled_positions(risk_manager, counted_since: float) -> int:
+    """
+    Frees risk-manager position slots held by naked/unknown positions that
+    no longer exist (2026-10-11 fix). Found live: three maker fills whose
+    sell-back didn't fill were counted as open positions forever, so the
+    bot hit MAX_CONCURRENT_POSITIONS at 6:52am and refused every trade for
+    the rest of the day even though all three markets had settled hours
+    earlier. Each open naked_positions row whose Kalshi market has settled,
+    or where the Kalshi position is now flat (closed by hand), is marked
+    resolved; rows created by THIS process (ts >= counted_since - the only
+    ones counted in risk_manager) also free their slot. Errors are skipped
+    and retried on the next round. Returns slots freed.
+    """
+    freed = 0
+    for row in db.open_naked_positions():
+        if row.get("filled_platform") != "kalshi" or not row.get("filled_ref"):
+            continue
+        try:
+            state = _kalshi_position_state(row["filled_ref"])
+        except Exception as e:  # noqa: BLE001 - retry next round
+            log.warning("position check failed for %s: %s", row["filled_ref"], e)
+            continue
+        if state == "open":
+            continue
+        if db.resolve_naked_position(row["id"]):
+            counted = (row.get("ts") or 0) >= counted_since
+            if counted:
+                risk_manager.record_fill_result(0.0, position_closed=True)
+                freed += 1
+            log.warning("POSITION RELEASED %s (%s, %s) - %s%s", row.get("game_key"),
+                        row["filled_ref"], state, "slot freed" if counted else "older row",
+                        f", open count now {risk_manager.open_position_count}" if counted else "")
+    return freed
+
+
 def _get_kalshi_order(order_id: str) -> dict | None:
     """One order's record (maker-mode reconciliation). Verified live: this
     lags a few seconds behind reality (a fresh order can 404), so callers
@@ -1120,7 +1179,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
         realized_pnl = k_filled * (1.0 - k_price - p_price - fee_of(k_price, p_price))
         log.info("Both legs filled for %s: %d contract pairs. Est realized "
                  "PnL: $%.2f", pair, k_filled, realized_pnl)
-        risk_manager.record_fill_result(realized_pnl, position_closed=True)
+        risk_manager.record_pnl(realized_pnl)
         _resolve_arb_fill(arb_fill_row_id, "complete", realized_pnl)
         return {"status": "complete", "pnl": realized_pnl, "contracts": k_filled}
 

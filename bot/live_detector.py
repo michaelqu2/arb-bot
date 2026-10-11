@@ -3557,7 +3557,21 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     out = open(out_path, "a", buffering=1)
 
     global _MAKER
-    fill_stream = fill_task = backstop_task = None
+    fill_stream = fill_task = backstop_task = release_task = None
+    if risk_manager is not None:
+        started_at = time.time()
+
+        async def _release_positions(rm=risk_manager):
+            # every 60s: free position slots whose market settled/closed
+            loop = asyncio.get_running_loop()
+            while True:
+                try:
+                    await loop.run_in_executor(
+                        None, executor.release_settled_positions, rm, started_at)
+                except Exception:  # noqa: BLE001 - keep it alive
+                    log.exception("position release round failed")
+                await asyncio.sleep(60)
+        release_task = asyncio.ensure_future(_release_positions())
     if config.MAKER_MODE and risk_manager is not None:
         _MAKER = maker.MakerManager(risk_manager)
         await asyncio.get_running_loop().run_in_executor(None, _MAKER.cancel_leftovers)
@@ -3720,6 +3734,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
             fill_stream.stop()
             fill_task.cancel()
             backstop_task.cancel()
+        if release_task is not None:
+            release_task.cancel()
         _MAKER = None
         out.close()
 

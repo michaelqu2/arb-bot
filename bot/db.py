@@ -1447,6 +1447,14 @@ def resolve_naked_position(row_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def open_naked_positions() -> list[dict]:
+    """Every unresolved naked_positions row, oldest first."""
+    with get_conn() as conn:
+        cur = conn.execute("SELECT * FROM naked_positions WHERE resolved = 0 ORDER BY id")
+        cols = [c[0] for c in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
 def has_arb_fill_attempt(game_key: str) -> bool:
     """
     True if ANY process has already attempted (pending or resolved) a

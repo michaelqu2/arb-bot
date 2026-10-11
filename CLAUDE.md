@@ -4345,3 +4345,31 @@ priced, re-quoted as Polymarket moved, 0 fills; no fill-feed drops after
 the fix. Read-only probe at the same hour: of 2,057 priced markets, 0 came
 within 2c of a locking bid at once (normal pre-game overround needs 6-10c)
 - maker mode is for live-play swings, not quiet books. 1,593 tests.
+
+## Maker mode's first live day: adverse fills + a frozen position count — 2026-10-11
+
+Overnight run 03:34-15:18: 423 maker orders posted, **3 filled - all 3
+adverse**: each filled within ~0.05-0.6s of being posted, at the moment
+Kalshi moved and before Polymarket followed, so the hedge was already
+beyond MAKER_MAX_HEDGE_LOSS_CENTS. The bot correctly refused to hedge,
+but the reduce-only sell-back (fresh bid - 5c, IOC) didn't fill either,
+leaving three one-sided bets (Zverev 5 @0.73 won, Andreeva 5 @0.09 lost,
+Jaguars 1Q 2 @0.16 won: +$2.58 net, luck). Lesson: on these books Kalshi
+leads and Polymarket lags, so a resting Kalshi bid gets hit exactly when
+the arb is disappearing. **Maker mode turned OFF** (`MAKER_MODE=0` in
+.env); revisit only with a "don't post while Kalshi has just moved and
+Polymarket hasn't" guard.
+Second, worse bug: those three naked positions were counted as open
+forever, so the bot sat at MAX_CONCURRENT_POSITIONS from 06:52 and
+refused every trade (maker and IOC) through the whole 1pm-ET NFL slate.
+Fixed: `executor.release_settled_positions()` runs every 60s in
+live_detector; any open naked_positions row whose Kalshi market settled
+or whose Kalshi position is flat is resolved and (if counted by this
+process) frees its slot. Also fixed: a fully hedged arb booked via
+`record_fill_result(position_closed=True)` decremented a count it never
+incremented (silently freeing a naked position's slot) - now
+`RiskManager.record_pnl()`. NOT this bot: ~20 fractional-count Kalshi
+fills today (NFL props, totals, an MLB F5 total) have no bot
+client_order_id - Michael's manual trades or another tool. Watchdog
+(scratchpad watchdog.ps1, logs/watchdog.log) restarts either bot if it
+dies and keeps the PC awake. 1,597 tests.
