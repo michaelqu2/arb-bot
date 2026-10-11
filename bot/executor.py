@@ -273,9 +273,20 @@ def _build_polymarket_order_request(market_slug: str, side: str, price: float,
     }
 
 
-def _parse_polymarket_fill(resp: dict, quantity: int) -> dict:
+def _short_price(px: float, intent: str | None) -> float:
+    """Polymarket US reports BUY_SHORT fills as the LONG price (confirmed
+    live 2026-10-11: a short bought at 0.035 came back avgPx 0.965,
+    position cost 0.035). Convert to what the short side actually cost."""
+    return round(1 - px, 4) if intent == "ORDER_INTENT_BUY_SHORT" else px
+
+
+def _parse_polymarket_fill(resp: dict, quantity: int, intent: str | None = None) -> dict:
     """Shared by `_place_polymarket_order`'s real response and (potentially)
-    a preview response - both carry the same `executions`/`id` shape."""
+    a preview response - both carry the same `executions`/`id` shape.
+
+    WARNING (found live 2026-10-11): a real create() response can come back
+    with "executions": [] for an order that DID fill - the authoritative
+    record is orders.retrieve(id) (see _polymarket_fill_from_order)."""
     executions = resp.get("executions") or []
     filled_shares = sum(float(e["lastShares"]) for e in executions)
     if filled_shares >= quantity - 1e-9:
@@ -288,7 +299,7 @@ def _parse_polymarket_fill(resp: dict, quantity: int) -> dict:
     if filled_shares > 0:
         notional = sum(float(e["lastShares"]) * float(e["lastPx"]["value"])
                        for e in executions if e.get("lastPx"))
-        fill_price = round(notional / filled_shares, 4)
+        fill_price = _short_price(round(notional / filled_shares, 4), intent)
 
     return {
         "status": status,
@@ -298,6 +309,25 @@ def _parse_polymarket_fill(resp: dict, quantity: int) -> dict:
         "fill_count": filled_shares,
         "raw": resp,
     }
+
+
+_PM_TERMINAL_STATES = ("ORDER_STATE_FILLED", "ORDER_STATE_CANCELED", "ORDER_STATE_CANCELLED",
+                       "ORDER_STATE_EXPIRED", "ORDER_STATE_REJECTED")
+
+
+def _polymarket_fill_from_order(order: dict, quantity: int) -> dict | None:
+    """Fill result from an orders.retrieve(id)["order"] record - the
+    authoritative source. None while the order is still working."""
+    state = order.get("state")
+    leaves = order.get("leavesQuantity")
+    if state not in _PM_TERMINAL_STATES and leaves not in (0, "0", 0.0):
+        return None
+    cum = float(order.get("cumQuantity") or 0)
+    avg = (order.get("avgPx") or {}).get("value")
+    price = _short_price(round(float(avg), 4), order.get("intent")) if cum > 0 and avg else None
+    status = "filled" if cum >= quantity - 1e-9 else ("partially_filled" if cum > 0 else "unfilled")
+    return {"status": status, "fill_price": price, "order_id": order.get("id"),
+            "requested_count": quantity, "fill_count": cum, "raw": order}
 
 
 def _place_polymarket_order(market_slug: str, side: str, price: float, size: float,
@@ -331,10 +361,34 @@ def _place_polymarket_order(market_slug: str, side: str, price: float, size: flo
     client = _polymarket_client()
     try:
         resp = client.orders.create(body)
+        result = _parse_polymarket_fill(resp, body["quantity"], body["intent"])
+        if result["status"] != "filled":
+            # The create() response's `executions` can be empty for an order
+            # that filled (live 2026-10-11) - confirm from the order record.
+            result = _confirm_polymarket_fill(client, resp.get("id"), body["quantity"], result)
     finally:
         client.close()
+    return result
 
-    return _parse_polymarket_fill(resp, body["quantity"])
+
+def _confirm_polymarket_fill(client, order_id, quantity: int, fallback: dict) -> dict:
+    """Poll orders.retrieve(order_id) (~1s max) for the final state. If it
+    can't be confirmed, return status "unknown" with fill_count None - the
+    caller must treat that as UNKNOWN, never as 0 filled."""
+    if order_id:
+        for attempt in range(6):
+            try:
+                rec = _polymarket_fill_from_order(
+                    client.orders.retrieve(order_id)["order"], quantity)
+            except Exception as e:  # noqa: BLE001 - retried, then reported unknown
+                log.warning("Polymarket order %s status check failed: %s", order_id, e)
+                rec = None
+            if rec is not None:
+                return rec
+            time.sleep(0.2)
+    unknown = dict(fallback)
+    unknown.update(status="unknown", fill_count=None, fill_price=None)
+    return unknown
 
 
 def _polymarket_client():
@@ -895,7 +949,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             return 0
         raw = result.get("fill_count")
         if raw is None:
-            return None if result.get("status") in ("filled", "partially_filled") else 0
+            return None if result.get("status") in ("filled", "partially_filled", "unknown") else 0
         try:
             return int(float(raw) + 1e-9)
         except (TypeError, ValueError):
@@ -968,14 +1022,33 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
 
     try:
         leg_2_result = send_leg("polymarket_us", poly_ref, poly_side, poly_limit, k_filled)
-    except Exception as e:  # noqa: BLE001 - treated as 0 filled -> unwind below
+    except Exception as e:  # noqa: BLE001 - outcome unknown, handled below
         log.error(
             "SEND FAILED for polymarket_us leg of %s - the order may or "
             "may not have actually gone through - CHECK MANUALLY: %s", pair, e)
-        leg_2_result = None
-    # An unusable Polymarket count is treated as 0 filled: the excess-unwind
-    # below then sells the Kalshi side back, the conservative direction.
-    p_filled = min(filled_count(leg_2_result) or 0, k_filled)
+        leg_2_result = {"status": "unknown", "fill_count": None}
+    p_count = filled_count(leg_2_result)
+    if p_count is None:
+        # 2026-10-11: Polymarket's fill state could not be confirmed. Selling
+        # the Kalshi side back here (the old behavior) is WRONG if the
+        # Polymarket order actually filled - that would leave BOTH an
+        # unhedged Polymarket position and no Kalshi hedge. Stop and alert;
+        # a human checks both positions.
+        log.error(
+            "LEG STATE UNKNOWN on %s: kalshi %s filled %d, polymarket_us fill "
+            "could not be confirmed - NOT selling Kalshi back. CHECK BOTH "
+            "POSITIONS MANUALLY (`python -m bot.naked_positions`).",
+            pair, team_kalshi, k_filled)
+        _record_naked_position(
+            pair, filled_platform="kalshi", filled_ref=kalshi_ref,
+            filled_side=kalshi_side, filled_price=k_price,
+            size_per_leg=k_filled * k_price, other_platform="polymarket_us",
+            other_ref=poly_ref, other_side=poly_side,
+            other_price_attempted=fresh_poly_ask)
+        risk_manager.record_fill_result(0.0, position_closed=False)
+        _resolve_arb_fill(arb_fill_row_id, "polymarket_unknown")
+        raise LegFailure(f"polymarket_us fill state unknown for {pair}")
+    p_filled = min(p_count, k_filled)
 
     # --- Step 3: reconcile ---
     if p_filled == k_filled:

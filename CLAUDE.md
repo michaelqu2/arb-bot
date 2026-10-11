@@ -4270,3 +4270,36 @@ streaming updates; DISAGREEMENT appears on 675 of 710 closes - real
 edges almost always come with a venue disagreement, so the clean-only
 policy is what keeps order volume low (a strategy finding, not a defect).
 1,552 tests. live_detector restarted 02:06.
+
+## Real 1-contract fill tests on both venues + a dangerous Polymarket fill-reading bug — 2026-10-11
+
+Michael asked what blocks real fills. Every one of the 10 real Kalshi IOC
+misses kept showing the same cheap ask in the WS feed AFTERWARDS (e.g.
+Penn St @0.09 reappeared 30x), yet the feed matched REST 11/12 - so with
+his OK ("Yes, run the test") two tiny real fills were placed:
+  - **Kalshi**: 1 x KXNCAAFGAME-26OCT17ELONSTAN-ELON yes @ the displayed
+    $0.03 on a quiet pre-game market -> FILLED in 289ms (+$0.0021 fee).
+    Order path proven; the in-game misses are flickering market-maker
+    quotes (pulled/re-posted faster than any IOC can land), not a bug.
+    Holding 1 contract, settles itself 2026-10-17.
+  - **Polymarket US**: 1 x asc-nfl-phi-jax-2026-10-11-pos-33pt5 BUY_SHORT
+    @ $0.035 -> **filled for real** (orders.retrieve: ORDER_STATE_FILLED,
+    cumQuantity 1, leavesQuantity 0; position netPosition -1, cost 0.035)
+    **but the create() response had "executions": [] and the bot read it
+    as "unfilled"**. In a real arb that means: Kalshi fills, Polymarket
+    "misses" (actually filled), bot sells Kalshi back -> an UNHEDGED
+    Polymarket position the bot thinks is flat. Also: Polymarket reports a
+    BUY_SHORT fill as the LONG price (avgPx 0.965 for a 0.035 short).
+    Polymarket commission on that fill: 0 bps.
+Fixes in `bot/executor.py`: `_place_polymarket_order` now confirms any
+not-clearly-filled create() via `orders.retrieve(id)` (`_confirm_
+polymarket_fill`, ~1s of 0.2s polls) and parses the order record
+(`_polymarket_fill_from_order`); short fills converted (`_short_price`);
+if the state still can't be confirmed -> status "unknown". The executor
+treats an unknown Polymarket result (or a Polymarket send exception)
+AFTER a Kalshi fill as: alert + LegFailure + counted open, and does NOT
+sell Kalshi back (status 'polymarket_unknown') - a human checks both.
+Verified on the real order: old reading "unfilled 0", new reading
+"filled 1 @ 0.035". 1,557 tests. live_detector restarted 02:40.
+Next step proposed (not built): "maker mode" - rest Kalshi limit orders
+at arb-locking prices instead of IOC-chasing flickering asks.

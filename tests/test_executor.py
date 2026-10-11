@@ -149,6 +149,7 @@ class _FakePolyClient:
     create_calls: list
     response: dict
     closed: bool = False
+    order_record: object = None   # dict, Exception, or None (-> unreachable)
 
     def close(self):
         self.closed = True
@@ -162,9 +163,16 @@ class _FakeOrdersResource:
         self._client.create_calls.append(params)
         return self._client.response
 
+    def retrieve(self, order_id):
+        rec = self._client.order_record
+        if rec is None or isinstance(rec, Exception):
+            raise rec or RuntimeError("unreachable")
+        return {"order": rec}
 
-def _install_fake_polymarket(monkeypatch, response):
-    fake = _FakePolyClient(create_calls=[], response=response)
+
+def _install_fake_polymarket(monkeypatch, response, order_record=None):
+    monkeypatch.setattr(executor.time, "sleep", lambda s: None)
+    fake = _FakePolyClient(create_calls=[], response=response, order_record=order_record)
     fake.orders = _FakeOrdersResource(fake)
 
     class _FakePolymarketUSCls:
@@ -207,10 +215,72 @@ def test_polymarket_short_side_maps_to_buy_short_intent(monkeypatch):
     assert fake.create_calls[0]["intent"] == "ORDER_INTENT_BUY_SHORT"
 
 
-def test_polymarket_no_executions_is_unfilled(monkeypatch):
-    _install_fake_polymarket(monkeypatch, {"id": "o1", "executions": []})
+def test_polymarket_empty_executions_but_order_filled_is_read_as_filled(monkeypatch):
+    # REAL case, 2026-10-11: create() returned "executions": [] for an order
+    # orders.retrieve() showed FILLED (cumQuantity 1, leavesQuantity 0).
+    _install_fake_polymarket(
+        monkeypatch, {"id": "o1", "executions": []},
+        order_record={"id": "o1", "state": "ORDER_STATE_FILLED", "cumQuantity": 1,
+                      "leavesQuantity": 0, "avgPx": {"value": "0.9650"},
+                      "intent": "ORDER_INTENT_BUY_SHORT"})
+    result = executor._place_polymarket_order("slug-1", "short", 0.035, 0.035, count=1)
+    assert result["status"] == "filled" and result["fill_count"] == 1
+    assert result["fill_price"] == 0.035   # avgPx is the LONG price for a short buy
+
+
+def test_polymarket_canceled_order_is_unfilled(monkeypatch):
+    _install_fake_polymarket(
+        monkeypatch, {"id": "o1", "executions": []},
+        order_record={"id": "o1", "state": "ORDER_STATE_CANCELED", "cumQuantity": 0,
+                      "leavesQuantity": 0, "intent": "ORDER_INTENT_BUY_LONG"})
     result = executor._place_polymarket_order("slug-1", "long", 0.40, 4.0)
-    assert result["status"] == "unfilled"
+    assert result["status"] == "unfilled" and result["fill_count"] == 0
+
+
+def test_polymarket_unconfirmable_order_is_unknown_not_unfilled(monkeypatch):
+    _install_fake_polymarket(monkeypatch, {"id": "o1", "executions": []},
+                             order_record=RuntimeError("timeout"))
+    result = executor._place_polymarket_order("slug-1", "long", 0.40, 4.0)
+    assert result["status"] == "unknown" and result["fill_count"] is None
+
+
+def test_polymarket_short_execution_prices_are_converted():
+    resp = {"id": "o1", "executions": [{"lastShares": "2", "lastPx": {"value": "0.96"}}]}
+    r = executor._parse_polymarket_fill(resp, 2, "ORDER_INTENT_BUY_SHORT")
+    assert r["fill_price"] == 0.04
+
+
+def test_unknown_polymarket_state_after_kalshi_fill_stops_without_selling_back(monkeypatch):
+    _stub_recheck(monkeypatch)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor.config, "ARB_MAX_SLIPPAGE_CENTS", 0)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, count=None, **k: {"status": "filled", "fill_price": 0.40,
+                                                     "fill_count": float(count)})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: {"status": "unknown", "fill_count": None})
+    calls = _stub_naked_position_db(monkeypatch)
+    monkeypatch.setattr(executor, "_resolve_via_unwind",
+                        lambda *a, **k: pytest.fail("must NOT sell Kalshi back on unknown"))
+    rm = RiskManager()
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(), rm, 10.0)
+    assert rm.open_position_count == 1 and len(calls) == 1
+
+
+def test_polymarket_send_exception_is_unknown_not_a_sell_back(monkeypatch):
+    _stub_recheck(monkeypatch)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor, "_place_kalshi_order",
+                        lambda *a, count=None, **k: {"status": "filled", "fill_price": 0.40,
+                                                     "fill_count": float(count)})
+    monkeypatch.setattr(executor, "_place_polymarket_order",
+                        lambda *a, **k: (_ for _ in ()).throw(TimeoutError("timed out")))
+    _stub_naked_position_db(monkeypatch)
+    monkeypatch.setattr(executor, "_resolve_via_unwind",
+                        lambda *a, **k: pytest.fail("must NOT sell Kalshi back on unknown"))
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(), RiskManager(), 10.0)
 
 
 def test_polymarket_fill_price_is_volume_weighted_across_executions(monkeypatch):
