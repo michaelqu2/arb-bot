@@ -2295,8 +2295,8 @@ def _maybe_execute(live, combo: dict, risk_manager, now: float) -> None:
         live.exec_map = derive_exec_map(live)   # once per live object
     if live.exec_map is None:
         return
-    blocking = [f for f in live.matched.flags
-                if not (config.ALLOW_DISAGREEMENT_TRADES and f.startswith("DISAGREEMENT"))]
+    blocking = executor.fast_path_blocking(live.matched.flags, config.ALLOW_DISAGREEMENT_TRADES,
+                                           config.ALLOW_KALSHI_STALE_TRADES)
     if getattr(live, "win_ticks", None) is not None:
         live.win_ticks += 1
         if blocking:
@@ -2387,6 +2387,7 @@ def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
             trade_size_dollars=config.MAX_TRADE_SIZE_DOLLARS,
             source="live_detector", fee_fn=fee_fn,
             allow_disagreement=config.ALLOW_DISAGREEMENT_TRADES,
+            allow_kalshi_stale=config.ALLOW_KALSHI_STALE_TRADES,
             live_quotes=live_quotes, leg_map=leg_map)
     except executor.LegFailure:
         log.error(

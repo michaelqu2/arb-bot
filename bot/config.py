@@ -360,6 +360,12 @@ ARB_MAX_ATTEMPTS_PER_GAME = int(os.environ.get("ARB_MAX_ATTEMPTS_PER_GAME", "10"
 # 1c at a time, highest first). Better prices still fill at the better
 # price - a limit is a cap, not a target.
 ARB_MAX_SLIPPAGE_CENTS = int(os.environ.get("ARB_MAX_SLIPPAGE_CENTS", "2"))
+# 2026-10-11 (after the Kalshi ghost-level fix; Michael: "do it"): let
+# Kalshi-side STALE QUOTE / STALE PRICE / THIN BOOK flags through the
+# fast-path gate, and cap each fast-path trade at ARB_MAX_CONTRACTS
+# contracts (0 = no cap) while testing.
+ALLOW_KALSHI_STALE_TRADES = os.environ.get("ALLOW_KALSHI_STALE_TRADES", "0") == "1"
+ARB_MAX_CONTRACTS = int(os.environ.get("ARB_MAX_CONTRACTS", "0"))
 
 # --- Maker mode (bot/maker.py), 2026-10-11 ---------------------------------
 # Built ON TOP of the fill-or-cancel fast path, not instead of it (Michael:

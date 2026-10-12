@@ -974,9 +974,31 @@ def _polymarket_us_ask(market_slug: str, want_away_team: bool) -> float | None:
         return None
 
 
+def fast_path_blocking(flags, allow_disagreement: bool = False,
+                       allow_kalshi_stale: bool = False) -> list:
+    """Flags that block a real fast-path trade. DISAGREEMENT passes when
+    allow_disagreement; Kalshi-side STALE QUOTE / STALE PRICE / THIN BOOK
+    pass when allow_kalshi_stale (2026-10-11, Michael: "do it" - those
+    checks were guarding a Kalshi book replica that turned out to carry
+    ghost levels; with it fixed and matching REST 320/320, a quiet Kalshi
+    quote is real resting liquidity, and an IOC that misses it costs
+    nothing). Everything else - Polymarket-side staleness, rules drift,
+    missing asks - still blocks."""
+    out = []
+    for f in flags:
+        if allow_disagreement and f.startswith("DISAGREEMENT"):
+            continue
+        if (allow_kalshi_stale and f.startswith(("STALE QUOTE", "STALE PRICE", "THIN BOOK"))
+                and "kalshi:" in f and "polymarket_us:" not in f):
+            continue
+        out.append(f)
+    return out
+
+
 def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
                                 trade_size_dollars: float, source: str = "main",
                                 fee_fn=None, allow_disagreement: bool = False,
+                                allow_kalshi_stale: bool = False,
                                 live_quotes=None, leg_map: dict | None = None):
     """
     `matched` is a bot.mlb_matcher.MatchedGame, `opportunity` one dict from
@@ -1018,8 +1040,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     # actual stale-quote pick-off risk DISAGREEMENT stood in for - every
     # flag OTHER than DISAGREEMENT (those, rules drift, missing asks, ...)
     # still blocks. bot/main.py's REST path keeps the strict rule.
-    blocking = [f for f in matched.flags
-                if not (allow_disagreement and f.startswith("DISAGREEMENT"))]
+    blocking = fast_path_blocking(matched.flags, allow_disagreement, allow_kalshi_stale)
     if blocking:
         log.warning(
             "Not executing %s — match is flagged, treat as un-hedged: %s",
@@ -1166,6 +1187,8 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     # by the top-of-book size on each leg when known (so a fill-or-cancel
     # order at that price can actually fill in full).
     n = int(trade_size_dollars // combined)
+    if config.ARB_MAX_CONTRACTS > 0:          # testing cap (Michael: small contracts)
+        n = min(n, config.ARB_MAX_CONTRACTS)
     for avail in (kalshi_size, poly_size):
         if avail is not None:
             n = min(n, int(avail))

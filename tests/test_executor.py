@@ -1464,3 +1464,17 @@ def test_release_frees_a_flat_polymarket_position(monkeypatch):
     rm.record_fill_result(0.0, position_closed=False)
     assert executor.release_settled_positions(rm, counted_since=0) == 1
     assert rm.open_position_count == 0
+
+
+def test_fast_path_blocking_lets_only_kalshi_side_staleness_through():
+    flags = ["DISAGREEMENT over ask 15c apart",
+             "STALE PRICE: kalshi:under ask 0.06 is 9c from last trade",
+             "THIN BOOK: kalshi:under only 3 contracts",
+             "STALE QUOTE: kalshi:under no trade in 12s"]
+    assert executor.fast_path_blocking(flags) == flags
+    assert executor.fast_path_blocking(flags, True, False) == flags[1:]
+    assert executor.fast_path_blocking(flags, True, True) == []
+    pm = ["STALE QUOTE: polymarket_us:over no trade in 30s", "THIN BOOK: polymarket_us:over 1"]
+    assert executor.fast_path_blocking(pm, True, True) == pm
+    assert executor.fast_path_blocking(["Kalshi rules text drifted"], True, True) == \
+        ["Kalshi rules text drifted"]

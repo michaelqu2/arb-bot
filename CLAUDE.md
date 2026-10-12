@@ -4473,3 +4473,13 @@ at <= 1e-9). Re-check: 0/320 mismatches. Every earlier finding that
 leaned on Kalshi WS prices (IOC misses blamed on flicker, flicker counts,
 maker/lead-lag paper results, many DISAGREEMENT flags) was measured on a
 partly-ghosted book and should be re-measured. 1,652 tests.
+Loosened fast-path gate, 2026-10-12 03:04 (Michael: "do it"): after the
+ghost fix, 67 windows in ~35 min were ALL blocked (every tick had
+DISAGREEMENT + Kalshi-side STALE/THIN), 64 lasted < 0.5s. New
+`executor.fast_path_blocking()` (shared by live_detector's pre-filter and
+the executor): DISAGREEMENT passes with ALLOW_DISAGREEMENT_TRADES,
+Kalshi-side STALE QUOTE/STALE PRICE/THIN BOOK pass with
+ALLOW_KALSHI_STALE_TRADES; Polymarket-side staleness, rules drift and
+missing asks still block. `ARB_MAX_CONTRACTS` caps a fast-path trade
+(set to 1). All three set in .env. Kalshi still goes first (a miss = no
+exposure). 1,653 tests.
