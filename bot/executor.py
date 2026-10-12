@@ -1057,8 +1057,11 @@ def _log_attempt(rec: dict) -> None:
     try:
         import json
         import os
-        os.makedirs("data", exist_ok=True)
-        with open(time.strftime("data/arb_attempts_%Y%m%d.jsonl"), "a") as f:
+        # next to the DB (tests point config.DB_PATH at a temp dir, so test
+        # runs can never write into the live attempt log)
+        folder = os.path.dirname(os.path.abspath(config.DB_PATH))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, time.strftime("arb_attempts_%Y%m%d.jsonl")), "a") as f:
             f.write(json.dumps({"t": round(time.time(), 3), **rec}) + "\n")
     except Exception as e:  # noqa: BLE001
         log.debug("could not log attempt: %s", e)

@@ -1578,7 +1578,10 @@ def test_parallel_attempt_logs_liquidity(monkeypatch, tmp_path):
         executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745),
                                              RiskManager(), 10.0)
     import json
-    recs = [json.loads(l) for f in (tmp_path / "data").glob("arb_attempts_*.jsonl")
+    import os
+    folder = os.path.dirname(os.path.abspath(executor.config.DB_PATH))
+    from pathlib import Path
+    recs = [json.loads(l) for f in Path(folder).glob("arb_attempts_*.jsonl")
             for l in f.read_text().splitlines()]
     assert len(recs) == 1
     r = recs[0]
