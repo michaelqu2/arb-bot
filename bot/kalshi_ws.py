@@ -65,9 +65,15 @@ def _cents(price) -> int:
     return round(val) if val > 1 else round(val * 100)
 
 
-def _qty(quantity) -> int:
-    """'5.00' -> 5. Kalshi order sizes are whole contracts."""
-    return round(float(quantity))
+def _qty(quantity) -> float:
+    """'5.37' -> 5.37. Kept EXACT (2026-10-11 fix): Kalshi now trades
+    fractional contracts, and the old round-to-int left GHOST levels - e.g.
+    +1.5 (->2), -0.5 (->0), -1.0 (->-1) leaves 1 contract that no longer
+    exists. A ghost NO bid at the top makes the YES ask look cheaper than it
+    is; a live REST comparison found 42/320 mismatches, most of them exactly
+    a phantom 1-lot top level, and every real lead-lag/IOC order chasing
+    such a price missed."""
+    return round(float(quantity), 4)
 
 
 def _translate_delta(raw: dict) -> dict:

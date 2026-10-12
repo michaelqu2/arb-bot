@@ -23,9 +23,9 @@ def test_cents_tolerates_an_already_cents_int():
     assert _cents(46) == 46  # legacy shape, if it ever appears
 
 
-def test_qty_rounds_the_fp_string():
+def test_qty_keeps_fractional_contracts_exact():
     assert _qty("5.00") == 5
-    assert _qty("100446.8800") == 100447
+    assert _qty("100446.8800") == 100446.88
 
 
 def test_translate_delta_maps_the_real_field_names():
@@ -66,7 +66,7 @@ def test_translate_book_matches_the_real_wire_shape():
     }
     out = _translate_book(real_snapshot_body)
     assert out["yes"] == []  # no yes_dollars_fp key in this real message
-    assert out["no"] == [[1, 44924], [2, 1570], [99, 220405]]
+    assert out["no"] == [[1, 44924.44], [2, 1569.99], [99, 220404.76]]
 
 
 class _FakeKey:
@@ -264,3 +264,16 @@ def test_unhandled_message_shape_is_logged_and_skipped_not_fatal(caplog):
     s._handle(bad)  # must not raise
     assert s.books["A"].seq == 1  # untouched by the bad message
     assert "failed to handle message" in caplog.text
+
+
+
+def test_fractional_deltas_leave_no_ghost_level():
+    # 2026-10-11 live: rounding each delta to an int left phantom 1-lot top
+    # levels (REST had none), making the opposite ask look cheaper than real.
+    from bot.kalshi_orderbook import OrderBook
+    b = OrderBook("T")
+    b.apply_snapshot({"yes": [], "no": [[60, 3.0]]}, seq=1)
+    for i, d in enumerate(["1.5", "-0.5", "-1.0"], start=2):
+        b.apply_delta(_translate_delta({"side": "no", "price_dollars": "0.6800", "delta_fp": d}), seq=i)
+    assert 68 not in b.no                      # old int rounding left {68: 1}
+    assert b.yes_ask_cents() == 40             # from the real 60c NO bid, not a ghost at 68

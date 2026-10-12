@@ -42,7 +42,7 @@ class SequenceGap(Exception):
 class OrderBook:
     def __init__(self, market_ticker: str):
         self.market_ticker = market_ticker
-        # price_cents -> total resting quantity at that price
+        # price_cents -> total resting quantity at that price (exact; may be fractional)
         self.yes: dict[int, int] = {}
         self.no: dict[int, int] = {}
         self.seq: int | None = None
@@ -71,8 +71,9 @@ class OrderBook:
     # --- feed handlers ----------------------------------------------------
 
     def apply_snapshot(self, msg: dict, seq: int, ts: float | None = None) -> None:
-        self.yes = {int(p): int(q) for p, q in msg.get("yes", []) if int(q) > 0}
-        self.no = {int(p): int(q) for p, q in msg.get("no", []) if int(q) > 0}
+        # quantities kept exact (fractional contracts exist) - see kalshi_ws._qty
+        self.yes = {int(p): float(q) for p, q in msg.get("yes", []) if float(q) > 1e-9}
+        self.no = {int(p): float(q) for p, q in msg.get("no", []) if float(q) > 1e-9}
         self.seq = seq
         self.ts = ts
 
@@ -84,8 +85,8 @@ class OrderBook:
 
         book = self.yes if msg["side"] == "yes" else self.no
         price = int(msg["price"])
-        new_qty = book.get(price, 0) + int(msg["delta"])
-        if new_qty > 0:
+        new_qty = round(book.get(price, 0) + float(msg["delta"]), 4)
+        if new_qty > 1e-9:
             book[price] = new_qty
         else:
             book.pop(price, None)

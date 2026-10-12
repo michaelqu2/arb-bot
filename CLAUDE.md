@@ -4458,3 +4458,18 @@ Also: lead-lag per-game cap lifted (LEADLAG_MAX_LIVE_PER_GAME=0), up to 4
 games in flight at once (Michael: "lift the limit so there can be as many
 as test going"). Polymarket's event `period` IS populated in-game (MLB:
 'Top 1st', 'Mid 1st', 'Bot 1st', 'End 1st' ...). 1,651 tests.
+**ROOT CAUSE of the "Kalshi flicker" misses, found 2026-10-11 ~18:15**:
+the Kalshi order-book replica was WRONG, not the market. Kalshi now trades
+fractional contracts (fills like 701.25, 64.71), and `kalshi_ws._qty()`
+rounded every snapshot level and delta to an int - accumulated rounding
+left GHOST levels (e.g. +1.5->2, -0.5->0, -1.0->-1 leaves a phantom 1-lot).
+A ghost NO bid at the top makes the YES ask look cheaper than it is. A
+live WS-vs-REST comparison on 64 in-play markets: 42/320 mismatches, most
+of them exactly a phantom 1-contract top level; Kalshi's own trade prints
+around the four lead-lag attempts showed the "moved" prices never traded
+(e.g. bot saw LAD F5 yes 0.48, market was trading 0.71). Fixed: quantities
+kept exact (`_qty` -> float, OrderBook stores floats, a level is dropped
+at <= 1e-9). Re-check: 0/320 mismatches. Every earlier finding that
+leaned on Kalshi WS prices (IOC misses blamed on flicker, flicker counts,
+maker/lead-lag paper results, many DISAGREEMENT flags) was measured on a
+partly-ghosted book and should be re-measured. 1,652 tests.
