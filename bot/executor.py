@@ -84,6 +84,11 @@ class LegFailure(Exception):
     pass
 
 
+class OrderRejected(Exception):
+    """The venue refused the order request (HTTP 4xx): no order exists, so
+    nothing can have filled - unlike a timeout, which is UNKNOWN state."""
+
+
 def _record_naked_position(game_key, *, filled_platform, filled_ref,
                             filled_side, filled_price, size_per_leg,
                             other_platform, other_ref, other_side,
@@ -228,6 +233,12 @@ def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
         body["reduce_only"] = True
 
     resp = _http().post(url, json=body, headers=headers, timeout=10)
+    if 400 <= resp.status_code < 500:
+        # A 4xx means Kalshi refused the request: no order exists (2026-10-12:
+        # a 400 used to surface as "state unknown" - a needless manual-check
+        # alert - and its reason was never logged).
+        raise OrderRejected(f"Kalshi rejected order on {ticker} ({resp.status_code}): "
+                            f"{resp.text[:300]}")
     resp.raise_for_status()
     data = resp.json()
 
@@ -1081,7 +1092,11 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
     from concurrent.futures import ThreadPoolExecutor
 
     def _k():
-        r = _place_kalshi_order(kalshi_ref, kalshi_side, kalshi_limit, kalshi_limit, count=1)
+        try:
+            r = _place_kalshi_order(kalshi_ref, kalshi_side, kalshi_limit, kalshi_limit, count=1)
+        except OrderRejected as e:
+            log.warning("%s - Kalshi order refused, nothing placed: %s", pair, e)
+            return 0, None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
     def _p():
@@ -1442,6 +1457,9 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
              "websocket" if live_quotes else "rest")
     try:
         leg_1_result = send_leg("kalshi", kalshi_ref, kalshi_side, kalshi_limit, n)
+    except OrderRejected as e:
+        log.warning("%s - nothing placed, no exposure: %s", pair, e)
+        leg_1_result = {"status": "unfilled", "fill_count": 0.0, "fill_price": None}
     except Exception as e:  # noqa: BLE001 - outcome unknown: alert, never send leg 2
         log.error(
             "SEND FAILED for kalshi leg of %s - the order may or may not "
@@ -1589,7 +1607,12 @@ def execute_leadlag(sig: dict, risk_manager, fee_fn) -> dict:
             int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price"))
 
     def _k():
-        r = _place_kalshi_order(sig["k_ref"], sig["k_kind"], sig["k_lim"], sig["k_lim"], count=1)
+        try:
+            r = _place_kalshi_order(sig["k_ref"], sig["k_kind"], sig["k_lim"], sig["k_lim"],
+                                    count=1)
+        except OrderRejected as e:
+            log.warning("%s - Kalshi order refused, nothing placed: %s", pair, e)
+            return 0, None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
     with ThreadPoolExecutor(max_workers=2) as pool:

@@ -1587,3 +1587,31 @@ def test_parallel_attempt_logs_liquidity(monkeypatch, tmp_path):
     r = recs[0]
     assert r["kalshi_filled"] == 1 and r["poly_filled"] == 0
     assert "kalshi_size" in r and "poly_size" in r and r["kalshi_ask"] == 0.14
+
+
+def test_kalshi_4xx_is_a_rejection_not_unknown_state(monkeypatch):
+    class _Resp:
+        status_code = 400
+        text = '{"error": {"code": "invalid_parameters"}}'
+        def raise_for_status(self): raise AssertionError("should not get here")
+    monkeypatch.setattr(executor.requests, "post", lambda *a, **k: _Resp())
+    monkeypatch.setattr(executor.kalshi_auth, "auth_headers", lambda *a: {})
+    with pytest.raises(executor.OrderRejected) as e:
+        executor._place_kalshi_order("T", "yes", 0.23, 0.23, count=1)
+    assert "invalid_parameters" in str(e.value)
+
+
+def test_parallel_kalshi_rejection_with_no_polymarket_fill_is_a_clean_miss(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.14, poly_ask=0.745)
+    _record_orders(monkeypatch, poly_fill=0)
+    def rejected(*a, **k):
+        raise executor.OrderRejected("400 bad request")
+    monkeypatch.setattr(executor, "_place_kalshi_order", rejected)
+    monkeypatch.setattr(executor.config, "ARB_MAX_CONTRACTS", 1)
+    monkeypatch.setattr(executor.config, "ARB_PARALLEL_LEGS", True)
+    released, naked = [], []
+    monkeypatch.setattr(executor.db, "release_arb_fill_after_miss", lambda row: released.append(row))
+    monkeypatch.setattr(executor, "_record_naked_position", lambda *a, **k: naked.append(1))
+    rm = RiskManager()
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745), rm, 10.0)
+    assert r is None and released and not naked and rm.open_position_count == 0
