@@ -407,6 +407,13 @@ MAKER_PAPER_LATENCY_S = float(os.environ.get("MAKER_PAPER_LATENCY_S", "0.3"))
 # --- Lead-lag paper test (bot/leadlag.py), 2026-10-11: Polymarket leg first
 # right after a CONFIRMED Kalshi move. No orders.
 LEADLAG_PAPER = os.environ.get("LEADLAG_PAPER", "1") == "1"
+# --- Polymarket-side maker paper test (bot/pm_maker.py), 2026-10-12. No orders.
+PM_MAKER_PAPER = os.environ.get("PM_MAKER_PAPER", "1") == "1"
+PM_MAKER_MAX_GAP_CENTS = int(os.environ.get("PM_MAKER_MAX_GAP_CENTS", "2"))     # bid <= this below PM ask
+PM_MAKER_KALSHI_SLIPPAGE_CENTS = int(os.environ.get("PM_MAKER_KALSHI_SLIPPAGE_CENTS", "1"))
+PM_MAKER_MAX_HEDGE_LOSS_CENTS = int(os.environ.get("PM_MAKER_MAX_HEDGE_LOSS_CENTS", "1"))
+PM_MAKER_QUIET_S = float(os.environ.get("PM_MAKER_QUIET_S", "5"))
+PM_MAKER_LATENCY_S = float(os.environ.get("PM_MAKER_LATENCY_S", "0.3"))
 LEADLAG_MOVE_CENTS = int(os.environ.get("LEADLAG_MOVE_CENTS", "2"))      # Kalshi move size
 LEADLAG_CONFIRM_S = float(os.environ.get("LEADLAG_CONFIRM_S", "1.0"))    # ...that held this long
 LEADLAG_MAX_AGE_S = float(os.environ.get("LEADLAG_MAX_AGE_S", "3.0"))    # ...and is still this fresh

@@ -4519,3 +4519,29 @@ causes poly to not fill"):
     %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\arb-bot-watchdog.cmd.
   - PC clock is ~1.25s behind Polymarket's (measured from transactTime);
     resync needs admin. 1,661 tests.
+
+## Polymarket-side maker (paper) — 2026-10-12
+
+Michael: "ok yes do that also there is def arb opportunities. we are just
+so slow and the market we are looking is quite small... for 2 do it later
+we still want to test them out and see which one is fillable" - so NO
+persistence/"gap must hold" filter yet: every window keeps being tried at
+1 contract and logged (data/arb_attempts_<date>.jsonl) until real data
+shows which kind fills. Since the speed fixes: Bruno Fernandez (Kalshi
+only, -$0.01), Rodriguez-Cigarran (Kalshi 400-rejected, $0), 2x LAD@MIL
+(neither, $0). A Kalshi 4xx order response is now `executor.OrderRejected`
+(no order exists) - a clean miss in every path, with Kalshi's reason
+logged - instead of "state unknown".
+`bot/pm_maker.py` `PMMakerPaper` (config.PM_MAKER_PAPER, default on, no
+orders): the inverse of the first maker attempt. Kalshi's books are deep
+and its IOC leg fills almost every time; Polymarket's cheap quote is the
+one that vanishes. So: rest a bid on POLYMARKET at the highest price that
+locks MIN_ARB_EDGE vs the other side's Kalshi ask (+ PM_MAKER_KALSHI_
+SLIPPAGE_CENTS), only when <= PM_MAKER_MAX_GAP_CENTS below Polymarket's
+ask; fill when Polymarket's ask reaches the bid (0.3s to land/cancel,
+queue ignored -> optimistic counts); hedge judged 0.3s later on Kalshi.
+Variants "none" and "quiet" (Polymarket ask on our side not dropping,
+Kalshi hedge ask not rising, for PM_MAKER_QUIET_S). Outcomes in
+data/pm_maker_paper_<date>.jsonl, "PM MAKER PAPER" every 5 min in the log.
+Real Polymarket resting orders come only after this paper data looks
+good. 1,669 tests.

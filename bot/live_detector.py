@@ -90,6 +90,8 @@ _MAKER = None
 _PAPER_MAKER = None
 # Lead-lag paper test (config.LEADLAG_PAPER) - see bot/leadlag.py.
 _LEADLAG = None
+# Polymarket-side maker paper test (config.PM_MAKER_PAPER) - see bot/pm_maker.py.
+_PM_MAKER = None
 
 log = logging.getLogger("live_detector")
 
@@ -3093,6 +3095,13 @@ def _recompute_window(live, combo: dict | None, out, threshold: float,
     open/close pair instead of disappearing into whichever one happens to
     have the single highest peak edge over an entire game.
     """
+    if _PM_MAKER is not None:
+        pmm_fee_fn = _EXECUTION_FEE_FN.get(type(live))
+        if pmm_fee_fn is not None and hasattr(live, "exec_map"):
+            try:
+                _PM_MAKER.on_tick(live, pmm_fee_fn, now)
+            except Exception:  # noqa: BLE001 - a simulation must never break trading
+                log.exception("pm maker paper tick failed")
     if _LEADLAG is not None:
         ll_fee_fn = _EXECUTION_FEE_FN.get(type(live))
         if ll_fee_fn is not None and hasattr(live, "exec_map"):
@@ -3575,7 +3584,10 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     out_path = out_path or time.strftime("data/live_windows_%Y%m%d.jsonl")
     out = open(out_path, "a", buffering=1)
 
-    global _MAKER, _PAPER_MAKER, _LEADLAG
+    global _MAKER, _PAPER_MAKER, _LEADLAG, _PM_MAKER
+    if config.PM_MAKER_PAPER:
+        from . import pm_maker as _pmm
+        _PM_MAKER = _pmm.PMMakerPaper(time.strftime("data/pm_maker_paper_%Y%m%d.jsonl"))
     paper_task = None
     if config.LEADLAG_PAPER:
         from . import leadlag as _ll
@@ -3610,6 +3622,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                 log.warning("PAPER MAKER %s", pm.summary())
                 if _LEADLAG is not None:
                     log.warning("LEADLAG PAPER %s", _LEADLAG.summary())
+                if _PM_MAKER is not None:
+                    log.warning("PM MAKER PAPER %s", _PM_MAKER.summary())
         paper_task = asyncio.ensure_future(_paper_summary())
     fill_stream = fill_task = backstop_task = release_task = warm_task = None
     if risk_manager is not None:
