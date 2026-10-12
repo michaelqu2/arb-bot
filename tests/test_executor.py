@@ -1488,3 +1488,47 @@ def test_arb_max_contracts_caps_a_fast_path_trade(monkeypatch):
         _FakeMatchedGame(), _opportunity(0.14, 0.745), RiskManager(), 10.0)
     assert [o[3] for o in sent] == [1, 1]
     assert result["status"] == "complete" and result["contracts"] == 1
+
+
+def _parallel_setup(monkeypatch, kalshi_fill=None, poly_fill=None):
+    _stub_recheck(monkeypatch, kalshi_ask=0.14, poly_ask=0.745)
+    sent = _record_orders(monkeypatch, kalshi_fill=kalshi_fill, poly_fill=poly_fill)
+    monkeypatch.setattr(executor.config, "ARB_MAX_CONTRACTS", 1)
+    monkeypatch.setattr(executor.config, "ARB_PARALLEL_LEGS", True)
+    unwinds = []
+    monkeypatch.setattr(executor, "_resolve_via_unwind",
+                        lambda row, **k: unwinds.append((k["platform"], k["held_count"])))
+    return sent, unwinds
+
+
+def test_parallel_legs_both_filled(monkeypatch):
+    sent, unwinds = _parallel_setup(monkeypatch)
+    rm = RiskManager()
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745), rm, 10.0)
+    assert sorted(o[0] for o in sent) == ["kalshi", "polymarket_us"] and all(o[3] == 1 for o in sent)
+    assert r["status"] == "complete" and not unwinds and rm.open_position_count == 0
+
+
+def test_parallel_legs_only_polymarket_filled_sells_it_back(monkeypatch):
+    sent, unwinds = _parallel_setup(monkeypatch, kalshi_fill=0)
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745),
+                                             RiskManager(), 10.0)
+    assert unwinds == [("polymarket_us", 1)]
+
+
+def test_parallel_legs_only_kalshi_filled_sells_it_back(monkeypatch):
+    sent, unwinds = _parallel_setup(monkeypatch, poly_fill=0)
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745),
+                                             RiskManager(), 10.0)
+    assert unwinds == [("kalshi", 1)]
+
+
+def test_parallel_legs_neither_filled_releases_for_retry(monkeypatch):
+    sent, unwinds = _parallel_setup(monkeypatch, kalshi_fill=0, poly_fill=0)
+    released = []
+    monkeypatch.setattr(executor.db, "release_arb_fill_after_miss", lambda row: released.append(row))
+    rm = RiskManager()
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745), rm, 10.0)
+    assert r is None and released and not unwinds and rm.open_position_count == 0

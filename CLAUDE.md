@@ -4483,3 +4483,16 @@ ALLOW_KALSHI_STALE_TRADES; Polymarket-side staleness, rules drift and
 missing asks still block. `ARB_MAX_CONTRACTS` caps a fast-path trade
 (set to 1). All three set in .env. Kalshi still goes first (a miss = no
 exposure). 1,653 tests.
+First real fills under the loosened gate, 2026-10-12 ~03:25 (ATP
+Challenger): Kalshi FILLED 2/2 (the fixed book is real), Polymarket missed
+2/2 and both Kalshi contracts were sold back for -$0.01 each. The
+Polymarket order expired at insert (no in-play delay: insertTime ==
+lastTransactTime) - its price had moved during the ~0.66s leg-in wait for
+Kalshi's confirmation. A WS-vs-REST check of Polymarket's book found no
+replica bug (mismatches only on one fast-moving match, both sources
+moving, feed <0.7s old). Fix: `executor._parallel_one_pair()` - with
+config.ARB_PARALLEL_LEGS (set in .env) and a 1-contract trade, both legs
+go out at once; one-sided fill -> sold back; neither -> archived for
+retry; unknown -> alert. Also: tests/conftest.py now pins live-tunable
+trading switches to code defaults (the live .env's ARB_MAX_CONTRACTS=1 had
+leaked into 7 sizing tests). 1,658 tests.

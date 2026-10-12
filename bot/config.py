@@ -366,6 +366,9 @@ ARB_MAX_SLIPPAGE_CENTS = int(os.environ.get("ARB_MAX_SLIPPAGE_CENTS", "2"))
 # contracts (0 = no cap) while testing.
 ALLOW_KALSHI_STALE_TRADES = os.environ.get("ALLOW_KALSHI_STALE_TRADES", "0") == "1"
 ARB_MAX_CONTRACTS = int(os.environ.get("ARB_MAX_CONTRACTS", "0"))
+# Send both legs of a 1-contract fast-path trade at once instead of Kalshi
+# first (2026-10-12: Polymarket's price was gone in the ~0.66s leg-in wait).
+ARB_PARALLEL_LEGS = os.environ.get("ARB_PARALLEL_LEGS", "0") == "1"
 
 # --- Maker mode (bot/maker.py), 2026-10-11 ---------------------------------
 # Built ON TOP of the fill-or-cancel fast path, not instead of it (Michael:

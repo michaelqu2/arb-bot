@@ -29,6 +29,7 @@ def _code_defaults_not_live_env(monkeypatch):
     here; tests that need another value set it themselves."""
     for name, value in {
         "ARB_MAX_CONTRACTS": 0,
+        "ARB_PARALLEL_LEGS": False,
         "ALLOW_DISAGREEMENT_TRADES": False,
         "ALLOW_KALSHI_STALE_TRADES": False,
         "LEADLAG_LIVE": False,

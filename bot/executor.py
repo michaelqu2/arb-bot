@@ -995,6 +995,98 @@ def fast_path_blocking(flags, allow_disagreement: bool = False,
     return out
 
 
+def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_side,
+                       kalshi_limit, poly_ref, poly_side, poly_limit):
+    """
+    Fast-path trade of exactly ONE contract pair with both legs sent AT
+    ONCE (config.ARB_PARALLEL_LEGS, 2026-10-12). Found live: with the
+    leg-in flow, Kalshi filled 2/2 but Polymarket's IOC (sent ~0.66s later,
+    after Kalshi confirmed) found its price gone both times. One contract
+    keeps every sell-back exact. Reconcile: both filled -> locked pair;
+    one filled -> sell that one back; neither -> archive the attempt so the
+    game can be retried; any unknown state -> alert, no further orders.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _k():
+        r = _place_kalshi_order(kalshi_ref, kalshi_side, kalshi_limit, kalshi_limit, count=1)
+        return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
+
+    def _p():
+        r = _place_polymarket_order(poly_ref, poly_side, poly_limit, poly_limit, count=1)
+        if r.get("status") == "unknown":
+            return None
+        return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
+
+    log.info("Sending BOTH legs at once for %s: kalshi %s @ <=%.2f and polymarket_us %s "
+             "@ <=%.3f, x1", pair, kalshi_side, kalshi_limit, poly_side, poly_limit)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fk, fp = pool.submit(_k), pool.submit(_p)
+        try:
+            ks = fk.result()
+        except Exception as e:  # noqa: BLE001 - unknown
+            log.error("%s: Kalshi send failed: %s", pair, e)
+            ks = None
+        try:
+            ps = fp.result()
+        except Exception as e:  # noqa: BLE001 - unknown
+            log.error("%s: Polymarket send failed: %s", pair, e)
+            ps = None
+
+    def naked(platform, ref, side, price, oplat, oref, oside, opx):
+        nid = _record_naked_position(pair, filled_platform=platform, filled_ref=ref,
+                                     filled_side=side, filled_price=price, size_per_leg=price,
+                                     other_platform=oplat, other_ref=oref, other_side=oside,
+                                     other_price_attempted=opx)
+        risk_manager.record_fill_result(0.0, position_closed=False)
+        return nid
+
+    if ks is None or ps is None:
+        log.error("LEG STATE UNKNOWN on %s (kalshi=%s, polymarket=%s) - no further orders. "
+                  "CHECK BOTH POSITIONS MANUALLY.", pair, ks, ps)
+        naked("kalshi", kalshi_ref, kalshi_side, kalshi_limit,
+              "polymarket_us", poly_ref, poly_side, poly_limit)
+        _resolve_arb_fill(row, "leg_unknown")
+        raise LegFailure(f"leg state unknown for {pair}")
+    (k_got, k_px), (p_got, p_px) = ks, ps
+    # Kalshi's reported price for a NO buy isn't proven to be in NO terms:
+    # book the limit (worst case), same rule as the leg-in flow.
+    k_px = kalshi_limit if (kalshi_side == "no" or not k_px) else k_px
+    p_px = p_px or poly_limit
+    if k_got >= 1 and p_got >= 1:
+        pnl = 1.0 - k_px - p_px - fee_of(k_px, p_px)
+        log.info("Both legs filled for %s: 1 contract pair. Est realized PnL: $%.3f", pair, pnl)
+        risk_manager.record_pnl(pnl)
+        _resolve_arb_fill(row, "complete", pnl)
+        return {"status": "complete", "pnl": pnl, "contracts": 1}
+    if k_got < 1 and p_got < 1:
+        log.warning("Neither leg filled for %s - no exposure (retry allowed).", pair)
+        try:
+            db.release_arb_fill_after_miss(row)
+            risk_manager.unmark_executed(pair)
+        except Exception as e:  # noqa: BLE001
+            log.error("Could not release %s for retry (%s) - it stays locked.", pair, e)
+            _resolve_arb_fill(row, "unfilled")
+        return None
+    if k_got >= 1:
+        log.error("LEG FAILURE on %s: only Kalshi filled - selling it back.", pair)
+        nid = naked("kalshi", kalshi_ref, kalshi_side, k_px, "polymarket_us", poly_ref,
+                    poly_side, poly_limit)
+        _resolve_arb_fill(row, "naked_kalshi")
+        _resolve_via_unwind(nid, platform="kalshi", ref=kalshi_ref, held_count=1,
+                            entry_price=k_px, risk_manager=risk_manager, pair=pair,
+                            held_side=kalshi_side)
+        raise LegFailure(f"only kalshi filled for {pair}")
+    log.error("LEG FAILURE on %s: only Polymarket filled - selling it back.", pair)
+    nid = naked("polymarket_us", poly_ref, poly_side, p_px, "kalshi", kalshi_ref,
+                kalshi_side, kalshi_limit)
+    _resolve_arb_fill(row, "naked_polymarket")
+    _resolve_via_unwind(nid, platform="polymarket_us", ref=poly_ref, held_count=1,
+                        entry_price=p_px, risk_manager=risk_manager, pair=pair,
+                        held_side=poly_side)
+    raise LegFailure(f"only polymarket filled for {pair}")
+
+
 def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
                                 trade_size_dollars: float, source: str = "main",
                                 fee_fn=None, allow_disagreement: bool = False,
@@ -1233,6 +1325,12 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             return int(float(raw) + 1e-9)
         except (TypeError, ValueError):
             return None
+
+    if config.ARB_PARALLEL_LEGS and n == 1 and not config.DRY_RUN:
+        return _parallel_one_pair(
+            pair, risk_manager, arb_fill_row_id, fee_of,
+            kalshi_ref=kalshi_ref, kalshi_side=kalshi_side, kalshi_limit=kalshi_limit,
+            poly_ref=poly_ref, poly_side=poly_side, poly_limit=poly_limit)
 
     # --- Step 2: leg in - Kalshi first, then Polymarket for EXACTLY what
     # Kalshi filled (2026-10-10). The old flow sent both legs blind and
