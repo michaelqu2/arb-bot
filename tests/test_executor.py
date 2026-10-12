@@ -1411,3 +1411,56 @@ def test_unwind_gives_up_after_the_last_attempt(monkeypatch):
     monkeypatch.setattr(executor.config, "UNWIND_KALSHI_ATTEMPTS", 3)
     r = executor._unwind_kalshi_position("T", 2, 0.50)
     assert len(n) == 3 and r["status"] == "unfilled" and r["fill_count"] == 0
+
+
+
+def test_short_order_price_is_sent_in_long_terms():
+    # live 2026-10-11: Polymarket reads the price field in LONG terms even for
+    # SHORT intents; "pay at most 0.245 for the short" == sell long at >= 0.755
+    body = executor._build_polymarket_order_request("S", "short", 0.245, 0.245, count=1)
+    assert body["intent"] == "ORDER_INTENT_BUY_SHORT"
+    assert body["price"]["value"] == "0.7550"
+    body = executor._build_polymarket_order_request("S", "long", 0.245, 0.245, count=1)
+    assert body["price"]["value"] == "0.2450"
+
+
+def test_polymarket_sell_back_prices_short_in_long_terms_and_retries(monkeypatch):
+    sent = []
+    class _Orders:
+        def create(self, body):
+            sent.append((body["intent"], body["price"]["value"], body["quantity"]))
+            return {"id": f"o{len(sent)}", "executions": []}
+        def retrieve(self, oid):
+            filled = oid == "o2"
+            return {"order": {"id": oid, "state": "ORDER_STATE_FILLED" if filled else "ORDER_STATE_CANCELED",
+                              "cumQuantity": 1 if filled else 0, "leavesQuantity": 0,
+                              "avgPx": {"value": "0.8300"}, "intent": "ORDER_INTENT_SELL_SHORT"}}
+    class _Portfolio:
+        def positions(self, q):
+            return {"positions": {}}
+    class _Client:
+        orders, portfolio = _Orders(), _Portfolio()
+        def close(self): pass
+    monkeypatch.setattr(executor, "_polymarket_client", lambda: _Client())
+    monkeypatch.setattr(executor.polymarket_client, "get_moneyline_bbo",
+                        lambda s: {"bestBid": {"value": "0.76"}, "bestAsk": {"value": "0.765"}})
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_SLIPPAGE_CENTS", 5)
+    monkeypatch.setattr(executor.config, "UNWIND_KALSHI_ATTEMPTS", 3)
+    monkeypatch.setattr(executor.time, "sleep", lambda s: None)
+    r = executor._sell_polymarket_position("S", "short", 1, 0.225)
+    # short bid = 1 - 0.765 = 0.235; base min(0.235, 0.225) = 0.225 -> 0.175, 0.125
+    assert sent == [("ORDER_INTENT_SELL_SHORT", "0.8250", 1), ("ORDER_INTENT_SELL_SHORT", "0.8750", 1)]
+    assert r["status"] == "filled" and r["fill_count"] == 1
+    assert r["fill_price"] == 0.17      # long 0.83 reported -> short 0.17
+
+
+def test_release_frees_a_flat_polymarket_position(monkeypatch):
+    from bot.risk_manager import RiskManager
+    executor.db.init_db()
+    executor.db.log_naked_position("g", "polymarket_us", "SLUG", "short", 0.2, 0.2,
+                                   "kalshi", "K", "no", 0.7)
+    monkeypatch.setattr(executor, "_polymarket_position_state", lambda s: "flat")
+    rm = RiskManager()
+    rm.record_fill_result(0.0, position_closed=False)
+    assert executor.release_settled_positions(rm, counted_since=0) == 1
+    assert rm.open_position_count == 0

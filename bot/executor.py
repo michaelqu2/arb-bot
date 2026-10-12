@@ -288,6 +288,22 @@ def _kalshi_position_state(ticker: str) -> str:
     return "flat"
 
 
+def _polymarket_position_state(market_slug: str) -> str:
+    """'flat' if we hold nothing on that Polymarket slug any more (sold back
+    or settled - a settled market drops out of positions or reads expired),
+    else 'open'. Raises on an API error (caller retries next round)."""
+    client = _polymarket_client()
+    try:
+        resp = client.portfolio.positions({"market": market_slug})
+    finally:
+        client.close()
+    entry = (resp.get("positions") or {}).get(market_slug)
+    if entry is None or entry.get("expired"):
+        return "flat"
+    left = _remaining_polymarket_position(resp, market_slug)
+    return "flat" if left is not None and left < 1e-9 else "open"
+
+
 def release_settled_positions(risk_manager, counted_since: float) -> int:
     """
     Frees risk-manager position slots held by naked/unknown positions that
@@ -303,10 +319,12 @@ def release_settled_positions(risk_manager, counted_since: float) -> int:
     """
     freed = 0
     for row in db.open_naked_positions():
-        if row.get("filled_platform") != "kalshi" or not row.get("filled_ref"):
+        platform = row.get("filled_platform")
+        if platform not in ("kalshi", "polymarket_us") or not row.get("filled_ref"):
             continue
         try:
-            state = _kalshi_position_state(row["filled_ref"])
+            state = (_kalshi_position_state(row["filled_ref"]) if platform == "kalshi"
+                     else _polymarket_position_state(row["filled_ref"]))
         except Exception as e:  # noqa: BLE001 - retry next round
             log.warning("position check failed for %s: %s", row["filled_ref"], e)
             continue
@@ -381,11 +399,18 @@ def _build_polymarket_order_request(market_slug: str, side: str, price: float,
     quantity = int(count) if count is not None else max(1, round(size / price))
     if quantity < 1:
         raise ValueError(f"quantity must be >= 1, got {quantity}")
+    # The price field is ALWAYS in LONG terms, even for SHORT intents
+    # (confirmed live 2026-10-11: a SELL_SHORT at "0.99" filled as a buy of
+    # long at 0.785; the order record says side=BUY). A BUY_SHORT is a sell of
+    # long, so "pay at most P for the short" must be sent as long price 1 - P.
+    # Before this fix, short legs sent P itself - i.e. "sell long at >= P" -
+    # which capped the short cost at 1 - P: effectively no price protection.
+    wire_price = price if side == "long" else round(1.0 - price, 4)
     return {
         "marketSlug": market_slug,
         "intent": intent,
         "type": "ORDER_TYPE_LIMIT",
-        "price": {"value": f"{price:.4f}", "currency": "USD"},
+        "price": {"value": f"{wire_price:.4f}", "currency": "USD"},
         "quantity": quantity,
         # Same reasoning as Kalshi's IOC choice above: an arb leg must not
         # rest in the book and fill later, alone, unnoticed - it either
@@ -397,8 +422,10 @@ def _build_polymarket_order_request(market_slug: str, side: str, price: float,
 def _short_price(px: float, intent: str | None) -> float:
     """Polymarket US reports BUY_SHORT fills as the LONG price (confirmed
     live 2026-10-11: a short bought at 0.035 came back avgPx 0.965,
-    position cost 0.035). Convert to what the short side actually cost."""
-    return round(1 - px, 4) if intent == "ORDER_INTENT_BUY_SHORT" else px
+    position cost 0.035). Convert to what the short side actually cost.
+    SELL_SHORT is assumed to report the same way (not yet seen live)."""
+    return round(1 - px, 4) if intent in ("ORDER_INTENT_BUY_SHORT",
+                                          "ORDER_INTENT_SELL_SHORT") else px
 
 
 def _parse_polymarket_fill(resp: dict, quantity: int, intent: str | None = None) -> dict:
@@ -669,6 +696,73 @@ def _remaining_polymarket_position(positions_resp: dict, market_slug: str):
         return None
 
 
+def _sell_polymarket_position(market_slug: str, held_side: str, held_count: float,
+                              entry_price: float) -> dict:
+    """
+    Sell a held Polymarket position with explicit IOC SELL orders (2026-10-11).
+    Found live: orders.close_position() on a SHORT holding placed its sell
+    at 0.26 while the short bid was ~0.235 (it priced the slippage bound in
+    the wrong direction), so it could never fill and a lead-lag Polymarket
+    leg stayed naked. Here: sell `held_side` ('long'|'short'), priced from
+    min(held-side bid, entry) minus UNWIND_KALSHI_SLIPPAGE_CENTS, up to
+    UNWIND_KALSHI_ATTEMPTS tries one step lower each (same ladder as the
+    Kalshi sell-back). A sell below the bid still fills AT the bid. Each try
+    is confirmed via orders.retrieve; the end state via portfolio.positions.
+    """
+    bid = None
+    try:
+        bbo = polymarket_client.get_moneyline_bbo(market_slug)
+        def _v(x):
+            return float(x.get("value")) if isinstance(x, dict) else (float(x) if x is not None else None)
+        md = bbo.get("marketData") or bbo
+        best_bid, best_ask = _v(md.get("bestBid")), _v(md.get("bestAsk"))
+        bid = best_bid if held_side == "long" else (1.0 - best_ask if best_ask is not None else None)
+    except Exception as e:  # noqa: BLE001 - price off the entry instead
+        log.error("Unwind: no fresh Polymarket quote for %s (%s) - pricing off entry.",
+                  market_slug, e)
+    base = min(bid, entry_price) if bid is not None else entry_price
+    step = config.UNWIND_KALSHI_SLIPPAGE_CENTS / 100.0
+    intent = "ORDER_INTENT_SELL_LONG" if held_side == "long" else "ORDER_INTENT_SELL_SHORT"
+    remaining = max(1, int(round(held_count)))
+    filled, notional, last = 0, 0.0, {}
+    client = _polymarket_client()
+    try:
+        for attempt in range(1, max(1, config.UNWIND_KALSHI_ATTEMPTS) + 1):
+            price = max(0.01, min(0.99, round(base - step * attempt, 3)))
+            # price field is in LONG terms for short intents (see
+            # _build_polymarket_order_request): selling the short at >= p is
+            # buying long at <= 1 - p.
+            wire = price if held_side == "long" else round(1.0 - price, 4)
+            body = {"marketSlug": market_slug, "intent": intent, "type": "ORDER_TYPE_LIMIT",
+                    "price": {"value": f"{wire:.4f}", "currency": "USD"},
+                    "quantity": remaining, "tif": "TIME_IN_FORCE_IMMEDIATE_OR_CANCEL"}
+            resp = client.orders.create(body)
+            last = _parse_polymarket_fill(resp, remaining, intent)
+            if last["status"] != "filled":
+                last = _confirm_polymarket_fill(client, resp.get("id"), remaining, last)
+            got = int(float(last.get("fill_count") or 0) + 1e-9)
+            if got > 0:
+                filled += got
+                notional += got * (last.get("fill_price") or price)
+                remaining -= got
+            if remaining <= 0:
+                break
+            log.warning("UNWIND %s attempt %d @ %.3f: %d still held - %s", market_slug,
+                        attempt, price, remaining,
+                        "retrying lower" if attempt < config.UNWIND_KALSHI_ATTEMPTS else "giving up")
+            if price <= 0.01:
+                break
+        positions_resp = client.portfolio.positions({"market": market_slug})
+    finally:
+        client.close()
+    left = _remaining_polymarket_position(positions_resp, market_slug)
+    status = ("filled" if left is not None and left < 1e-9
+              else ("partially_filled" if filled else "unfilled"))
+    return {"status": status, "fill_price": round(notional / filled, 4) if filled else None,
+            "order_id": last.get("order_id"), "fill_count": filled, "remaining_position": left,
+            "raw": last}
+
+
 def _unwind_polymarket_position(market_slug: str) -> dict:
     """
     Close WHATEVER Polymarket US position exists on `market_slug` via the
@@ -787,6 +881,8 @@ def _attempt_unwind(platform: str, ref: str, held_count: float,
                "fill_count": held_count}
     if platform == "kalshi":
         return _unwind_kalshi_position(ref, held_count, reference_price, held_side)
+    if held_side in ("long", "short"):
+        return _sell_polymarket_position(ref, held_side, held_count, reference_price)
     return _unwind_polymarket_position(ref)
 
 
@@ -1246,76 +1342,97 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
 def execute_leadlag(sig: dict, risk_manager, fee_fn) -> dict:
     """
     Real lead-lag trade (2026-10-11, bot/leadlag.py; Michael: "allow the
-    real-order lead-lag code"). Polymarket FIRST (the stale leg, likely still
-    there), then Kalshi (its new price just held >= LEADLAG_CONFIRM_S).
-    Exactly 1 contract by design: Polymarket's sell-back primitive
-    (orders.close_position) closes the WHOLE position on a slug, so with one
-    contract a Kalshi miss always means "close that one contract" - never a
-    partial hedge it could over-close.
-    sig: gk, kn/pn (side names), k_ref/k_kind, p_ref/p_kind, k_lim/p_lim
-    (limit prices = ask + slippage budget).
+    real-order lead-lag code"). 1 contract on each venue, BOTH legs sent AT
+    THE SAME TIME (first version sent Polymarket, waited for its fill, then
+    Kalshi: Polymarket's confirmation took 1.0-1.5s live - its create()
+    response usually has no executions and the order 404s on retrieve for a
+    moment - so the Kalshi leg landed 1.5s late and missed 3/3).
+    Reconcile: both filled -> locked pair; exactly one filled -> sell that
+    one back (Kalshi: reduce-only ladder; Polymarket: explicit SELL ladder);
+    neither -> nothing; any UNKNOWN state -> alert and no further orders.
+    1 contract keeps every sell-back exact.
+    sig: gk, kn/pn, k_ref/k_kind, p_ref/p_kind, k_lim/p_lim.
     """
+    from concurrent.futures import ThreadPoolExecutor
     gk = sig["gk"]
     pair = f"LEADLAG {gk}"
+    row = db.record_arb_fill_attempt(f"{gk}#ll{int(time.time() * 1000)}", "leadlag",
+                                     sig["k_ref"], sig["p_ref"], sig["k_lim"], sig["p_lim"],
+                                     round(sig["k_lim"] + sig["p_lim"], 2))
+    log.warning("%s: sending BOTH legs x1 at once - Polymarket %s (%s) @ <=%.3f and Kalshi "
+                "%s (%s) @ <=%.2f", pair, sig["pn"], sig["p_kind"], sig["p_lim"], sig["kn"],
+                sig["k_kind"], sig["k_lim"])
 
-    def naked(filled_price, status):
+    def _pm():
+        r = _place_polymarket_order(sig["p_ref"], sig["p_kind"], sig["p_lim"], sig["p_lim"],
+                                    count=1)
+        return None if r.get("status") == "unknown" else (
+            int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price"))
+
+    def _k():
+        r = _place_kalshi_order(sig["k_ref"], sig["k_kind"], sig["k_lim"], sig["k_lim"], count=1)
+        return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fp, fk = pool.submit(_pm), pool.submit(_k)
+        try:
+            pm = fp.result()
+        except Exception as e:  # noqa: BLE001 - unknown
+            log.error("%s: Polymarket send failed: %s", pair, e)
+            pm = None
+        try:
+            ks = fk.result()
+        except Exception as e:  # noqa: BLE001 - unknown
+            log.error("%s: Kalshi send failed: %s", pair, e)
+            ks = None
+
+    def naked(platform, ref, side, price, other_platform, other_ref, other_side, other_px, status):
         nid = _record_naked_position(
-            gk, filled_platform="polymarket_us", filled_ref=sig["p_ref"],
-            filled_side=sig["p_kind"], filled_price=filled_price,
-            size_per_leg=filled_price, other_platform="kalshi", other_ref=sig["k_ref"],
-            other_side=sig["k_kind"], other_price_attempted=sig["k_lim"])
+            gk, filled_platform=platform, filled_ref=ref, filled_side=side, filled_price=price,
+            size_per_leg=price, other_platform=other_platform, other_ref=other_ref,
+            other_side=other_side, other_price_attempted=other_px)
         risk_manager.record_fill_result(0.0, position_closed=False)
         _resolve_arb_fill(row, status)
         return nid
 
-    row = db.record_arb_fill_attempt(f"{gk}#ll{int(time.time() * 1000)}", "leadlag",
-                                     sig["k_ref"], sig["p_ref"], sig["k_lim"], sig["p_lim"],
-                                     round(sig["k_lim"] + sig["p_lim"], 2))
-    log.warning("%s: buying Polymarket %s (%s) x1 @ <=%.3f first, then Kalshi %s (%s) "
-                "@ <=%.2f", pair, sig["pn"], sig["p_kind"], sig["p_lim"], sig["kn"],
-                sig["k_kind"], sig["k_lim"])
-    # --- leg 1: Polymarket (the stale side) ---
-    try:
-        p_res = _place_polymarket_order(sig["p_ref"], sig["p_kind"], sig["p_lim"],
-                                        sig["p_lim"], count=1)
-    except Exception as e:  # noqa: BLE001 - state unknown: alert, never send Kalshi
-        log.error("%s: Polymarket send failed (%s) - state UNKNOWN, NOT sending Kalshi. "
-                  "CHECK MANUALLY.", pair, e)
-        naked(sig["p_lim"], "polymarket_unknown")
-        return {"status": "polymarket_unknown"}
-    if p_res.get("status") == "unknown":
-        log.error("%s: Polymarket fill state UNKNOWN - NOT sending Kalshi. CHECK MANUALLY.", pair)
-        naked(sig["p_lim"], "polymarket_unknown")
-        return {"status": "polymarket_unknown"}
-    p_got = int(float(p_res.get("fill_count") or 0) + 1e-9)
-    if p_got < 1:
-        log.warning("%s: Polymarket did not fill (stale price already gone) - no exposure.",
-                    pair)
-        _resolve_arb_fill(row, "pm_missed")
-        return {"status": "pm_missed"}
-    p_fill = p_res.get("fill_price") or sig["p_lim"]
-    # --- leg 2: Kalshi (the fresh side) ---
-    try:
-        k_res = _place_kalshi_order(sig["k_ref"], sig["k_kind"], sig["k_lim"], sig["k_lim"],
-                                    count=1)
-        k_got = int(float(k_res.get("fill_count") or 0) + 1e-9)
-    except Exception as e:  # noqa: BLE001 - Kalshi state unknown: alert, keep PM
-        log.error("%s: Kalshi send failed after Polymarket filled (%s) - state UNKNOWN, NOT "
-                  "selling Polymarket back. CHECK BOTH MANUALLY.", pair, e)
-        naked(p_fill, "kalshi_unknown")
-        return {"status": "kalshi_unknown"}
-    if k_got >= 1:
-        k_fill = k_res.get("fill_price") or sig["k_lim"]
+    if pm is None or ks is None:
+        log.error("%s: leg state UNKNOWN (polymarket=%s, kalshi=%s) - no further orders. "
+                  "CHECK BOTH POSITIONS MANUALLY.", pair, pm, ks)
+        naked("polymarket_us", sig["p_ref"], sig["p_kind"], sig["p_lim"],
+              "kalshi", sig["k_ref"], sig["k_kind"], sig["k_lim"], "leg_unknown")
+        if ks is not None and ks[0] >= 1:          # a known Kalshi fill: alert it too
+            _record_naked_position(
+                gk, filled_platform="kalshi", filled_ref=sig["k_ref"], filled_side=sig["k_kind"],
+                filled_price=ks[1] or sig["k_lim"], size_per_leg=sig["k_lim"],
+                other_platform="polymarket_us", other_ref=sig["p_ref"],
+                other_side=sig["p_kind"], other_price_attempted=sig["p_lim"])
+        return {"status": "leg_unknown"}
+    (p_got, p_fill), (k_got, k_fill) = pm, ks
+    p_fill = p_fill or sig["p_lim"]
+    k_fill = k_fill or sig["k_lim"]
+    if p_got >= 1 and k_got >= 1:
         pnl = 1.0 - k_fill - p_fill - fee_fn(k_fill, p_fill)
         log.warning("%s: BOTH LEGS FILLED - Polymarket @ %.3f + Kalshi @ %.2f, est PnL $%.3f",
                     pair, p_fill, k_fill, pnl)
         risk_manager.record_pnl(pnl)
         _resolve_arb_fill(row, "complete", pnl)
         return {"status": "complete", "pnl": pnl}
-    log.error("%s: Kalshi missed after Polymarket filled - selling the Polymarket contract "
-              "back.", pair)
-    nid = naked(p_fill, "naked_polymarket")
-    _resolve_via_unwind(nid, platform="polymarket_us", ref=sig["p_ref"], held_count=1,
-                        entry_price=p_fill, risk_manager=risk_manager, pair=pair,
-                        held_side=sig["p_kind"])
-    return {"status": "kalshi_missed"}
+    if p_got < 1 and k_got < 1:
+        log.warning("%s: neither leg filled - no exposure.", pair)
+        _resolve_arb_fill(row, "both_missed")
+        return {"status": "both_missed"}
+    if p_got >= 1:
+        log.error("%s: only Polymarket filled - selling it back.", pair)
+        nid = naked("polymarket_us", sig["p_ref"], sig["p_kind"], p_fill,
+                    "kalshi", sig["k_ref"], sig["k_kind"], sig["k_lim"], "naked_polymarket")
+        _resolve_via_unwind(nid, platform="polymarket_us", ref=sig["p_ref"], held_count=1,
+                            entry_price=p_fill, risk_manager=risk_manager, pair=pair,
+                            held_side=sig["p_kind"])
+        return {"status": "kalshi_missed"}
+    log.error("%s: only Kalshi filled - selling it back.", pair)
+    nid = naked("kalshi", sig["k_ref"], sig["k_kind"], k_fill,
+                "polymarket_us", sig["p_ref"], sig["p_kind"], sig["p_lim"], "naked_kalshi")
+    _resolve_via_unwind(nid, platform="kalshi", ref=sig["k_ref"], held_count=1,
+                        entry_price=k_fill, risk_manager=risk_manager, pair=pair,
+                        held_side=sig["k_kind"])
+    return {"status": "pm_missed"}

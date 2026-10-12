@@ -156,22 +156,24 @@ def fake(monkeypatch):
     return calls
 
 
-def test_live_sends_polymarket_first_then_kalshi_one_contract(fake):
+def test_live_sends_both_legs_one_contract_and_books_the_pair(fake):
     rm = RiskManager()
     r = executor.execute_leadlag(SIG, rm, FEE)
-    assert [o[0] for o in fake["order"]] == ["pm", "k"]
+    assert sorted(o[0] for o in fake["order"]) == ["k", "pm"]
     assert all(o[4] == 1 for o in fake["order"])
     assert r["status"] == "complete" and r["pnl"] > 0
     assert rm.open_position_count == 0
 
 
-def test_live_polymarket_miss_never_sends_kalshi(fake):
+def test_live_neither_filled_is_no_exposure(fake):
     fake["pm"] = {"status": "unfilled", "fill_count": 0.0}
-    r = executor.execute_leadlag(SIG, RiskManager(), FEE)
-    assert r["status"] == "pm_missed" and [o[0] for o in fake["order"]] == ["pm"]
+    fake["k"] = {"status": "unfilled", "fill_count": 0.0}
+    rm = RiskManager()
+    assert executor.execute_leadlag(SIG, rm, FEE)["status"] == "both_missed"
+    assert rm.open_position_count == 0 and not fake["unwind"]
 
 
-def test_live_kalshi_miss_sells_the_polymarket_contract_back(fake):
+def test_live_only_polymarket_filled_sells_it_back(fake):
     fake["k"] = {"status": "unfilled", "fill_count": 0.0}
     rm = RiskManager()
     r = executor.execute_leadlag(SIG, rm, FEE)
@@ -180,12 +182,19 @@ def test_live_kalshi_miss_sells_the_polymarket_contract_back(fake):
     assert rm.open_position_count == 1          # until the (faked) unwind confirms
 
 
+def test_live_only_kalshi_filled_sells_it_back(fake):
+    fake["pm"] = {"status": "unfilled", "fill_count": 0.0}
+    r = executor.execute_leadlag(SIG, RiskManager(), FEE)
+    assert r["status"] == "pm_missed"
+    assert fake["unwind"] == [(9, "kalshi", 1)]
+
+
 @pytest.mark.parametrize("pm_result", [RuntimeError("timeout"), {"status": "unknown"}])
-def test_live_unknown_polymarket_state_alerts_and_stops(fake, pm_result):
+def test_live_unknown_polymarket_state_alerts_both_and_sells_nothing(fake, pm_result):
     fake["pm"] = pm_result
     r = executor.execute_leadlag(SIG, RiskManager(), FEE)
-    assert r["status"] == "polymarket_unknown"
-    assert [o[0] for o in fake["order"]] == ["pm"] and fake["naked"] == 1 and not fake["unwind"]
+    assert r["status"] == "leg_unknown"
+    assert fake["naked"] == 2 and not fake["unwind"]     # PM unknown + the known Kalshi fill
 
 
 class _NowPool:

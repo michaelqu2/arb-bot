@@ -4430,3 +4430,31 @@ Polymarket contract back via `_resolve_via_unwind`; unknown state on
 either leg = alert, no further orders. One real trade at a time, max
 LEADLAG_MAX_LIVE_PER_GAME (2) per game, skips games the IOC path traded,
 usual risk caps. Off switch: LEADLAG_LIVE=0. 1,645 tests.
+First real lead-lag results + three fixes, same evening. 5 sequential
+attempts: 2 Polymarket misses (no exposure), 3 Polymarket fills where
+Kalshi then missed -> sold back for -$0.01/-$0.14/-$0.09. The Polymarket
+leg took 1.0-1.5s to CONFIRM (create() returns no executions; retrieve
+404s briefly), so Kalshi landed late. Paper had said 26/27 would fill -
+the paper sims are far too optimistic about latency; trust real orders.
+Fixes:
+  1. **`execute_leadlag` now sends BOTH legs at once** (2 threads); one
+     side filled alone -> that side is sold back; unknown state -> alert
+     (both legs recorded), no further orders.
+  2. **SERIOUS: Polymarket's price field is ALWAYS in LONG terms, even for
+     SHORT intents** (confirmed live: SELL_SHORT "0.99" filled as a buy of
+     long at 0.785; order records show side=BUY). Every BUY_SHORT the bot
+     ever sent passed the short cost P, i.e. "sell long at >= P" - a short
+     cost cap of 1 - P: no real price protection. Fills so far were at
+     fair prices by luck. `_build_polymarket_order_request` now sends
+     1 - P for short; verified live (BUY_SHORT capped at $0.01 -> wire
+     0.99 -> correctly unfilled).
+  3. `orders.close_position()` priced a short holding's close above the bid
+     (never fills) -> `_sell_polymarket_position()`: explicit SELL_LONG/
+     SELL_SHORT IOC ladder from min(bid, entry) - 5c, 3 tries, confirmed
+     via retrieve + positions; used for any Polymarket sell-back with a
+     known side. `release_settled_positions` now also frees Polymarket
+     rows once the slug is flat/expired.
+Also: lead-lag per-game cap lifted (LEADLAG_MAX_LIVE_PER_GAME=0), up to 4
+games in flight at once (Michael: "lift the limit so there can be as many
+as test going"). Polymarket's event `period` IS populated in-game (MLB:
+'Top 1st', 'Mid 1st', 'Bot 1st', 'End 1st' ...). 1,651 tests.
