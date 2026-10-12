@@ -19,3 +19,19 @@ from bot import config
 @pytest.fixture(autouse=True)
 def _never_touch_the_live_db(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "test_arb_bot.db"))
+
+
+@pytest.fixture(autouse=True)
+def _code_defaults_not_live_env(monkeypatch):
+    """bot/config.py reads the live .env, so a live trading switch (e.g.
+    ARB_MAX_CONTRACTS=1, set 2026-10-12) used to leak into tests and change
+    their results. Pin every live-tunable trading switch to its CODE default
+    here; tests that need another value set it themselves."""
+    for name, value in {
+        "ARB_MAX_CONTRACTS": 0,
+        "ALLOW_DISAGREEMENT_TRADES": False,
+        "ALLOW_KALSHI_STALE_TRADES": False,
+        "LEADLAG_LIVE": False,
+        "MAKER_MODE": True,
+    }.items():
+        monkeypatch.setattr(config, name, value)

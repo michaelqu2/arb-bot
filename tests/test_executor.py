@@ -1478,3 +1478,13 @@ def test_fast_path_blocking_lets_only_kalshi_side_staleness_through():
     assert executor.fast_path_blocking(pm, True, True) == pm
     assert executor.fast_path_blocking(["Kalshi rules text drifted"], True, True) == \
         ["Kalshi rules text drifted"]
+
+
+def test_arb_max_contracts_caps_a_fast_path_trade(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.14, poly_ask=0.745)
+    sent = _record_orders(monkeypatch)
+    monkeypatch.setattr(executor.config, "ARB_MAX_CONTRACTS", 1)
+    result = executor.execute_matched_opportunity(
+        _FakeMatchedGame(), _opportunity(0.14, 0.745), RiskManager(), 10.0)
+    assert [o[3] for o in sent] == [1, 1]
+    assert result["status"] == "complete" and result["contracts"] == 1
