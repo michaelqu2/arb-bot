@@ -73,8 +73,10 @@ class LeadLagPaper:
     def __init__(self, out_path: str | None, *, risk_manager=None, pool=None):
         self.out = open(out_path, "a", buffering=1) if out_path else None
         self.risk_manager = risk_manager
-        self.pool = pool or ThreadPoolExecutor(max_workers=1, thread_name_prefix="leadlag")
-        self.inflight = threading.Lock()
+        self.pool = pool or ThreadPoolExecutor(max_workers=config.LEADLAG_MAX_PARALLEL,
+                                               thread_name_prefix="leadlag")
+        self.lock = threading.Lock()
+        self.inflight: set[str] = set()      # games with a real trade in flight
         self.live_count: dict[str, int] = {}
         self.live_results: list[dict] = []
         self.hist: dict[tuple, _Hist] = {}
@@ -179,14 +181,17 @@ class LeadLagPaper:
 
     def _go_live(self, sig: dict, fee_fn) -> None:
         gk, rm = sig["gk"], self.risk_manager
-        if self.live_count.get(gk, 0) >= config.LEADLAG_MAX_LIVE_PER_GAME:
+        cap = config.LEADLAG_MAX_LIVE_PER_GAME
+        if cap > 0 and self.live_count.get(gk, 0) >= cap:
             return
         ok, why = rm.can_trade(sig["k_lim"] + sig["p_lim"])
         if not ok:
             log.info("LEADLAG live skipped for %s: %s", gk, why)
             return
-        if not self.inflight.acquire(blocking=False):
-            return                          # one real lead-lag trade at a time
+        with self.lock:
+            if gk in self.inflight or len(self.inflight) >= config.LEADLAG_MAX_PARALLEL:
+                return                      # one per game at a time, bounded overall
+            self.inflight.add(gk)
         self.live_count[gk] = self.live_count.get(gk, 0) + 1
 
         def run():
@@ -201,7 +206,8 @@ class LeadLagPaper:
             except Exception:  # noqa: BLE001 - never kill the worker
                 log.exception("LEADLAG live trade failed for %s", gk)
             finally:
-                self.inflight.release()
+                with self.lock:
+                    self.inflight.discard(gk)
         self.pool.submit(run)
 
     def _resolve(self, gk, live, fee_fn, now):

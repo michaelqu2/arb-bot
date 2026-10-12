@@ -217,3 +217,35 @@ def test_signal_does_not_trade_when_live_flag_off(monkeypatch, fake):
     ll.on_tick(live, FEE, 100.0)
     ll.on_tick(live, FEE, 101.2)
     assert ll.stats["signals"] == 1 and fake["order"] == []
+
+
+def test_cap_zero_means_unlimited_and_games_trade_in_parallel(monkeypatch, fake):
+    monkeypatch.setattr(config, "LEADLAG_LIVE", True)
+    monkeypatch.setattr(config, "LEADLAG_MAX_LIVE_PER_GAME", 0)
+    monkeypatch.setattr(config, "LEADLAG_MAX_PARALLEL", 4)
+    monkeypatch.setattr(leadlag.db, "has_arb_fill_attempt", lambda gk: False)
+    ll = leadlag.LeadLagPaper(None, risk_manager=RiskManager(), pool=_NowPool())
+    for _ in range(5):
+        ll._go_live(dict(SIG), FEE)
+    assert len(ll.live_results) == 5
+
+
+def test_same_game_never_has_two_real_trades_in_flight(monkeypatch, fake):
+    monkeypatch.setattr(config, "LEADLAG_LIVE", True)
+    monkeypatch.setattr(config, "LEADLAG_MAX_LIVE_PER_GAME", 0)
+    monkeypatch.setattr(leadlag.db, "has_arb_fill_attempt", lambda gk: False)
+
+    class _HeldPool:
+        def __init__(self): self.jobs = []
+        def submit(self, fn): self.jobs.append(fn)
+    pool = _HeldPool()
+    ll = leadlag.LeadLagPaper(None, risk_manager=RiskManager(), pool=pool)
+    ll._go_live(dict(SIG), FEE)
+    ll._go_live(dict(SIG), FEE)                      # first still in flight
+    other = dict(SIG, gk="mlb|2026-10-11|LAD@MIL")
+    ll._go_live(other, FEE)
+    assert len(pool.jobs) == 2
+    for j in pool.jobs:
+        j()
+    ll._go_live(dict(SIG), FEE)
+    assert len(pool.jobs) == 3

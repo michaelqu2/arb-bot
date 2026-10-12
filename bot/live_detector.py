@@ -3581,8 +3581,9 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
         _LEADLAG = _ll.LeadLagPaper(time.strftime("data/leadlag_paper_%Y%m%d.jsonl"),
                                     risk_manager=risk_manager)
         if config.LEADLAG_LIVE and risk_manager is not None:
-            log.warning("LEADLAG LIVE ON: real 1-contract trades, Polymarket first, max %d "
-                        "per game (LEADLAG_LIVE=0 to turn off)", config.LEADLAG_MAX_LIVE_PER_GAME)
+            log.warning("LEADLAG LIVE ON: real 1-contract trades, Polymarket first, per-game cap "
+                        "%s, up to %d games at once (LEADLAG_LIVE=0 to turn off)",
+                        config.LEADLAG_MAX_LIVE_PER_GAME or "none", config.LEADLAG_MAX_PARALLEL)
     game_state_task = None
     gstate = None
     if config.MAKER_PAPER or config.MAKER_MODE:

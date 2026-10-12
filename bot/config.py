@@ -398,7 +398,11 @@ LEADLAG_COOLDOWN_S = float(os.environ.get("LEADLAG_COOLDOWN_S", "10"))   # per g
 # Real 1-contract lead-lag trades (executor.execute_leadlag). Off unless set;
 # Michael allowed it 2026-10-11 ("allow the real-order lead-lag code").
 LEADLAG_LIVE = os.environ.get("LEADLAG_LIVE", "0") == "1"
-LEADLAG_MAX_LIVE_PER_GAME = int(os.environ.get("LEADLAG_MAX_LIVE_PER_GAME", "2"))
+# 0 = no per-game cap (Michael 2026-10-11: "lift the limit so there can be
+# as many as test going"). The $/trade and daily-loss kill switch still apply.
+LEADLAG_MAX_LIVE_PER_GAME = int(os.environ.get("LEADLAG_MAX_LIVE_PER_GAME", "0"))
+# Real trades in flight at once (different games; one per game at a time).
+LEADLAG_MAX_PARALLEL = int(os.environ.get("LEADLAG_MAX_PARALLEL", "4"))
 
 # --- Ingestion ---
 # Ignore games whose first pitch is more than this many days in the future.
