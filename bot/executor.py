@@ -45,6 +45,7 @@ not silently misreading a response into a false "filled".
 """
 
 import logging
+import threading
 import time
 import uuid
 
@@ -226,7 +227,7 @@ def _place_kalshi_order(ticker: str, side: str, price: float, size: float,
     if reduce_only:
         body["reduce_only"] = True
 
-    resp = requests.post(url, json=body, headers=headers, timeout=10)
+    resp = _http().post(url, json=body, headers=headers, timeout=10)
     resp.raise_for_status()
     data = resp.json()
 
@@ -256,7 +257,7 @@ def _cancel_kalshi_order(order_id: str, ticker: str) -> float:
     DELETE /portfolio/events/orders/{id}?market_ticker=..."""
     path = f"{_KALSHI_ORDER_PATH}/{order_id}"
     url = f"{config.KALSHI_API_BASE}/portfolio/events/orders/{order_id}"
-    resp = requests.delete(url, params={"market_ticker": ticker},
+    resp = _http().delete(url, params={"market_ticker": ticker},
                            headers=kalshi_auth.auth_headers("DELETE", path), timeout=10)
     if resp.status_code == 404:
         return 0.0   # already gone (filled, expired, or canceled)
@@ -271,14 +272,14 @@ def _kalshi_position_state(ticker: str) -> str:
     """'settled' (market resolved), 'flat' (we hold nothing there any more),
     or 'open'. Raises on a network/API error - the caller just tries again."""
     path = f"/trade-api/v2/markets/{ticker}"
-    r = requests.get(f"{config.KALSHI_API_BASE}/markets/{ticker}",
+    r = _http().get(f"{config.KALSHI_API_BASE}/markets/{ticker}",
                      headers=kalshi_auth.auth_headers("GET", path), timeout=10)
     r.raise_for_status()
     m = r.json().get("market") or {}
     if m.get("status") in _SETTLED_MARKET_STATUSES or m.get("result") in ("yes", "no"):
         return "settled"
     path = "/trade-api/v2/portfolio/positions"
-    r = requests.get(f"{config.KALSHI_API_BASE}/portfolio/positions",
+    r = _http().get(f"{config.KALSHI_API_BASE}/portfolio/positions",
                      headers=kalshi_auth.auth_headers("GET", path),
                      params={"ticker": ticker}, timeout=10)
     r.raise_for_status()
@@ -296,7 +297,7 @@ def _polymarket_position_state(market_slug: str) -> str:
     try:
         resp = client.portfolio.positions({"market": market_slug})
     finally:
-        client.close()
+        _pm_release(client)
     entry = (resp.get("positions") or {}).get(market_slug)
     if entry is None or entry.get("expired"):
         return "flat"
@@ -347,7 +348,7 @@ def _get_kalshi_order(order_id: str) -> dict | None:
     use it only as a backstop, never as the primary fill signal. None if
     not found (yet)."""
     path = f"/trade-api/v2/portfolio/orders/{order_id}"
-    resp = requests.get(f"{config.KALSHI_API_BASE}/portfolio/orders/{order_id}",
+    resp = _http().get(f"{config.KALSHI_API_BASE}/portfolio/orders/{order_id}",
                         headers=kalshi_auth.auth_headers("GET", path), timeout=10)
     if resp.status_code == 404:
         return None
@@ -363,7 +364,7 @@ def _list_resting_kalshi_orders() -> list[dict]:
         params = {"status": "resting", "limit": 200}
         if cursor:
             params["cursor"] = cursor
-        resp = requests.get(f"{config.KALSHI_API_BASE}/portfolio/orders", params=params,
+        resp = _http().get(f"{config.KALSHI_API_BASE}/portfolio/orders", params=params,
                             headers=kalshi_auth.auth_headers("GET", path), timeout=10)
         resp.raise_for_status()
         data = resp.json()
@@ -515,7 +516,7 @@ def _place_polymarket_order(market_slug: str, side: str, price: float, size: flo
             # that filled (live 2026-10-11) - confirm from the order record.
             result = _confirm_polymarket_fill(client, resp.get("id"), body["quantity"], result)
     finally:
-        client.close()
+        _pm_release(client)
     return result
 
 
@@ -553,8 +554,61 @@ def _polymarket_client():
             "POLYMARKET_US_KEY_ID and POLYMARKET_US_SECRET_KEY (from "
             "polymarket.us/developer).")
     from polymarket_us import PolymarketUS
+    if config.KEEP_ALIVE_CONNECTIONS:
+        global _PM_SHARED
+        with _CONN_LOCK:
+            if _PM_SHARED is None:
+                _PM_SHARED = PolymarketUS(key_id=config.POLYMARKET_US_KEY_ID,
+                                          secret_key=config.POLYMARKET_US_SECRET_KEY)
+            return _PM_SHARED
     return PolymarketUS(key_id=config.POLYMARKET_US_KEY_ID,
                         secret_key=config.POLYMARKET_US_SECRET_KEY)
+
+
+# Kept-open connections (2026-10-12). Measured live: a fresh connection per
+# order costs ~0.29s (TLS handshake) vs ~0.10-0.15s on a warm one - on
+# windows that mostly last < 0.5s, and Polymarket's cheap quote is usually
+# gone before a fresh-connection order lands. One shared Kalshi session and
+# one shared Polymarket client (both are safe to share across threads);
+# `warm_connections()` is pinged periodically so they don't go idle.
+_CONN_LOCK = threading.Lock()
+_PM_SHARED = None
+_KALSHI_SESSION = None
+
+
+def _http():
+    """Where Kalshi HTTP calls go: one shared keep-alive Session when
+    config.KEEP_ALIVE_CONNECTIONS, else the plain `requests` module."""
+    if not config.KEEP_ALIVE_CONNECTIONS:
+        return requests
+    global _KALSHI_SESSION
+    with _CONN_LOCK:
+        if _KALSHI_SESSION is None:
+            _KALSHI_SESSION = requests.Session()
+        return _KALSHI_SESSION
+
+
+def _pm_release(client) -> None:
+    """Close a Polymarket client unless it's the shared kept-open one."""
+    if client is not _PM_SHARED:
+        client.close()
+
+
+def warm_connections() -> None:
+    """Cheap authenticated reads on both venues so the kept-open connections
+    stay warm (called every ~25s from live_detector). Best effort."""
+    if not config.KEEP_ALIVE_CONNECTIONS:
+        return
+    path = "/trade-api/v2/portfolio/balance"
+    try:
+        _http().get(f"{config.KALSHI_API_BASE}/portfolio/balance",
+                    headers=kalshi_auth.auth_headers("GET", path), timeout=10)
+    except Exception as e:  # noqa: BLE001
+        log.debug("kalshi warm-up failed: %s", e)
+    try:
+        _polymarket_client().account.balances()
+    except Exception as e:  # noqa: BLE001
+        log.debug("polymarket warm-up failed: %s", e)
 
 
 # --------------------------------------------------------------------------
@@ -754,7 +808,7 @@ def _sell_polymarket_position(market_slug: str, held_side: str, held_count: floa
                 break
         positions_resp = client.portfolio.positions({"market": market_slug})
     finally:
-        client.close()
+        _pm_release(client)
     left = _remaining_polymarket_position(positions_resp, market_slug)
     status = ("filled" if left is not None and left < 1e-9
               else ("partially_filled" if filled else "unfilled"))
@@ -805,7 +859,7 @@ def _unwind_polymarket_position(market_slug: str) -> dict:
         resp = client.orders.close_position(params)
         positions_resp = client.portfolio.positions({"market": market_slug})
     finally:
-        client.close()
+        _pm_release(client)
 
     executions = resp.get("executions") or []
     filled_shares = sum(float(e["lastShares"]) for e in executions)
@@ -995,8 +1049,23 @@ def fast_path_blocking(flags, allow_disagreement: bool = False,
     return out
 
 
+def _log_attempt(rec: dict) -> None:
+    """One line per real fast-path attempt to data/arb_attempts_<date>.jsonl
+    (2026-10-12, Michael: "give me numbers of how much liquidity is in the
+    bet itself"): the ask and resting size each venue showed when the order
+    went out, the limits sent, and what filled. Best effort."""
+    try:
+        import json
+        import os
+        os.makedirs("data", exist_ok=True)
+        with open(time.strftime("data/arb_attempts_%Y%m%d.jsonl"), "a") as f:
+            f.write(json.dumps({"t": round(time.time(), 3), **rec}) + "\n")
+    except Exception as e:  # noqa: BLE001
+        log.debug("could not log attempt: %s", e)
+
+
 def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_side,
-                       kalshi_limit, poly_ref, poly_side, poly_limit):
+                       kalshi_limit, poly_ref, poly_side, poly_limit, liquidity=None):
     """
     Fast-path trade of exactly ONE contract pair with both legs sent AT
     ONCE (config.ARB_PARALLEL_LEGS, 2026-10-12). Found live: with the
@@ -1018,8 +1087,12 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
             return None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
-    log.info("Sending BOTH legs at once for %s: kalshi %s @ <=%.2f and polymarket_us %s "
-             "@ <=%.3f, x1", pair, kalshi_side, kalshi_limit, poly_side, poly_limit)
+    liq = liquidity or {}
+    log.info("Sending BOTH legs at once for %s: kalshi %s @ <=%.2f (ask %s, %s available) and "
+             "polymarket_us %s @ <=%.3f (ask %s, %s available), x1", pair, kalshi_side,
+             kalshi_limit, liq.get("kalshi_ask"), liq.get("kalshi_size"), poly_side, poly_limit,
+             liq.get("poly_ask"), liq.get("poly_size"))
+    t_sent = time.time()
     with ThreadPoolExecutor(max_workers=2) as pool:
         fk, fp = pool.submit(_k), pool.submit(_p)
         try:
@@ -1049,6 +1122,11 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
         _resolve_arb_fill(row, "leg_unknown")
         raise LegFailure(f"leg state unknown for {pair}")
     (k_got, k_px), (p_got, p_px) = ks, ps
+    _log_attempt({"pair": pair, "kalshi_ref": kalshi_ref, "kalshi_side": kalshi_side,
+                  "kalshi_limit": kalshi_limit, "poly_ref": poly_ref, "poly_side": poly_side,
+                  "poly_limit": poly_limit, **liq, "kalshi_filled": k_got,
+                  "poly_filled": p_got, "kalshi_fill_px": k_px, "poly_fill_px": p_px,
+                  "seconds": round(time.time() - t_sent, 3)})
     # Kalshi's reported price for a NO buy isn't proven to be in NO terms:
     # book the limit (worst case), same rule as the leg-in flow.
     k_px = kalshi_limit if (kalshi_side == "no" or not k_px) else k_px
@@ -1258,15 +1336,30 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     # for which the trade STILL clears MIN_ARB_EDGE if BOTH legs fill at
     # ask + s. s = 0 (exactly the old behavior) when even 1c would break it.
     fee_of = fee_fn or arb_scanner.compute_mlb_fees
-    slip = 0.0
-    for cents in range(max(0, config.ARB_MAX_SLIPPAGE_CENTS), 0, -1):
-        s_ = cents / 100.0
-        kl, pl = min(0.99, fresh_kalshi_ask + s_), min(0.99, fresh_poly_ask + s_)
-        if 1.0 - kl - pl - fee_of(kl, pl) > config.MIN_ARB_EDGE:
-            slip = s_
+    # (2026-10-12) Separate budgets per leg. Live: Kalshi filled 12/14
+    # attempts, Polymarket 1/14 - its cheap quote is pulled first - so the
+    # budget goes to Polymarket first (most Polymarket slippage, then most
+    # Kalshi slippage) as long as BOTH limits together still clear
+    # MIN_ARB_EDGE. With both budgets equal to ARB_MAX_SLIPPAGE_CENTS this
+    # still picks the old equal step whenever that step clears the edge.
+    k_budget = (config.ARB_KALSHI_SLIPPAGE_CENTS if config.ARB_KALSHI_SLIPPAGE_CENTS is not None
+                else config.ARB_MAX_SLIPPAGE_CENTS)
+    p_budget = (config.ARB_POLY_SLIPPAGE_CENTS if config.ARB_POLY_SLIPPAGE_CENTS is not None
+                else config.ARB_MAX_SLIPPAGE_CENTS)
+    k_slip = p_slip = 0.0
+    for pc in range(max(0, p_budget), -1, -1):
+        found = False
+        for kc in range(max(0, k_budget), -1, -1):
+            kl = min(0.99, fresh_kalshi_ask + kc / 100.0)
+            pl = min(0.99, fresh_poly_ask + pc / 100.0)
+            if 1.0 - kl - pl - fee_of(kl, pl) > config.MIN_ARB_EDGE:
+                k_slip, p_slip, found = kc / 100.0, pc / 100.0, True
+                break
+        if found:
             break
-    kalshi_limit = round(min(0.99, fresh_kalshi_ask + slip), 2)   # Kalshi: 1c ticks
-    poly_limit = round(min(0.99, fresh_poly_ask + slip), 4)
+    slip = max(k_slip, p_slip)
+    kalshi_limit = round(min(0.99, fresh_kalshi_ask + k_slip), 2)   # Kalshi: 1c ticks
+    poly_limit = round(min(0.99, fresh_poly_ask + p_slip), 4)
     combined = kalshi_limit + poly_limit   # size against the WORST case
 
     # --- Sizing: the SAME contract count on both legs ---
@@ -1330,7 +1423,9 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
         return _parallel_one_pair(
             pair, risk_manager, arb_fill_row_id, fee_of,
             kalshi_ref=kalshi_ref, kalshi_side=kalshi_side, kalshi_limit=kalshi_limit,
-            poly_ref=poly_ref, poly_side=poly_side, poly_limit=poly_limit)
+            poly_ref=poly_ref, poly_side=poly_side, poly_limit=poly_limit,
+            liquidity={"kalshi_ask": fresh_kalshi_ask, "kalshi_size": kalshi_size,
+                       "poly_ask": fresh_poly_ask, "poly_size": poly_size})
 
     # --- Step 2: leg in - Kalshi first, then Polymarket for EXACTLY what
     # Kalshi filled (2026-10-10). The old flow sent both legs blind and

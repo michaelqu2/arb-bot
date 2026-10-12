@@ -1532,3 +1532,55 @@ def test_parallel_legs_neither_filled_releases_for_retry(monkeypatch):
     rm = RiskManager()
     r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745), rm, 10.0)
     assert r is None and released and not unwinds and rm.open_position_count == 0
+
+
+def test_slippage_budget_goes_to_the_polymarket_leg_first(monkeypatch):
+    # Kalshi 0.40 + Polymarket 0.50: room for some slippage but not 5c on both
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent = _record_orders(monkeypatch, slippage_cents=2)
+    monkeypatch.setattr(executor.config, "ARB_KALSHI_SLIPPAGE_CENTS", 0)
+    monkeypatch.setattr(executor.config, "ARB_POLY_SLIPPAGE_CENTS", 4)
+    executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                         RiskManager(), 10.0)
+    k = next(o for o in sent if o[0] == "kalshi")
+    p = next(o for o in sent if o[0] == "polymarket_us")
+    assert k[2] == 0.40                       # Kalshi at its ask: it fills anyway
+    assert p[2] > 0.50                        # Polymarket gets the room
+    from bot import arb_scanner
+    fee = arb_scanner.compute_mlb_fees(k[2], p[2])
+    assert 1.0 - k[2] - p[2] - fee > executor.config.MIN_ARB_EDGE   # still a locked edge
+
+
+def test_kept_alive_connections_are_shared_and_never_closed(monkeypatch):
+    monkeypatch.setattr(executor.config, "KEEP_ALIVE_CONNECTIONS", True)
+    monkeypatch.setattr(executor, "_KALSHI_SESSION", None)
+    a, b = executor._http(), executor._http()
+    assert a is b and a is not executor.requests
+    closed = []
+    shared = type("C", (), {"close": lambda self: closed.append(1)})()
+    other = type("C", (), {"close": lambda self: closed.append(2)})()
+    monkeypatch.setattr(executor, "_PM_SHARED", shared)
+    executor._pm_release(shared)
+    executor._pm_release(other)
+    assert closed == [2]
+    monkeypatch.setattr(executor.config, "KEEP_ALIVE_CONNECTIONS", False)
+    assert executor._http() is executor.requests
+
+
+def test_parallel_attempt_logs_liquidity(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _stub_recheck(monkeypatch, kalshi_ask=0.14, poly_ask=0.745)
+    _record_orders(monkeypatch, poly_fill=0)
+    monkeypatch.setattr(executor.config, "ARB_MAX_CONTRACTS", 1)
+    monkeypatch.setattr(executor.config, "ARB_PARALLEL_LEGS", True)
+    monkeypatch.setattr(executor, "_resolve_via_unwind", lambda row, **k: None)
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745),
+                                             RiskManager(), 10.0)
+    import json
+    recs = [json.loads(l) for f in (tmp_path / "data").glob("arb_attempts_*.jsonl")
+            for l in f.read_text().splitlines()]
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["kalshi_filled"] == 1 and r["poly_filled"] == 0
+    assert "kalshi_size" in r and "poly_size" in r and r["kalshi_ask"] == 0.14

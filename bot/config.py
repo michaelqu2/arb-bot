@@ -369,6 +369,15 @@ ARB_MAX_CONTRACTS = int(os.environ.get("ARB_MAX_CONTRACTS", "0"))
 # Send both legs of a 1-contract fast-path trade at once instead of Kalshi
 # first (2026-10-12: Polymarket's price was gone in the ~0.66s leg-in wait).
 ARB_PARALLEL_LEGS = os.environ.get("ARB_PARALLEL_LEGS", "0") == "1"
+# Per-leg slippage budgets (2026-10-12; default = ARB_MAX_SLIPPAGE_CENTS):
+# Polymarket's is spent first because its cheap quote is the one that goes.
+# None = follow ARB_MAX_SLIPPAGE_CENTS.
+ARB_KALSHI_SLIPPAGE_CENTS = (int(os.environ["ARB_KALSHI_SLIPPAGE_CENTS"])
+                             if os.environ.get("ARB_KALSHI_SLIPPAGE_CENTS") else None)
+ARB_POLY_SLIPPAGE_CENTS = (int(os.environ["ARB_POLY_SLIPPAGE_CENTS"])
+                           if os.environ.get("ARB_POLY_SLIPPAGE_CENTS") else None)
+# One shared kept-open connection per venue for order traffic.
+KEEP_ALIVE_CONNECTIONS = os.environ.get("KEEP_ALIVE_CONNECTIONS", "1") == "1"
 
 # --- Maker mode (bot/maker.py), 2026-10-11 ---------------------------------
 # Built ON TOP of the fill-or-cancel fast path, not instead of it (Michael:

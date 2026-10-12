@@ -3611,7 +3611,7 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                 if _LEADLAG is not None:
                     log.warning("LEADLAG PAPER %s", _LEADLAG.summary())
         paper_task = asyncio.ensure_future(_paper_summary())
-    fill_stream = fill_task = backstop_task = release_task = None
+    fill_stream = fill_task = backstop_task = release_task = warm_task = None
     if risk_manager is not None:
         started_at = time.time()
 
@@ -3626,6 +3626,17 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                     log.exception("position release round failed")
                 await asyncio.sleep(60)
         release_task = asyncio.ensure_future(_release_positions())
+
+        async def _keep_warm():
+            # every 25s: keep the order connections open (see executor._http)
+            loop = asyncio.get_running_loop()
+            while True:
+                try:
+                    await loop.run_in_executor(None, executor.warm_connections)
+                except Exception:  # noqa: BLE001
+                    log.exception("connection warm-up failed")
+                await asyncio.sleep(25)
+        warm_task = asyncio.ensure_future(_keep_warm())
     if config.MAKER_MODE and risk_manager is not None:
         _MAKER = maker.MakerManager(risk_manager)
         _MAKER.tracker.game_state = gstate
@@ -3791,6 +3802,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
             backstop_task.cancel()
         if release_task is not None:
             release_task.cancel()
+        if warm_task is not None:
+            warm_task.cancel()
         if paper_task is not None:
             paper_task.cancel()
         if game_state_task is not None:

@@ -4496,3 +4496,26 @@ go out at once; one-sided fill -> sold back; neither -> archived for
 retry; unknown -> alert. Also: tests/conftest.py now pins live-tunable
 trading switches to code defaults (the live .env's ARB_MAX_CONTRACTS=1 had
 leaked into 7 sizing tests). 1,658 tests.
+Overnight 2026-10-12 03:38-11:19 under parallel legs: 14 real 1-contract
+attempts (all ATP/Challenger tennis), 0 both-filled, Kalshi alone 11,
+Polymarket alone 1, neither 2; every sell-back worked; -$0.14. Checked:
+Polymarket's WS feed is prompt (low jitter), its orders expire at insert
+(no in-play delay) - its cheap quote is simply pulled within a few tenths
+of a second. Fixes (Michael: "yes do them and fix any issue that might
+causes poly to not fill"):
+  - **Kept-open connections** (`config.KEEP_ALIVE_CONNECTIONS`, default
+    on): `executor._http()` = one shared Kalshi requests.Session,
+    `_polymarket_client()` = one shared SDK client (`_pm_release()` never
+    closes it), `warm_connections()` pinged every 25s from live_detector.
+    Measured: fresh connection ~0.29s per order vs ~0.10-0.15s warm.
+  - **Per-leg slippage** (`ARB_KALSHI_SLIPPAGE_CENTS`/`ARB_POLY_
+    SLIPPAGE_CENTS`, None = follow ARB_MAX_SLIPPAGE_CENTS; .env sets 1/5):
+    the Polymarket budget is spent first, both limits together must still
+    clear MIN_ARB_EDGE.
+  - **Liquidity log**: every parallel attempt -> data/arb_attempts_<date>
+    .jsonl (asks, resting sizes, limits, fills, seconds).
+  - **Reboot-proof**: the PC restarted at 11:24 and nothing came back.
+    `tools/watchdog.ps1` is now launched by
+    %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\arb-bot-watchdog.cmd.
+  - PC clock is ~1.25s behind Polymarket's (measured from transactTime);
+    resync needs admin. 1,661 tests.
