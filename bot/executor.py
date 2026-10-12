@@ -1220,8 +1220,8 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             pair, " | ".join(blocking))
         return None
     if matched.flags:
-        log.warning("Executing %s despite DISAGREEMENT-only flags (allowed on "
-                    "the fast path): %s", pair, " | ".join(matched.flags))
+        log.warning("Executing %s despite fast-path-allowed flags: %s",
+                    pair, " | ".join(matched.flags))
 
     # Clean-miss retry policy (2026-10-10): an attempt whose Kalshi leg
     # filled nothing is archived by release_arb_fill_after_miss(), so the
