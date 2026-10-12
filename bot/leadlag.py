@@ -30,7 +30,10 @@ import json
 import logging
 import time
 
-from . import config
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+from . import config, db, executor
 
 log = logging.getLogger("leadlag")
 
@@ -61,8 +64,19 @@ class _Hist:
 
 
 class LeadLagPaper:
-    def __init__(self, out_path: str | None):
+    """Paper simulation of every signal; with config.LEADLAG_LIVE and a
+    risk_manager it ALSO sends the real 1-contract trade
+    (executor.execute_leadlag) - one at a time, at most
+    LEADLAG_MAX_LIVE_PER_GAME per game, never on a game the IOC fast path
+    already traded, inside the usual risk-manager caps."""
+
+    def __init__(self, out_path: str | None, *, risk_manager=None, pool=None):
         self.out = open(out_path, "a", buffering=1) if out_path else None
+        self.risk_manager = risk_manager
+        self.pool = pool or ThreadPoolExecutor(max_workers=1, thread_name_prefix="leadlag")
+        self.inflight = threading.Lock()
+        self.live_count: dict[str, int] = {}
+        self.live_results: list[dict] = []
         self.hist: dict[tuple, _Hist] = {}
         self.cool: dict[str, float] = {}
         self.pending: list[dict] = []
@@ -156,6 +170,39 @@ class LeadLagPaper:
                              "flags": list(m.flags)})
         self.stats["signals"] += 1
         self.cool[gk] = now + config.LEADLAG_COOLDOWN_S
+        if config.LEADLAG_LIVE and self.risk_manager is not None:
+            self._go_live({"gk": gk, "kn": kn, "pn": pn,
+                           "k_ref": em["kalshi"][kn][0], "k_kind": em["kalshi"][kn][1],
+                           "p_ref": em["pm"][pn][0], "p_kind": em["pm"][pn][1],
+                           "k_lim": round(k_lim, 2), "p_lim": round(p_lim, 3),
+                           "k_ask": k_ask, "p_ask": p_ask}, fee_fn)
+
+    def _go_live(self, sig: dict, fee_fn) -> None:
+        gk, rm = sig["gk"], self.risk_manager
+        if self.live_count.get(gk, 0) >= config.LEADLAG_MAX_LIVE_PER_GAME:
+            return
+        ok, why = rm.can_trade(sig["k_lim"] + sig["p_lim"])
+        if not ok:
+            log.info("LEADLAG live skipped for %s: %s", gk, why)
+            return
+        if not self.inflight.acquire(blocking=False):
+            return                          # one real lead-lag trade at a time
+        self.live_count[gk] = self.live_count.get(gk, 0) + 1
+
+        def run():
+            try:
+                if db.has_arb_fill_attempt(gk):
+                    log.info("LEADLAG live skipped for %s: the IOC path already traded it", gk)
+                    return
+                res = executor.execute_leadlag(sig, rm, fee_fn)
+                self.live_results.append({"gk": gk, **res})
+            except SystemExit:
+                raise
+            except Exception:  # noqa: BLE001 - never kill the worker
+                log.exception("LEADLAG live trade failed for %s", gk)
+            finally:
+                self.inflight.release()
+        self.pool.submit(run)
 
     def _resolve(self, gk, live, fee_fn, now):
         for p in [p for p in self.pending if p["gk"] == gk and now >= p["k_land"]]:
@@ -187,5 +234,11 @@ class LeadLagPaper:
 
     def summary(self) -> str:
         s = self.stats
-        return (f"signals {s['signals']} both_filled {s['both_filled']} pm_missed "
-                f"{s['pm_missed']} kalshi_missed {s['kalshi_missed']} pnl ${s['pnl']:+.2f}")
+        out = (f"paper: signals {s['signals']} both_filled {s['both_filled']} pm_missed "
+               f"{s['pm_missed']} kalshi_missed {s['kalshi_missed']} pnl ${s['pnl']:+.2f}")
+        if self.live_results:
+            from collections import Counter
+            c = Counter(r["status"] for r in self.live_results)
+            pnl = sum(r.get("pnl", 0.0) for r in self.live_results)
+            out += f" | REAL: {dict(c)} est pnl on completes ${pnl:+.3f}"
+        return out

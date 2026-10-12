@@ -395,6 +395,10 @@ LEADLAG_MAX_AGE_S = float(os.environ.get("LEADLAG_MAX_AGE_S", "3.0"))    # ...an
 LEADLAG_LATENCY_S = float(os.environ.get("LEADLAG_LATENCY_S", "0.3"))    # per order
 LEADLAG_CONTRACTS = int(os.environ.get("LEADLAG_CONTRACTS", "1"))
 LEADLAG_COOLDOWN_S = float(os.environ.get("LEADLAG_COOLDOWN_S", "10"))   # per game, between signals
+# Real 1-contract lead-lag trades (executor.execute_leadlag). Off unless set;
+# Michael allowed it 2026-10-11 ("allow the real-order lead-lag code").
+LEADLAG_LIVE = os.environ.get("LEADLAG_LIVE", "0") == "1"
+LEADLAG_MAX_LIVE_PER_GAME = int(os.environ.get("LEADLAG_MAX_LIVE_PER_GAME", "2"))
 
 # --- Ingestion ---
 # Ignore games whose first pitch is more than this many days in the future.

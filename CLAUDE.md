@@ -4407,3 +4407,26 @@ data/game_periods_<date>.jsonl - the real wording isn't documented, so
 the break regex must be checked against what shows up. Also found:
 SportsGameOdds key is INACTIVE ("Inactive API key", 403) - the Pro trial
 ended, so the +EV pipeline has no sharp data. 1,630 tests.
+
+## Lead-lag: Polymarket leg first after a confirmed Kalshi move — 2026-10-11
+
+Michael: "whats the most ideal next step to get a profitable trade to
+fill" -> "yes do these" -> "you can always send small contracts to test"
+-> "allow the real-order lead-lag code". Evidence: all 10 real IOC misses
+were a cheap Kalshi ask gone within ~300ms; all 6 maker fills came the
+instant Kalshi re-priced a game event before Polymarket. Kalshi leads,
+Polymarket lags - so take the STALE Polymarket price first, then Kalshi's
+new (held) price. `bot/leadlag.py` `LeadLagPaper`: a signal = a Kalshi
+side moved >= LEADLAG_MOVE_CENTS (2) and held LEADLAG_CONFIRM_S (1.0s,
+<= 3s old), Polymarket unchanged since, and the pair locks MIN_ARB_EDGE at
+ask + slippage. DISAGREEMENT and Kalshi-side stale/thin flags don't
+block; rules/other flags do. Every signal is paper-simulated
+(data/leadlag_paper_<date>.jsonl, "LEADLAG PAPER" in the 5-min log
+summary). With LEADLAG_LIVE=1 (set in .env) it ALSO sends the real trade,
+`executor.execute_leadlag()`: 1 contract only (Polymarket's close_position
+closes a whole slug, so one contract keeps a sell-back exact), Polymarket
+IOC first -> miss = no exposure; then Kalshi IOC -> miss = sell the
+Polymarket contract back via `_resolve_via_unwind`; unknown state on
+either leg = alert, no further orders. One real trade at a time, max
+LEADLAG_MAX_LIVE_PER_GAME (2) per game, skips games the IOC path traded,
+usual risk caps. Off switch: LEADLAG_LIVE=0. 1,645 tests.

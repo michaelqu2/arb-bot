@@ -1241,3 +1241,81 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
         entry_price=k_price, risk_manager=risk_manager, pair=pair,
         held_side=kalshi_side)
     raise LegFailure(f"polymarket_us leg filled {p_filled}/{k_filled} for {pair}")
+
+
+def execute_leadlag(sig: dict, risk_manager, fee_fn) -> dict:
+    """
+    Real lead-lag trade (2026-10-11, bot/leadlag.py; Michael: "allow the
+    real-order lead-lag code"). Polymarket FIRST (the stale leg, likely still
+    there), then Kalshi (its new price just held >= LEADLAG_CONFIRM_S).
+    Exactly 1 contract by design: Polymarket's sell-back primitive
+    (orders.close_position) closes the WHOLE position on a slug, so with one
+    contract a Kalshi miss always means "close that one contract" - never a
+    partial hedge it could over-close.
+    sig: gk, kn/pn (side names), k_ref/k_kind, p_ref/p_kind, k_lim/p_lim
+    (limit prices = ask + slippage budget).
+    """
+    gk = sig["gk"]
+    pair = f"LEADLAG {gk}"
+
+    def naked(filled_price, status):
+        nid = _record_naked_position(
+            gk, filled_platform="polymarket_us", filled_ref=sig["p_ref"],
+            filled_side=sig["p_kind"], filled_price=filled_price,
+            size_per_leg=filled_price, other_platform="kalshi", other_ref=sig["k_ref"],
+            other_side=sig["k_kind"], other_price_attempted=sig["k_lim"])
+        risk_manager.record_fill_result(0.0, position_closed=False)
+        _resolve_arb_fill(row, status)
+        return nid
+
+    row = db.record_arb_fill_attempt(f"{gk}#ll{int(time.time() * 1000)}", "leadlag",
+                                     sig["k_ref"], sig["p_ref"], sig["k_lim"], sig["p_lim"],
+                                     round(sig["k_lim"] + sig["p_lim"], 2))
+    log.warning("%s: buying Polymarket %s (%s) x1 @ <=%.3f first, then Kalshi %s (%s) "
+                "@ <=%.2f", pair, sig["pn"], sig["p_kind"], sig["p_lim"], sig["kn"],
+                sig["k_kind"], sig["k_lim"])
+    # --- leg 1: Polymarket (the stale side) ---
+    try:
+        p_res = _place_polymarket_order(sig["p_ref"], sig["p_kind"], sig["p_lim"],
+                                        sig["p_lim"], count=1)
+    except Exception as e:  # noqa: BLE001 - state unknown: alert, never send Kalshi
+        log.error("%s: Polymarket send failed (%s) - state UNKNOWN, NOT sending Kalshi. "
+                  "CHECK MANUALLY.", pair, e)
+        naked(sig["p_lim"], "polymarket_unknown")
+        return {"status": "polymarket_unknown"}
+    if p_res.get("status") == "unknown":
+        log.error("%s: Polymarket fill state UNKNOWN - NOT sending Kalshi. CHECK MANUALLY.", pair)
+        naked(sig["p_lim"], "polymarket_unknown")
+        return {"status": "polymarket_unknown"}
+    p_got = int(float(p_res.get("fill_count") or 0) + 1e-9)
+    if p_got < 1:
+        log.warning("%s: Polymarket did not fill (stale price already gone) - no exposure.",
+                    pair)
+        _resolve_arb_fill(row, "pm_missed")
+        return {"status": "pm_missed"}
+    p_fill = p_res.get("fill_price") or sig["p_lim"]
+    # --- leg 2: Kalshi (the fresh side) ---
+    try:
+        k_res = _place_kalshi_order(sig["k_ref"], sig["k_kind"], sig["k_lim"], sig["k_lim"],
+                                    count=1)
+        k_got = int(float(k_res.get("fill_count") or 0) + 1e-9)
+    except Exception as e:  # noqa: BLE001 - Kalshi state unknown: alert, keep PM
+        log.error("%s: Kalshi send failed after Polymarket filled (%s) - state UNKNOWN, NOT "
+                  "selling Polymarket back. CHECK BOTH MANUALLY.", pair, e)
+        naked(p_fill, "kalshi_unknown")
+        return {"status": "kalshi_unknown"}
+    if k_got >= 1:
+        k_fill = k_res.get("fill_price") or sig["k_lim"]
+        pnl = 1.0 - k_fill - p_fill - fee_fn(k_fill, p_fill)
+        log.warning("%s: BOTH LEGS FILLED - Polymarket @ %.3f + Kalshi @ %.2f, est PnL $%.3f",
+                    pair, p_fill, k_fill, pnl)
+        risk_manager.record_pnl(pnl)
+        _resolve_arb_fill(row, "complete", pnl)
+        return {"status": "complete", "pnl": pnl}
+    log.error("%s: Kalshi missed after Polymarket filled - selling the Polymarket contract "
+              "back.", pair)
+    nid = naked(p_fill, "naked_polymarket")
+    _resolve_via_unwind(nid, platform="polymarket_us", ref=sig["p_ref"], held_count=1,
+                        entry_price=p_fill, risk_manager=risk_manager, pair=pair,
+                        held_side=sig["p_kind"])
+    return {"status": "kalshi_missed"}

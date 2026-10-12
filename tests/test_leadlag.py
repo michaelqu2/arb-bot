@@ -118,3 +118,102 @@ def test_cooldown_limits_one_signal_per_game():
     ll.on_tick(live, FEE, 102.0)
     ll.on_tick(live, FEE, 102.5)
     assert ll.stats["signals"] == 1
+
+
+# ---------------- real execution (all order functions faked) ----------------
+
+from bot import executor
+from bot.risk_manager import RiskManager
+
+SIG = {"gk": "mlb|2026-10-11|SD@SF", "kn": "SD", "pn": "SF", "k_ref": "K-SD", "k_kind": "yes",
+       "p_ref": "P", "p_kind": "short", "k_lim": 0.40, "p_lim": 0.52, "k_ask": 0.40, "p_ask": 0.52}
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    calls = {"order": [], "unwind": [], "naked": 0}
+    monkeypatch.setattr(executor.db, "record_arb_fill_attempt", lambda *a, **k: 1)
+    monkeypatch.setattr(executor.db, "resolve_arb_fill_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(executor, "_record_naked_position",
+                        lambda *a, **k: calls.__setitem__("naked", calls["naked"] + 1) or 9)
+    monkeypatch.setattr(executor, "_resolve_via_unwind",
+                        lambda row, **k: calls["unwind"].append((row, k["platform"], k["held_count"])))
+    calls["pm"] = {"status": "filled", "fill_count": 1.0, "fill_price": 0.52}
+    calls["k"] = {"status": "filled", "fill_count": 1.0, "fill_price": 0.40}
+
+    def pm(slug, side, price, size, count=None):
+        calls["order"].append(("pm", slug, side, price, count))
+        r = calls["pm"]
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    def k(ticker, side, price, size, *, count=None, **kw):
+        calls["order"].append(("k", ticker, side, price, count))
+        return calls["k"]
+    monkeypatch.setattr(executor, "_place_polymarket_order", pm)
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    return calls
+
+
+def test_live_sends_polymarket_first_then_kalshi_one_contract(fake):
+    rm = RiskManager()
+    r = executor.execute_leadlag(SIG, rm, FEE)
+    assert [o[0] for o in fake["order"]] == ["pm", "k"]
+    assert all(o[4] == 1 for o in fake["order"])
+    assert r["status"] == "complete" and r["pnl"] > 0
+    assert rm.open_position_count == 0
+
+
+def test_live_polymarket_miss_never_sends_kalshi(fake):
+    fake["pm"] = {"status": "unfilled", "fill_count": 0.0}
+    r = executor.execute_leadlag(SIG, RiskManager(), FEE)
+    assert r["status"] == "pm_missed" and [o[0] for o in fake["order"]] == ["pm"]
+
+
+def test_live_kalshi_miss_sells_the_polymarket_contract_back(fake):
+    fake["k"] = {"status": "unfilled", "fill_count": 0.0}
+    rm = RiskManager()
+    r = executor.execute_leadlag(SIG, rm, FEE)
+    assert r["status"] == "kalshi_missed"
+    assert fake["unwind"] == [(9, "polymarket_us", 1)]
+    assert rm.open_position_count == 1          # until the (faked) unwind confirms
+
+
+@pytest.mark.parametrize("pm_result", [RuntimeError("timeout"), {"status": "unknown"}])
+def test_live_unknown_polymarket_state_alerts_and_stops(fake, pm_result):
+    fake["pm"] = pm_result
+    r = executor.execute_leadlag(SIG, RiskManager(), FEE)
+    assert r["status"] == "polymarket_unknown"
+    assert [o[0] for o in fake["order"]] == ["pm"] and fake["naked"] == 1 and not fake["unwind"]
+
+
+class _NowPool:
+    def submit(self, fn, *a, **k):
+        fn(*a, **k)
+
+
+def test_go_live_respects_flag_cap_and_ioc_lock(monkeypatch, fake):
+    monkeypatch.setattr(config, "LEADLAG_LIVE", True)
+    monkeypatch.setattr(config, "LEADLAG_MAX_LIVE_PER_GAME", 2)
+    locked = {"v": False}
+    monkeypatch.setattr(leadlag.db, "has_arb_fill_attempt", lambda gk: locked["v"])
+    ll = leadlag.LeadLagPaper(None, risk_manager=RiskManager(), pool=_NowPool())
+    for _ in range(3):
+        ll._go_live(dict(SIG), FEE)
+    assert len(ll.live_results) == 2                 # per-game cap
+    ll2 = leadlag.LeadLagPaper(None, risk_manager=RiskManager(), pool=_NowPool())
+    locked["v"] = True
+    ll2._go_live(dict(SIG), FEE)
+    assert ll2.live_results == []                    # IOC path already traded the game
+
+
+def test_signal_does_not_trade_when_live_flag_off(monkeypatch, fake):
+    monkeypatch.setattr(config, "LEADLAG_LIVE", False)
+    ll = leadlag.LeadLagPaper(None, risk_manager=RiskManager(), pool=_NowPool())
+    live = _live()
+    ll.on_tick(live, FEE, 90.0)
+    _k(live, "SD", 0.40)
+    ll.on_tick(live, FEE, 100.0)
+    ll.on_tick(live, FEE, 101.2)
+    assert ll.stats["signals"] == 1 and fake["order"] == []
