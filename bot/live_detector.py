@@ -88,6 +88,8 @@ from .kalshi_fills import KalshiFillStream
 _MAKER = None
 # Paper (no-order) maker simulation, config.MAKER_PAPER - see maker.PaperMaker.
 _PAPER_MAKER = None
+# Lead-lag paper test (config.LEADLAG_PAPER) - see bot/leadlag.py.
+_LEADLAG = None
 
 log = logging.getLogger("live_detector")
 
@@ -3090,6 +3092,13 @@ def _recompute_window(live, combo: dict | None, out, threshold: float,
     open/close pair instead of disappearing into whichever one happens to
     have the single highest peak edge over an entire game.
     """
+    if _LEADLAG is not None:
+        ll_fee_fn = _EXECUTION_FEE_FN.get(type(live))
+        if ll_fee_fn is not None and hasattr(live, "exec_map"):
+            try:
+                _LEADLAG.on_tick(live, ll_fee_fn, now)
+            except Exception:  # noqa: BLE001 - a simulation must never break trading
+                log.exception("lead-lag paper tick failed")
     if _PAPER_MAKER is not None:
         paper_fee_fn = _EXECUTION_FEE_FN.get(type(live))
         if paper_fee_fn is not None and hasattr(live, "exec_map"):
@@ -3565,8 +3574,11 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     out_path = out_path or time.strftime("data/live_windows_%Y%m%d.jsonl")
     out = open(out_path, "a", buffering=1)
 
-    global _MAKER, _PAPER_MAKER
+    global _MAKER, _PAPER_MAKER, _LEADLAG
     paper_task = None
+    if config.LEADLAG_PAPER:
+        from . import leadlag as _ll
+        _LEADLAG = _ll.LeadLagPaper(time.strftime("data/leadlag_paper_%Y%m%d.jsonl"))
     game_state_task = None
     gstate = None
     if config.MAKER_PAPER or config.MAKER_MODE:
@@ -3590,6 +3602,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
             while True:
                 await asyncio.sleep(300)
                 log.warning("PAPER MAKER %s", pm.summary())
+                if _LEADLAG is not None:
+                    log.warning("LEADLAG PAPER %s", _LEADLAG.summary())
         paper_task = asyncio.ensure_future(_paper_summary())
     fill_stream = fill_task = backstop_task = release_task = None
     if risk_manager is not None:

@@ -386,6 +386,15 @@ MAKER_GAME_CALM_S = float(os.environ.get("MAKER_GAME_CALM_S", "10"))
 # Paper maker: simulate every guard variant on live data, no orders.
 MAKER_PAPER = os.environ.get("MAKER_PAPER", "1") == "1"
 MAKER_PAPER_LATENCY_S = float(os.environ.get("MAKER_PAPER_LATENCY_S", "0.3"))
+# --- Lead-lag paper test (bot/leadlag.py), 2026-10-11: Polymarket leg first
+# right after a CONFIRMED Kalshi move. No orders.
+LEADLAG_PAPER = os.environ.get("LEADLAG_PAPER", "1") == "1"
+LEADLAG_MOVE_CENTS = int(os.environ.get("LEADLAG_MOVE_CENTS", "2"))      # Kalshi move size
+LEADLAG_CONFIRM_S = float(os.environ.get("LEADLAG_CONFIRM_S", "1.0"))    # ...that held this long
+LEADLAG_MAX_AGE_S = float(os.environ.get("LEADLAG_MAX_AGE_S", "3.0"))    # ...and is still this fresh
+LEADLAG_LATENCY_S = float(os.environ.get("LEADLAG_LATENCY_S", "0.3"))    # per order
+LEADLAG_CONTRACTS = int(os.environ.get("LEADLAG_CONTRACTS", "1"))
+LEADLAG_COOLDOWN_S = float(os.environ.get("LEADLAG_COOLDOWN_S", "10"))   # per game, between signals
 
 # --- Ingestion ---
 # Ignore games whose first pitch is more than this many days in the future.
