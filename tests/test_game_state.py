@@ -10,7 +10,7 @@ FEE = arb_scanner.compute_mlb_fees
 
 @pytest.mark.parametrize("period,expected", [
     ("HT", True), ("Halftime", True), ("End Q1", True), ("End 3rd", True),
-    ("Mid 5th", True), ("End 7th", True), ("Break", True),
+    ("Mid 5th", True), ("End 7th", True), ("Break", True), ("SUS", True), ("S1", False),
     ("Q2", False), ("Top 5th", False), ("Bot 9th", False), ("S2", False),
     ("", False), (None, False), ("NS", False), ("Final", False),
 ])

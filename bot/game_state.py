@@ -44,11 +44,11 @@ SERIES = {
     "wta": config.POLYMARKET_US_TENNIS_WTA_SERIES_ID,
 }
 
-# Explicit break wording only. Football: halftime / end of a quarter /
+# Explicit break wording only (2026-10-12: + tennis 'SUS' = suspended, seen live). Football: halftime / end of a quarter /
 # breaks. Baseball: "Mid 5th" (between halves) and "End 5th". Anything
 # unrecognised is treated as in play.
 _BREAK_RE = re.compile(
-    r"^(ht|half|halftime|half\s*time|end(\s|$|of)|mid(\s|$)|break|"
+    r"^(ht|half|halftime|half\s*time|end(\s|$|of)|mid(\s|$)|break|sus$|suspended|"
     r"end\s*q\d|end\s*\d|q\d\s*end|between)", re.I)
 
 
