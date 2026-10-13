@@ -1852,3 +1852,13 @@ def test_k_rest_polymarket_never_fills_sells_kalshi_back(monkeypatch):
         executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
                                              RiskManager(), 10.0)
     assert unwinds == ["kalshi"]
+
+
+def test_fast_path_skips_a_polymarket_market_that_is_not_open(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [], [])
+    q = {"kalshi_ask": 0.40, "kalshi_size": 50, "poly_ask": 0.50, "poly_size": 50,
+         "poly_state": "MARKET_STATE_HALTED"}
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0, live_quotes=lambda: q)
+    assert r is None and not sent

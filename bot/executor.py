@@ -1513,6 +1513,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     # SIZE the sizing below needs. Without it (bot/main.py), the REST
     # recheck is used as before, with no size information.
     kalshi_size = poly_size = None
+    q = {}
     if live_quotes is not None:
         try:
             q = live_quotes()
@@ -1523,6 +1524,10 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
         fresh_poly_ask, poly_size = q.get("poly_ask"), q.get("poly_size")
         if kalshi_size is None or poly_size is None:
             log.info("Live book size unknown for %s - not sending blind.", pair)
+            return None
+        if q.get("poly_state") not in (None, "MARKET_STATE_OPEN"):
+            log.info("Polymarket market for %s is %s, not open - not sending.",
+                     pair, q.get("poly_state"))
             return None
     else:
         try:
@@ -1640,7 +1645,9 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             kalshi_ref=kalshi_ref, kalshi_side=kalshi_side, kalshi_limit=kalshi_limit,
             poly_ref=poly_ref, poly_side=poly_side, poly_limit=poly_limit,
             liquidity={"kalshi_ask": fresh_kalshi_ask, "kalshi_size": kalshi_size,
-                       "poly_ask": fresh_poly_ask, "poly_size": poly_size})
+                       "poly_ask": fresh_poly_ask, "poly_size": poly_size,
+                       **{k: q[k] for k in ("poly_state", "poly_age_s", "poly_exchange_age_s")
+                          if k in q}})
 
     # --- Step 2: leg in - Kalshi first, then Polymarket for EXACTLY what
     # Kalshi filled (2026-10-10). The old flow sent both legs blind and

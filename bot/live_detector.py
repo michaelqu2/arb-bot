@@ -2377,8 +2377,21 @@ def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
         team_poly = combo["leg_2"].split(":", 1)[1]
         k = live.matched.kalshi.sides[team_kalshi]
         p = live.matched.polymarket.sides[team_poly]
-        return {"kalshi_ask": k.ask, "kalshi_size": k.ask_size,
-                "poly_ask": p.ask, "poly_size": p.ask_size}
+        q = {"kalshi_ask": k.ask, "kalshi_size": k.ask_size,
+             "poly_ask": p.ask, "poly_size": p.ask_size}
+        meta = getattr(live, "pm_meta", None)
+        if meta is not None:
+            # How old Polymarket's book was when we acted (2026-10-13): asks
+            # with hundreds of contracts showing kept expiring unfilled.
+            from .polymarket_orderbook import _parse_iso
+            seen, state, tx = meta
+            now = time.time()
+            q["poly_state"] = state
+            q["poly_age_s"] = round(now - seen, 3)
+            txt = _parse_iso(tx) if isinstance(tx, str) else None
+            if txt is not None:
+                q["poly_exchange_age_s"] = round(now - txt, 3)
+        return q
 
     leg_map = None
     exec_map = getattr(live, "exec_map", None)
@@ -3799,7 +3812,10 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                     _market_data["pm_last_trade"][book.market_slug] = (
                         book.last_trade_ts, book.last_trade_price)
                 _market_data["pm_ladder"][book.market_slug] = (book.bids, book.offers)
+                _market_data.setdefault("pm_meta", {})[book.market_slug] = (
+                    now, book.state, book.transact_time)
                 for g in _by_pm_slug.get(book.market_slug, []):
+                    g.pm_meta = (now, book.state, book.transact_time)
                     g.update_polymarket(book)
                     g.recompute(out, config.MIN_ARB_EDGE, now, _market_data,
                                risk_manager)
