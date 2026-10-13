@@ -61,7 +61,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 4
+API_VERSION = 5
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -392,7 +392,8 @@ def sync_all() -> dict:
     if underdog_login.load_session():  # only once you've logged in to Underdog
         try:
             out[underdog_sync.UNDERDOG] = underdog_sync.sync_underdog()
-            from . import underdog_clv
+            from . import underdog_clv, underdog_lines
+            out["underdog_lines"] = underdog_lines.snapshot()
             out["underdog_clv"] = underdog_clv.update_ud_clv()
         except Exception as e:  # noqa: BLE001
             log.exception("underdog sync failed")
@@ -641,12 +642,14 @@ def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = 
 
 def all_ledger_rows() -> list[dict]:
     """Every bet on every venue, with CLV attached - one row shape."""
-    from . import account_clv as clv, underdog_clv, underdog_sync as ud
+    from . import account_clv as clv, underdog_clv, underdog_lines, underdog_sync as ud
     fills = db.list_acct_fills()
     rows = build_ledger(fills, db.list_acct_settlements())
     clv.attach_clv(rows, fills, db.list_acct_clv())
     ud_rows = ud.ledger_rows(db.list_ud_entries())
     underdog_clv.attach(ud_rows)
+    underdog_lines.attach(ud_rows)
+    underdog_clv.combine(ud_rows)
     for r in ud_rows:
         r.update({"clv_kind": None, "clv_pts": None, "clv_status": "pickem"})
     return rows + ud_rows
@@ -726,6 +729,19 @@ def api_data(days: int | None = None, origin: str | None = None,
             "by_sport": group_by(ud_rows, lambda r: r["sport"]),
             "best_ev": sorted(ud_ev, key=lambda r: r["close_ev"], reverse=True)[:6],
             "worst_ev": sorted(ud_ev, key=lambda r: r["close_ev"])[:6],
+        },
+        # The headline (Michael 2026-10-13: "the most important i am looking at
+        # is only the clv"): one verdict per kind of bet, with confidence.
+        "clv_focus": {
+            "mine_pregame": clv.clv_verdict([r for r in rows if r["origin"] == "manual" and r.get("clv_kind") == "pregame"]),
+            "mine_live": clv.clv_verdict([r for r in rows if r["origin"] == "manual" and r.get("clv_kind") == "live"]),
+            "bot": clv.clv_verdict([r for r in rows if r["origin"] == "bot"]),
+            "underdog": underdog_clv.clv_report(rows),
+            "by_month": [{"month": m, **clv.clv_verdict([r for r in rows if r["origin"] == "manual"
+                                                           and r.get("clv_kind") == "pregame"
+                                                           and _local_day(r["first_ts"])[:7] == m])}
+                         for m in sorted({_local_day(r["first_ts"])[:7] for r in rows
+                                          if r.get("clv_kind") == "pregame" and r["origin"] == "manual"})],
         },
         "clv": {
             "summary": clv.clv_summary(rows),

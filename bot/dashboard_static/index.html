@@ -156,6 +156,20 @@
   .modal-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 16px; }
   .modal-head h3 { font-size: 17px; line-height: 1.35; }
   .modal-close { background: var(--panel-2); border: 1px solid var(--border); box-shadow: none; padding: 6px 12px; }
+  .verdict { border-radius: 14px; padding: 16px 18px; border: 1px solid var(--border); background: var(--panel-2); }
+  .verdict h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 8px; }
+  .verdict .big { font-size: 24px; font-weight: 700; margin: 2px 0 6px; }
+  .verdict .call { font-weight: 600; font-size: 13px; margin-bottom: 10px; }
+  .verdict.beating { border-color: rgba(52,211,153,0.45); } .verdict.beating .call { color: var(--green); }
+  .verdict.losing { border-color: rgba(245,101,122,0.45); } .verdict.losing .call { color: var(--red); }
+  .verdict.unclear .call, .verdict.too_early .call { color: var(--gold); }
+  .verdict .row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; margin: 4px 0; }
+  .verdict .row .label { color: var(--muted); }
+  .verdict-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .range { position: relative; height: 8px; background: #1a1e28; border-radius: 4px; margin: 6px 0 2px; }
+  .range .zero { position: absolute; top: -3px; width: 1px; height: 14px; background: var(--muted); }
+  .range .bar { position: absolute; height: 8px; border-radius: 4px; }
+  .range .dot { position: absolute; top: -2px; width: 12px; height: 12px; border-radius: 6px; margin-left: -6px; background: var(--text); }
 </style>
 </head>
 <body>
@@ -190,6 +204,17 @@
       <option value="polymarket_us">Polymarket US</option><option value="underdog">Underdog</option></select></label>
     <label>Sport <select id="fSport"><option value="">All</option></select></label>
     <span class="sub" id="syncInfo"></span>
+  </div>
+
+  <div class="panel section" id="clvFocus">
+    <h2>📈 Are your bets beating the closing line?</h2>
+    <div class="sub" style="margin-bottom:14px">Closing-line value (CLV) is the best early test of whether betting is actually profitable:
+      if the price keeps moving your way after you bet, you're getting better prices than the final, best-informed market.
+      It settles far faster than wins and losses. Each card shows the average CLV per $1 staked with a 95% confidence range;
+      the call is only made when the whole range is on one side of zero.</div>
+    <div class="verdict-grid" id="clvVerdicts"></div>
+    <h2 style="margin-top:18px">Your pregame CLV by month</h2>
+    <div class="table-wrap" id="clvMonths"></div>
   </div>
 
   <div class="section"><div class="hero-grid" id="accHero"></div></div>
@@ -990,8 +1015,81 @@ function priceBucketBars(rows) {
 
 const heroClick = (key, html) => html.replace('<div class="hero-card"', `<div class="hero-card click" data-hero="${key}" title="click to see the bets"`);
 
+
+// --- CLV focus ------------------------------------------------------------
+
+function legClvCell(l) {
+  if (l.clv != null) return `${pts(l.clv)} <span class="muted">${l.clv_source === 'kalshi' ? 'Kalshi' : 'UD close'}</span>`;
+  if (l.ud_status === 'line_moved' && l.line_move != null)
+    return `<span class="${cls(l.line_move)}">line ${l.line_move > 0 ? '+' : ''}${l.line_move}</span>`;
+  if (l.clv_so_far != null) return `<span class="muted" title="game not started - movement so far">${(l.clv_so_far > 0 ? '+' : '') + (l.clv_so_far * 100).toFixed(1)} so far</span>`;
+  const why = {no_snapshots: 'settled before tracking began', no_close_snapshot: 'no snapshot before the start'}[l.ud_status] || l.market_status || '';
+  return `<span class="muted" title="${esc(why)}">—</span>`;
+}
+
+function rangeBar(v, lo, hi, scale) {
+  // A ±scale strip with zero in the middle, the 95% range as a bar, the average as a dot.
+  const x = t => Math.max(0, Math.min(100, 50 + (t / scale) * 50));
+  if (lo == null) return '';
+  const color = lo > 0 ? 'var(--green)' : hi < 0 ? 'var(--red)' : 'var(--gold)';
+  return `<div class="range"><div class="zero" style="left:50%"></div>
+    <div class="bar" style="left:${x(lo)}%;width:${Math.max(1, x(hi) - x(lo))}%;background:${color};opacity:.45"></div>
+    <div class="dot" style="left:${x(v)}%"></div></div>
+    <div class="sub" style="display:flex;justify-content:space-between"><span>${pct(-scale, 0)}</span><span>0</span><span>${pct(scale, 0)}</span></div>`;
+}
+
+function verdictCard(title, v, note) {
+  if (!v || !v.bets) return `<div class="verdict too_early"><h3>${esc(title)}</h3><div class="empty">No bets with a closing line yet</div></div>`;
+  return `<div class="verdict ${v.verdict}"><h3>${esc(title)}</h3>
+    <div class="big ${cls(v.avg_return_after_fees)}">${pct(v.avg_return_after_fees)} <span class="sub" style="font-weight:400">per $1 after fees</span></div>
+    <div class="call">${esc(v.label)}</div>
+    ${rangeBar(v.avg_return_after_fees, v.ci_low, v.ci_high, 0.1)}
+    <div class="row"><span class="label">95% range after fees</span><span>${pct(v.ci_low)} to ${pct(v.ci_high)}</span></div>
+    <div class="row"><span class="label">Before fees (price edge)</span><span class="${cls(v.avg_return_before_fees)}">${pct(v.avg_return_before_fees)} <span class="muted">(${pct(v.ci_low_before)} to ${pct(v.ci_high_before)})</span></span></div>
+    <div class="row"><span class="label">Beat the close</span><span>${pctPlain(v.beat_rate, 0)} of ${v.bets} bets</span></div>
+    <div class="row"><span class="label">Price edge $ / fees $</span><span><span class="${cls(v.gross_dollars)}">${money(v.gross_dollars, true)}</span> / ${money(v.fees)}</span></div>
+    <div class="row"><span class="label">Worth at close, after fees</span><span class="${cls(v.ev_dollars)}">${money(v.ev_dollars, true)}</span></div>
+    ${note ? `<div class="note">${note}</div>` : ''}
+  </div>`;
+}
+
+function underdogVerdict(u) {
+  const missing = Object.entries(u.missing || {}).map(([k, n]) => `${n} ${esc(k)}`).join(' · ');
+  return `<div class="verdict ${u.legs_with_clv >= 30 ? (u.avg_leg_clv > 0 ? 'beating' : 'losing') : 'too_early'}"><h3>Underdog Pick'em legs</h3>
+    <div class="big ${u.avg_leg_clv == null ? 'muted' : cls(u.avg_leg_clv)}">${u.avg_leg_clv == null ? '—' : pts(u.avg_leg_clv) + ' pts'}
+      <span class="sub" style="font-weight:400">avg CLV · ${u.legs_with_clv} final legs</span></div>
+    <div class="call">${u.legs_with_clv >= 30 ? '' : `Too early to tell — ${u.legs_with_clv} legs have a final closing line.`}</div>
+    <div class="row"><span class="label">Final CLV legs (Kalshi / Underdog close)</span><span>${u.by_source.kalshi} / ${u.by_source.underdog}</span></div>
+    <div class="row"><span class="label">Beat the close</span><span>${u.beat_close} of ${u.legs_with_clv}</span></div>
+    <div class="row"><span class="label">Open legs moving your way so far</span><span class="${cls(u.avg_clv_so_far)}">${u.so_far_beating} of ${u.open_legs_tracked} · avg ${pts(u.avg_clv_so_far)} pts</span></div>
+    <div class="row"><span class="label">Lines Underdog moved</span><span>${u.lines_moved} (${u.lines_moved_your_way} your way)</span></div>
+    <div class="row"><span class="label">Slips: fair value at pick → close</span><span>${u.avg_ev_at_pick == null ? '—' : pct(u.avg_ev_at_pick)} → ${u.avg_ev_at_close == null ? '—' : pct(u.avg_ev_at_close)} <span class="muted">(${u.slips_with_close} slips)</span></span></div>
+    <div class="note">Every open leg's line is snapshotted until its game starts (while the dashboard runs); the last snapshot before
+      the start is the close. Bonus 2.5x entries are valued as regular 3.5x. Not yet measurable: ${missing || '—'}.</div>
+  </div>`;
+}
+
+function renderClvFocus(f) {
+  const $ = id => document.getElementById(id);
+  $('clvVerdicts').innerHTML =
+    verdictCard('Your pregame bets — Kalshi + Polymarket', f.mine_pregame, 'Compared with the fair (mid) price at kickoff — the standard closing line.') +
+    verdictCard('Your live bets', f.mine_live, 'No true close for in-game bets: compared with the price 5 minutes after you bought. Noisier.') +
+    underdogVerdict(f.underdog) +
+    verdictCard('Bot trades', f.bot, 'Mostly one-leg arb fills and sell-backs, which are hedges by design — not a skill read.');
+  const months = f.by_month || [];
+  $('clvMonths').innerHTML = months.length ? `<table><thead><tr><th>Month</th><th class="num">Bets</th><th class="num">Beat close</th>
+      <th class="num">CLV before fees</th><th class="num">CLV after fees</th><th class="num">95% range after fees</th><th class="num">Worth after fees</th></tr></thead><tbody>` +
+    months.map(m => `<tr><td>${esc(m.month)}</td><td class="num">${m.bets || 0}</td><td class="num">${m.bets ? pctPlain(m.beat_rate, 0) : '—'}</td>
+      <td class="num ${cls(m.avg_return_before_fees)}">${m.bets ? pct(m.avg_return_before_fees) : '—'}</td>
+      <td class="num ${cls(m.avg_return_after_fees)}">${m.bets ? pct(m.avg_return_after_fees) : '—'}</td>
+      <td class="num muted">${m.ci_low == null ? '—' : pct(m.ci_low) + ' to ' + pct(m.ci_high)}</td>
+      <td class="num ${cls(m.ev_dollars)}">${m.bets ? money(m.ev_dollars, true) : '—'}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No pregame bets with CLV in this filter</div>';
+}
+
 function renderAccounts(d) {
   ACC = d;
+  renderClvFocus(d.clv_focus);
   const s = d.summary, c = d.clv.summary, st = d.streaks || {};
   const days = d.daily, last = days.length ? days[days.length - 1] : null;
   const $ = id => document.getElementById(id);
@@ -1066,15 +1164,16 @@ function renderAccounts(d) {
     $('udLegStat').innerHTML = legGroup(u.legs_by_stat, 'Stat');
     $('udLegSide').innerHTML = legGroup(u.legs_by_side, 'Side');
     $('udLegs').innerHTML = `<table><thead><tr><th>Game day</th><th>Pick</th><th class="num">Actual</th><th class="num">Margin</th><th>Result</th>
-        <th class="num">UD odds</th><th class="num">UD chance</th><th class="num">Market</th><th class="num">Leg CLV</th><th>Entry</th></tr></thead><tbody>` +
+        <th class="num">Your odds</th><th class="num">Fair at pick</th><th class="num">Fair at close</th><th class="num">CLV</th><th>Entry</th></tr></thead><tbody>` +
       u.legs.map(l => `<tr class="click" data-bet-venue="underdog" data-bet-market="${esc(l.entry_id)}">
         <td>${dayStr(l.scheduled_ts)}</td><td class="wrap">${esc(l.label)} <span class="muted">· ${esc(l.sport)}</span></td>
         <td class="num">${dash(l.actual)}</td>
         <td class="num ${l.margin == null ? 'muted' : cls(l.margin)}">${l.margin == null ? '—' : (l.margin > 0 ? '+' : '') + (+l.margin).toFixed(1)}</td>
         <td>${l.result === 'won' ? '<span class="pos">won</span>' : l.result === 'lost' ? '<span class="neg">lost</span>' : esc(l.result || '')}</td>
-        <td class="num">${esc(dash(l.american_price))}</td><td class="num">${l.ud_p == null ? '—' : pctPlain(l.ud_p, 0)}</td>
-        <td class="num" title="${esc(l.market_status || '')}">${l.market_p == null ? '<span class="muted">—</span>' : pctPlain(l.market_p, 1)}</td>
-        <td class="num">${l.leg_clv == null ? '—' : pts(l.leg_clv)}</td>
+        <td class="num">${esc(dash(l.american_price))}</td>
+        <td class="num">${l.p_pick_best == null ? '—' : pctPlain(l.p_pick_best, 1)}</td>
+        <td class="num">${l.p_close_best == null ? '<span class="muted">—</span>' : pctPlain(l.p_close_best, 1)}</td>
+        <td class="num">${legClvCell(l)}</td>
         <td>${l.multiplier}x${l.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : ''} <span class="muted">${esc(l.entry_result || 'open')}</span></td></tr>`).join('') +
       '</tbody></table>';
     $('udFunding').innerHTML = groupTable(u.by_funding, 'Funding', 'funding');
@@ -1104,7 +1203,7 @@ function renderAccounts(d) {
       (gap ${money(rec.gap, true)} — bookkeeping its activity feed doesn't show, e.g. margin or bonus holds).</div>` : '');
 }
 
-const PAGE_API_VERSION = 4;
+const PAGE_API_VERSION = 5;
 
 async function refreshAccounts() {
   try {

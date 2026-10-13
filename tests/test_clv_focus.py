@@ -1,0 +1,93 @@
+"""CLV verdict (bot/account_clv.clv_verdict), Underdog line CLV
+(bot/underdog_lines.leg_close) and the bonus-as-regular multiplier."""
+
+import time
+
+import pytest
+
+from bot import account_clv as c, underdog_clv as uc, underdog_lines as ul, underdog_sync as ud
+
+
+def _bet(pts, stake=10.0, fee=0.3):
+    return {"clv_pts": pts, "clv_stake": stake, "clv_gross": pts * stake / 0.5, "clv_fees": fee,
+            "clv_ev": pts * stake / 0.5 - fee}
+
+
+def test_verdict_needs_30_bets():
+    v = c.clv_verdict([_bet(0.05)] * 5)
+    assert v["verdict"] == "too_early" and v["bets"] == 5
+
+
+def test_verdict_beating_losing_and_unclear():
+    beat = [_bet(0.04 + 0.01 * (i % 3)) for i in range(40)]
+    assert c.clv_verdict(beat)["verdict"] == "beating"
+    lose = [_bet(-0.04 - 0.01 * (i % 3)) for i in range(40)]
+    assert c.clv_verdict(lose)["verdict"] == "losing"
+    mixed = [_bet(0.05 if i % 2 else -0.05) for i in range(40)]
+    v = c.clv_verdict(mixed)
+    assert v["verdict"] == "unclear" and v["ci_low"] < 0 < v["ci_high"]
+
+
+def test_verdict_separates_before_and_after_fees():
+    bets = [_bet(0.01 + 0.001 * (i % 5), fee=0.5) for i in range(40)]   # +2% edge, -5% fees
+    v = c.clv_verdict(bets)
+    assert v["avg_return_before_fees"] > 0 > v["avg_return_after_fees"]
+    assert v["verdict"] == "losing"
+
+
+def _snap(ts, value, higher, lower, line_type="balanced", ou="ou1"):
+    return {"ts": ts, "ou_id": ou, "line_id": "x", "line_type": line_type, "stat_value": value,
+            "status": "active", "higher_dec": higher, "lower_dec": lower}
+
+
+def test_leg_close_same_line_uses_the_real_two_sided_margin():
+    leg = {"ou_id": "ou1", "line": 2.5, "choice": "lower", "decimal_price": 1.83, "scheduled_ts": 1000}
+    snaps = [_snap(100, 2.5, 2.13, 1.72), _snap(900, 2.5, 2.13, 1.72), _snap(1100, 2.5, 3.0, 1.3)]
+    out = ul.leg_close(leg, snaps, created_ts=50)
+    over = 1 / 2.13 + 1 / 1.72
+    assert out["close_ts"] == 900 and out["close_final"] is True        # after-start snapshot ignored
+    assert out["p_close"] == pytest.approx((1 / 1.72) / over)
+    assert out["ud_clv"] == pytest.approx((1 / 1.72 - 1 / 1.83) / over)  # moved toward the pick: positive
+    assert out["ud_clv"] > 0
+
+
+def test_leg_close_line_moved_is_signed_in_your_favour():
+    leg = {"ou_id": "ou1", "line": 22.5, "choice": "higher", "decimal_price": 1.9, "scheduled_ts": 1000}
+    out = ul.leg_close(leg, [_snap(500, 23.5, 1.9, 1.9)], created_ts=50)
+    assert out["ud_status"] == "line_moved" and out["line_move"] == 1.0
+    leg["choice"] = "lower"
+    assert ul.leg_close(leg, [_snap(500, 23.5, 1.9, 1.9)], created_ts=50)["line_move"] == -1.0
+
+
+def test_leg_close_before_the_game_is_only_so_far():
+    start = time.time() + 3600
+    leg = {"ou_id": "ou1", "line": 1.5, "choice": "higher", "decimal_price": 1.93, "scheduled_ts": start}
+    out = ul.leg_close(leg, [_snap(time.time() - 10, 1.5, 1.82, 2.0)], created_ts=0)
+    assert out["close_final"] is False
+    rows = [{"venue": "underdog", "eff_multiplier": 3.5, "multiplier": 3.5, "cost": 10.0,
+             "legs": [{**leg, **out, "leg_clv": None, "ud_p": 0.5}]}]
+    uc.combine(rows)
+    assert rows[0]["legs"][0]["clv"] is None and rows[0]["legs"][0]["clv_so_far"] == pytest.approx(out["ud_clv"])
+
+
+def test_leg_close_without_snapshots_before_the_pick():
+    leg = {"ou_id": "ou1", "line": 1.5, "choice": "higher", "decimal_price": 1.9, "scheduled_ts": 1000}
+    assert ul.leg_close(leg, [], 0)["ud_status"] == "no_snapshots"
+    assert ul.leg_close(leg, [_snap(40, 1.5, 1.9, 1.9)], created_ts=50)["ud_status"] == "no_close_snapshot"
+
+
+def test_bonus_two_and_a_half_x_is_valued_as_regular_three_and_a_half():
+    assert ud.effective_multiplier(2.5, 1) == 3.5
+    assert ud.effective_multiplier(2.5, 0) == 2.5
+    assert ud.effective_multiplier(34.54, 1) == 34.54
+
+
+def test_combine_prefers_kalshi_and_builds_slip_ev():
+    rows = [{"venue": "underdog", "eff_multiplier": 3.5, "multiplier": 2.5, "cost": 10.0, "legs": [
+        {"leg_clv": 0.02, "market_p": 0.55, "ud_p": 0.53, "ud_clv": 0.10, "close_final": True, "p_close": 0.9, "p_pick": 0.8},
+        {"leg_clv": None, "ud_clv": 0.03, "close_final": True, "p_close": 0.56, "p_pick": 0.53, "ud_p": 0.5}]}]
+    uc.combine(rows)
+    r = rows[0]
+    assert [l["clv_source"] for l in r["legs"]] == ["kalshi", "underdog"]
+    assert r["ev_at_close"] == pytest.approx(3.5 * 0.55 * 0.56 - 1)
+    assert r["ev_at_pick"] == pytest.approx(3.5 * 0.53 * 0.53 - 1)

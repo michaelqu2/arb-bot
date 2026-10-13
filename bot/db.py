@@ -1442,6 +1442,20 @@ CREATE TABLE IF NOT EXISTS arb_attempts (
     raw TEXT NOT NULL
 );
 
+-- Underdog board snapshots for open legs (bot/underdog_lines.py): the line
+-- for each picked over_under at a point in time, both sides' prices.
+CREATE TABLE IF NOT EXISTS ud_line_snaps (
+    ts REAL NOT NULL,
+    ou_id TEXT NOT NULL,
+    line_id TEXT,
+    line_type TEXT,
+    stat_value REAL,
+    status TEXT,
+    higher_dec REAL,
+    lower_dec REAL
+);
+CREATE INDEX IF NOT EXISTS idx_ud_line_snaps ON ud_line_snaps (ou_id, ts);
+
 CREATE TABLE IF NOT EXISTS acct_sync_state (
     venue TEXT PRIMARY KEY,
     last_sync_ts REAL NOT NULL,
@@ -2923,3 +2937,15 @@ def list_arb_trades() -> list[dict]:
 
 def list_arb_attempts() -> list[dict]:
     return _acct_select("SELECT * FROM arb_attempts ORDER BY ts")
+
+
+def store_ud_line_snaps(rows) -> None:
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO ud_line_snaps (ts, ou_id, line_id, line_type, stat_value, status, higher_dec, "
+            "lower_dec) VALUES (:ts, :ou_id, :line_id, :line_type, :stat_value, :status, :higher_dec, "
+            ":lower_dec)", list(rows))
+
+
+def list_ud_line_snaps() -> list[dict]:
+    return _acct_select("SELECT * FROM ud_line_snaps ORDER BY ts")

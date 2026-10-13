@@ -4737,3 +4737,32 @@ more option to click and preview stuff like pikkit").
   bucket, venue/origin card and several hero cards open a pop-up (lists are
   filtered client-side from `bets` in /api/accounts; one bet fetches
   `/api/accounts/bet?venue=&market=` -> fills, close, legs, arb trades).
+
+**CLV-first tracker + Underdog line CLV — 2026-10-13** (Michael: "the most
+important i am looking at is only the clv... double make sure it is good",
+then "really good clv analysis for every underdog ones (bonus pick treat it
+as regular x2.5 -> x3.5)").
+- CLV audit, all passed: (1) the closing fair price is well calibrated and
+  beats the entry price as a predictor (pregame Brier 0.2200 vs 0.2234; bets
+  closing 40-60% won 49%) - a side mix-up would invert this; (2) kickoff
+  times are right - 50 sampled closes moved a median 0.0 pts in the 15 min
+  before kickoff vs 4-8 pts after; (3) closes now use only candles ending at
+  or before kickoff (was +60s) - 0 of 40 rechecked closes changed.
+- `account_clv.clv_verdict()`: per-bet CLV per $1 (after and before fees),
+  equal-weighted, 95% normal CI; calls "beating"/"losing" only when the whole
+  range is past zero, "too early" under 30 bets. First read (pregame, placed
+  by Michael, 692 bets): +2.0% before fees (+1.1..+2.9) but -1.5% after fees
+  (-2.4..-0.6) - real price edge, eaten by fees; monthly trend improving.
+- Underdog: each leg's stored price is the price AT PICK (Underdog closes a
+  line instance when odds change; the pick keeps the old one). The full
+  board `/v1/over_under_lines` (~6,000 lines, both sides' odds) is
+  snapshotted for every open leg's over_under_id each sync and every 4 min
+  within 75 min of a start (`bot/underdog_lines.py`, dashboard thread); the
+  last snapshot before the start is the close; CLV = fair close - fair pick
+  using the close's real two-sided margin; a moved line is reported as
+  `line_move` (signed in the pick's favour). Final only after the start -
+  before that it's "so far". Kalshi market CLV is preferred when present
+  (`underdog_clv.combine`). Bonus 2.5x entries are valued as 3.5x
+  (`underdog_sync.BONUS_AS_REGULAR`) for EV/break-even only. Legs settled
+  before 2026-10-13 have no Underdog close (only Kalshi where listed).
+  NEEDS THE DASHBOARD RUNNING near game times to capture closes.

@@ -143,6 +143,11 @@ def _leg(sel: dict, ix: dict) -> dict:
         "sport_id": sport_id, "stat": (ou.get("appearance_stat") or {}).get("stat"),
         "choice": opt.get("choice"),  # 'higher' | 'lower'
         "line": _float(line.get("stat_value")),
+        # Underdog closes a line instance whenever its odds change and the
+        # pick keeps the OLD one - so decimal_price above is the price at
+        # pick time. over_under_id ties the pick to the board's current line
+        # for the same player/stat (bot/underdog_lines.py snapshots it).
+        "ou_id": line.get("over_under_id"), "line_id": line.get("id"),
     }
 
 
@@ -164,6 +169,19 @@ def normalize_slip(slip: dict, ix: dict, state: str) -> dict:
         "bonus": 1 if slip.get("used_bonus_funds") else 0, "slip_type": slip.get("type"),
         "title": slip.get("subtitle"), "legs_json": json.dumps(legs),
     }
+
+
+# Michael (2026-10-13): "bonus pick treat it as regular x2.5 -> x3.5". Bonus-
+# funded entries pay a reduced 2.5x where a regular 2-pick pays 3.5x; for
+# judging the PICKS (EV / break-even / CLV), they're valued as regular 3.5x
+# entries. Real P&L is never changed.
+BONUS_AS_REGULAR = {2.5: 3.5}
+
+
+def effective_multiplier(multiplier: float | None, bonus) -> float | None:
+    if multiplier and bonus:
+        return BONUS_AS_REGULAR.get(multiplier, multiplier)
+    return multiplier
 
 
 def close_ev(multiplier: float | None, legs: list[dict]) -> float | None:
@@ -206,7 +224,8 @@ def ledger_rows(entries: list[dict]) -> list[dict]:
         sports = {leg["sport"] for leg in legs}
         settled = e["state"] == "settled"
         pnl = e["payout"] - e["fee"] if settled else None
-        ev = close_ev(e["multiplier"], legs)
+        eff = effective_multiplier(e["multiplier"], e["bonus"])
+        ev = close_ev(eff, legs)
         result = None
         if settled:
             result = ("push" if e["result"] == "refunded" or abs(pnl) < 0.005
@@ -222,7 +241,7 @@ def ledger_rows(entries: list[dict]) -> list[dict]:
             "fees": 0.0, "pnl": pnl, "open_qty": 0.0 if settled else 1.0,
             "at_risk": 0.0 if settled else e["fee"], "result": result,
             "funding": "bonus" if e["bonus"] else "cash", "legs": legs,
-            "multiplier": e["multiplier"], "close_ev": ev,
+            "multiplier": e["multiplier"], "eff_multiplier": eff, "close_ev": ev,
             "close_ev_dollars": None if ev is None else ev * e["fee"],
         })
     return out
@@ -244,8 +263,8 @@ def ev_summary(rows: list[dict]) -> dict:
         "leg_win_rate": (sum(leg["result"] == "won" for leg in graded) / len(graded)) if graded else None,
         # An n-leg slip paying M breaks even when each leg wins (1/M)^(1/n) of the time.
         "breakeven": [{"legs": n, "multiplier": m, "per_leg": round((1 / m) ** (1 / n), 3)}
-                      for n, m in sorted({(len(r["legs"]), r["multiplier"]) for r in have
-                                          if r["multiplier"] and r["legs"]})],
+                      for n, m in sorted({(len(r["legs"]), r["eff_multiplier"]) for r in have
+                                          if r["eff_multiplier"] and r["legs"]})],
     }
 
 
@@ -266,7 +285,9 @@ def leg_rows(rows: list[dict]) -> list[dict]:
                 pass
             out.append({**{k: leg.get(k) for k in (
                 "label", "sport", "stat", "choice", "line", "actual", "result", "american_price", "ud_p",
-                "market_p", "market_method", "market_status", "leg_clv", "scheduled_ts", "game", "player")},
+                "market_p", "market_method", "market_status", "leg_clv", "scheduled_ts", "game", "player",
+                "clv", "clv_source", "clv_so_far", "p_pick_best", "p_close_best", "line_move", "close_line",
+                "ud_status", "close_min_before")},
                 "margin": margin, "entry_id": r["market"], "entry_result": r["result"],
                 "entry_status": r["status"], "multiplier": r.get("multiplier"), "funding": r.get("funding")})
     out.sort(key=lambda x: x.get("scheduled_ts") or 0, reverse=True)

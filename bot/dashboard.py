@@ -62,6 +62,19 @@ def _sync_loop(interval_s: float) -> None:
         time.sleep(interval_s)
 
 
+def _line_snapshot_loop() -> None:
+    """Underdog closing lines: snapshot the board every few minutes while an
+    open leg's game is about to start (bot/underdog_lines.py)."""
+    from . import underdog_lines
+    while True:
+        try:
+            with _SYNC_LOCK:
+                underdog_lines.snapshot_if_due()
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("underdog line snapshot failed")
+        time.sleep(60)
+
+
 def _account_filters(query: str) -> dict:
     q = {k: v[0] for k, v in parse_qs(query).items() if v and v[0]}
     days = q.get("days")
@@ -156,6 +169,7 @@ def main():
     if config.ACCOUNT_SYNC_INTERVAL_S > 0:
         threading.Thread(target=_sync_loop, args=(config.ACCOUNT_SYNC_INTERVAL_S,),
                          daemon=True, name="account-sync").start()
+        threading.Thread(target=_line_snapshot_loop, daemon=True, name="underdog-lines").start()
         print(f"Syncing Kalshi + Polymarket account history every "
               f"{config.ACCOUNT_SYNC_INTERVAL_S / 60:.0f} min (All bets tab)")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), _Handler)

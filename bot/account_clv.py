@@ -132,7 +132,7 @@ def kalshi_price_at(ticker: str, ts: float) -> dict | None:
     data = _kalshi_get(f"/series/{series}/markets/{ticker}/candlesticks",
                        {"start_ts": int(ts - _LOOKBACK_S), "end_ts": int(ts), "period_interval": 1})
     for c in reversed(data.get("candlesticks") or []):
-        if c.get("end_period_ts", 0) > ts + 60:
+        if c.get("end_period_ts", 0) > ts:  # strictly before the reference time
             continue
         ask = (c.get("yes_ask") or {}).get("close_dollars")
         bid = (c.get("yes_bid") or {}).get("close_dollars")
@@ -329,3 +329,48 @@ def clv_coverage(rows: list[dict]) -> dict:
         k = "ok" if r.get("clv_pts") is not None else r.get("clv_status", "not_checked")
         out[k] = out.get(k, 0) + 1
     return out
+
+
+def clv_verdict(rows: list[dict]) -> dict:
+    """Is a set of bets beating the closing line, and is that more than
+    noise? Uses each bet's CLV value per dollar staked (after fees, and
+    before fees), averaged with equal weight, with a normal-approximation
+    95% confidence range. CLV settles far faster than win/loss because it
+    doesn't depend on who won - but a handful of bets still proves nothing,
+    so the verdict only calls it when the whole range is on one side."""
+    have = [r for r in rows if r.get("clv_pts") is not None and r.get("clv_stake")]
+    n = len(have)
+    if n == 0:
+        return {"bets": 0}
+    after = [r["clv_ev"] / r["clv_stake"] for r in have]
+    before = [r["clv_gross"] / r["clv_stake"] for r in have]
+
+    def ci(xs):
+        m = sum(xs) / len(xs)
+        if len(xs) < 2:
+            return m, None, None
+        var = sum((x - m) ** 2 for x in xs) / (len(xs) - 1)
+        se = (var / len(xs)) ** 0.5
+        return m, m - 1.96 * se, m + 1.96 * se
+
+    m_after, lo_after, hi_after = ci(after)
+    m_before, lo_before, hi_before = ci(before)
+    if n < 30 or lo_after is None:
+        verdict, label = "too_early", f"Too early to tell - {n} bets; CLV needs ~30+ to say much."
+    elif lo_after > 0:
+        verdict, label = "beating", "Beating the closing line after fees - the range is clearly above zero."
+    elif hi_after < 0:
+        verdict, label = "losing", "Losing to the closing line after fees - the range is clearly below zero."
+    else:
+        verdict, label = "unclear", "Not clearly different from break-even yet - the range still includes zero."
+    return {
+        "bets": n, "verdict": verdict, "label": label,
+        "avg_return_after_fees": m_after, "ci_low": lo_after, "ci_high": hi_after,
+        "avg_return_before_fees": m_before, "ci_low_before": lo_before, "ci_high_before": hi_before,
+        "beat_rate": sum(r["clv_pts"] > 0 for r in have) / n,
+        "avg_pts": sum(r["clv_pts"] for r in have) / n,
+        "staked": sum(r["clv_stake"] for r in have),
+        "ev_dollars": sum(r["clv_ev"] for r in have),
+        "gross_dollars": sum(r["clv_gross"] for r in have),
+        "fees": sum(r["clv_fees"] for r in have),
+    }

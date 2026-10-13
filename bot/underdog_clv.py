@@ -180,10 +180,11 @@ def attach(rows: list[dict]) -> None:
             leg["market_note"] = s["note"] if s else None
             probs.append(leg["market_p"])
         n = len(probs)
+        mult = r.get("eff_multiplier") or r.get("multiplier")
         r["legs_priced"] = sum(p is not None for p in probs)
-        r["breakeven_per_leg"] = (1 / r["multiplier"]) ** (1 / n) if r.get("multiplier") and n else None
+        r["breakeven_per_leg"] = (1 / mult) ** (1 / n) if mult and n else None
         full = n and all(p is not None for p in probs)
-        ev = r["multiplier"] * _prod(probs) - 1 if full and r.get("multiplier") else None
+        ev = mult * _prod(probs) - 1 if full and mult else None
         r["market_ev"] = ev
         r["market_ev_dollars"] = None if ev is None else ev * r["cost"]
         for leg in r.get("legs") or []:
@@ -222,4 +223,74 @@ def leg_summary(rows: list[dict]) -> dict:
         "avg_market_ev": sum(r["market_ev"] * r["cost"] for r in full) / fee if fee else None,
         "market_ev_dollars": sum(r["market_ev_dollars"] for r in full),
         "unpriced_reasons": reasons,
+    }
+
+
+def combine(rows: list[dict]) -> None:
+    """Per leg, ONE CLV figure: the Kalshi market's (sharp, external) when it
+    exists, else Underdog's own line movement (bot/underdog_lines.py). Per
+    slip: fair value at the pick and at the close, each = effective
+    multiplier x chance every leg hits - 1, when every leg has a close."""
+    for r in rows:
+        if r.get("venue") != "underdog":
+            continue
+        mult = r.get("eff_multiplier") or r.get("multiplier")
+        picks, closes = [], []
+        for leg in r.get("legs") or []:
+            if leg.get("leg_clv") is not None:          # Kalshi market vs Underdog's pick price
+                leg["clv"], leg["clv_source"] = leg["leg_clv"], "kalshi"
+                leg["p_close_best"] = leg["market_p"]
+                leg["p_pick_best"] = leg["ud_p"]
+            elif leg.get("ud_clv") is not None and leg.get("close_final"):   # Underdog's own close
+                leg["clv"], leg["clv_source"] = leg["ud_clv"], "underdog"
+                leg["p_close_best"] = leg["p_close"]
+                leg["p_pick_best"] = leg["p_pick"]
+            else:
+                leg["clv"] = leg["clv_source"] = leg["p_close_best"] = None
+                leg["p_pick_best"] = leg.get("ud_p")
+            # Game not started yet: how the line has moved SO FAR (not a close).
+            leg["clv_so_far"] = leg.get("ud_clv") if leg.get("ud_clv") is not None and not leg.get("close_final") else None
+            picks.append(leg["p_pick_best"])
+            closes.append(leg["p_close_best"])
+        have_close = bool(closes) and all(p is not None for p in closes)
+        have_pick = bool(picks) and all(p is not None for p in picks)
+        r["ev_at_close"] = mult * _prod(closes) - 1 if mult and have_close else None
+        r["ev_at_pick"] = mult * _prod(picks) - 1 if mult and have_pick else None
+        r["slip_clv"] = (r["ev_at_close"] - r["ev_at_pick"]) if r["ev_at_close"] is not None and r["ev_at_pick"] is not None else None
+        r["legs_with_clv"] = sum((leg.get("clv") is not None) for leg in r.get("legs") or [])
+
+
+def clv_report(rows: list[dict]) -> dict:
+    """Underdog CLV summary - legs and slips."""
+    ud_rows = [r for r in rows if r.get("venue") == "underdog"]
+    legs = [leg for r in ud_rows for leg in r.get("legs") or []]
+    with_clv = [leg for leg in legs if leg.get("clv") is not None]
+    moved = [leg for leg in legs if leg.get("ud_status") == "line_moved"]
+    slips = [r for r in ud_rows if r.get("ev_at_close") is not None]
+    fee = sum(r["cost"] for r in slips)
+    reasons = {}
+    for leg in legs:
+        if leg.get("clv") is None and leg.get("ud_status") != "line_moved":
+            k = leg.get("ud_status") or "no_snapshots"
+            if leg.get("clv_so_far") is not None or (leg.get("result") == "pending" and k in ("no_close_snapshot", "no_snapshots")):
+                k = "game not started"
+            elif k == "no_snapshots":
+                k = "settled before tracking began"
+            reasons[k] = reasons.get(k, 0) + 1
+    return {
+        "legs": len(legs), "legs_with_clv": len(with_clv),
+        "by_source": {s: sum(leg.get("clv_source") == s for leg in with_clv) for s in ("kalshi", "underdog")},
+        "avg_leg_clv": sum(leg["clv"] for leg in with_clv) / len(with_clv) if with_clv else None,
+        "beat_close": sum(leg["clv"] > 0 for leg in with_clv),
+        "lines_moved": len(moved),
+        "lines_moved_your_way": sum((leg.get("line_move") or 0) > 0 for leg in moved),
+        "slips_with_close": len(slips),
+        "avg_ev_at_close": sum(r["ev_at_close"] * r["cost"] for r in slips) / fee if fee else None,
+        "avg_ev_at_pick": (sum(r["ev_at_pick"] * r["cost"] for r in slips if r["ev_at_pick"] is not None) / fee) if fee else None,
+        "ev_at_close_dollars": sum(r["ev_at_close"] * r["cost"] for r in slips),
+        "missing": reasons,
+        "open_legs_tracked": sum(leg.get("clv_so_far") is not None for leg in legs),
+        "avg_clv_so_far": (sum(leg["clv_so_far"] for leg in legs if leg.get("clv_so_far") is not None)
+                           / max(1, sum(leg.get("clv_so_far") is not None for leg in legs))),
+        "so_far_beating": sum((leg.get("clv_so_far") or 0) > 0 for leg in legs),
     }
