@@ -4607,3 +4607,18 @@ Measured before switching (kept-open connections): public live data
 Kalshi 72 -> 27 ms, Polymarket 113 -> 20 ms; logged-in requests Kalshi
 96 -> 70 ms, Polymarket 104 -> 34 ms. Old stopped instance "PlayByPlay"
 (us-west-1, i-0b338870d148c75fa) left as is per Michael.
+
+## New leg order "k_rest" from the first 41 real attempts — 2026-10-13
+
+Michael: "collect all the results analyze and improve them". From the
+2026-10-12 attempt log: Kalshi sent at once filled 15/22; Kalshi sent
+after waiting on Polymarket 0/5 (plus 0 of all its retries); a resting
+Polymarket order filled 4/11 vs 3/18 as IOC; a Kalshi sell-back costs
+1-2c vs 15-32c for a Polymarket one (the bulk of the day's -$1.39).
+`ARB_LEG_MODE` value `k_rest`: Kalshi IOC first (miss = no exposure),
+then Polymarket resting `PM_REST_SECONDS`, then the usual IOC retries,
+then a cheap Kalshi sell-back. Server .env A/B now
+`ARB_AB_MODES=parallel,k_rest` (pm_first/pm_rest dropped: they leave
+Polymarket as the leg to sell back). Same-venue Kalshi arbs were checked
+and rejected as an improvement: 0 of 68 post-ghost-fix windows would have
+filled even at 300ms. 1,688 tests.

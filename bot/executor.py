@@ -1269,7 +1269,8 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
     liq = liquidity or {}
     log.info("Sending %s for %s: kalshi %s @ <=%.2f (ask %s, %s available) and polymarket_us "
              "%s @ <=%.3f (ask %s, %s available), x1",
-             {"pm_first": "POLYMARKET FIRST", "pm_rest": "POLYMARKET RESTING FIRST"}.get(
+             {"pm_first": "POLYMARKET FIRST", "pm_rest": "POLYMARKET RESTING FIRST",
+              "k_rest": "KALSHI FIRST, then POLYMARKET RESTING"}.get(
                  mode, "BOTH legs at once"), pair,
              kalshi_side, kalshi_limit, liq.get("kalshi_ask"), liq.get("kalshi_size"),
              poly_side, poly_limit, liq.get("poly_ask"), liq.get("poly_size"))
@@ -1280,6 +1281,16 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
         if ps is None:
             unknown(None, ps)
         ks = (0, None) if ps[0] < 1 else _safe(_k, kalshi_limit, venue="Kalshi")
+    elif mode == "k_rest":
+        # 2026-10-13, from the 41 real attempts of 10-12: Kalshi sent at once
+        # filled 15/22, Kalshi sent after waiting on Polymarket 0/5; a resting
+        # Polymarket order filled 4/11 vs 3/18 as IOC; and a Kalshi sell-back
+        # costs 1-2c vs 15-32c for a Polymarket one. So: Kalshi IOC first (a
+        # miss = no exposure), then Polymarket resting PM_REST_SECONDS.
+        ks = _safe(_k, kalshi_limit, venue="Kalshi")
+        if ks is None:
+            unknown(ks, None)
+        ps = (0, None) if ks[0] < 1 else _safe(_p_rest, poly_limit, venue="Polymarket")
     else:
         with ThreadPoolExecutor(max_workers=2) as pool:
             fk = pool.submit(_safe, _k, kalshi_limit, venue="Kalshi")

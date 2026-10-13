@@ -1807,3 +1807,48 @@ def test_claim_market_allows_one_real_trade_per_market_at_a_time():
     executor.release_market("g1")
     assert executor.claim_market("g1")
     executor.release_market("g1"); executor.release_market("g2")
+
+
+def _rest_orders(monkeypatch, poly_fills):
+    pf = iter(poly_fills)
+    calls = []
+    def rest(slug, side, price, count, seconds):
+        got = next(pf); calls.append(("rest", price, got))
+        return {"status": "filled" if got else "unfilled", "fill_price": price if got else None,
+                "fill_count": float(got)}
+    monkeypatch.setattr(executor, "_place_polymarket_resting", rest)
+    return calls
+
+
+def test_k_rest_sends_kalshi_first_then_rests_polymarket(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [1], [])
+    rests = _rest_orders(monkeypatch, [1])
+    monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "k_rest")
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert r["status"] == "complete" and not unwinds
+    assert [v for v, *_ in sent] == ["kalshi"] and len(rests) == 1
+
+
+def test_k_rest_kalshi_miss_never_touches_polymarket(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [0], [])
+    rests = _rest_orders(monkeypatch, [])
+    monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "k_rest")
+    monkeypatch.setattr(executor.db, "release_arb_fill_after_miss", lambda row: None)
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert r is None and not rests and not unwinds
+
+
+def test_k_rest_polymarket_never_fills_sells_kalshi_back(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [1], [0, 0])
+    _rest_orders(monkeypatch, [0])
+    monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "k_rest")
+    monkeypatch.setattr(executor.config, "ARB_LEG_RETRIES", 2)
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert unwinds == ["kalshi"]
