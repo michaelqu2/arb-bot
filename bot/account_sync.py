@@ -387,6 +387,13 @@ def sync_all() -> dict:
             if "Access denied" in msg or "<html" in msg.lower():
                 msg = "blocked by the exchange's Cloudflare (try again later)"
             out[venue] = {"error": msg[:300]}
+    from . import underdog_login, underdog_sync
+    if underdog_login.load_session():  # only once you've logged in to Underdog
+        try:
+            out[underdog_sync.UNDERDOG] = underdog_sync.sync_underdog()
+        except Exception as e:  # noqa: BLE001
+            log.exception("underdog sync failed")
+            out[underdog_sync.UNDERDOG] = {"error": str(e)[:300]}
     try:
         from . import account_clv
         out["clv"] = account_clv.update_clv()
@@ -613,7 +620,13 @@ def api_data(days: int | None = None, origin: str | None = None,
     fills = db.list_acct_fills()
     all_rows = build_ledger(fills, db.list_acct_settlements())
     clv.attach_clv(all_rows, fills, db.list_acct_clv())
+    from . import underdog_sync as ud
+    for r in ud.ledger_rows(db.list_ud_entries()):
+        r.update({"clv_kind": None, "clv_pts": None, "clv_status": "pickem"})
+        all_rows.append(r)
     rows = filter_rows(all_rows, days, origin, venue, sport)
+    ud_rows = [r for r in rows if r["venue"] == ud.UNDERDOG]
+    ud_ev = [r for r in ud_rows if r.get("close_ev") is not None]
     with_clv = [r for r in rows if r.get("clv_pts") is not None]
     done = [r for r in rows if r["status"] != "open"]
     day_rows = daily(rows)
@@ -646,6 +659,15 @@ def api_data(days: int | None = None, origin: str | None = None,
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
         "reconcile_polymarket": reconcile_polymarket(all_rows, cash, pm_bal),
         "sports": sorted({r["sport"] for r in all_rows}),
+        "underdog": {
+            "summary": summarize(ud_rows),
+            "ev": ud.ev_summary(ud_rows),
+            "by_funding": group_by(ud_rows, lambda r: r["funding"]),
+            "by_multiplier": group_by(ud_rows, lambda r: f"{r['multiplier']}x"),
+            "by_sport": group_by(ud_rows, lambda r: r["sport"]),
+            "best_ev": sorted(ud_ev, key=lambda r: r["close_ev"], reverse=True)[:6],
+            "worst_ev": sorted(ud_ev, key=lambda r: r["close_ev"])[:6],
+        },
         "clv": {
             "summary": clv.clv_summary(rows),
             "coverage": clv.clv_coverage(rows),
@@ -680,7 +702,7 @@ def _group_table(title: str, groups: list[dict]) -> None:
 
 def _bet_line(r: dict) -> str:
     when = _local_day(r["close_ts"] or r["first_ts"])
-    venue = "K" if r["venue"] == KALSHI else "P"
+    venue = {"kalshi": "K", "polymarket_us": "P"}.get(r["venue"], "U")
     return (f"  {when} {venue} {r['origin']:<6} {r['sport']:<6} ${_money(r['pnl'])}  "
             f"{r['label'][:70]}")
 
@@ -730,11 +752,12 @@ def print_report(data: dict) -> None:
 
     print(f"\n--- Open positions ({len(data['open'])}, ${data['open_at_risk']:.2f} at risk) ---")
     for r in data["open"][:20]:
-        venue = "K" if r["venue"] == KALSHI else "P"
+        venue = {"kalshi": "K", "polymarket_us": "P"}.get(r["venue"], "U")
         print(f"  {venue} {r['origin']:<6} {r['open_qty']:8.2f} @ {r['avg_price'] or 0:.2f}  "
               f"${r['at_risk']:7.2f} at risk  {r['label'][:70]}")
 
     _print_clv(data["clv"])
+    _print_underdog(data["underdog"])
 
     c = data["cash"]
     print(f"\n--- Polymarket US money in/out ---")
@@ -744,6 +767,29 @@ def print_report(data: dict) -> None:
     if rec:
         print(f"  check: money in + trading = ${rec['implied']:.2f}, Polymarket reports "
               f"${rec['reported']:.2f} (gap ${rec['gap']:+.2f} - activity the feed doesn't show)")
+
+
+def _print_underdog(u: dict) -> None:
+    s, ev = u["summary"], u["ev"]
+    if not s["bets"] and not ev["entries"]:
+        return
+    print("\n--- Underdog Pick'em ---")
+    wr = "-" if s["win_rate"] is None else f"{s['win_rate']:.0%}"
+    print(f"  {s['bets']} settled entries  W-L-P {s['wins']}-{s['losses']}-{s['pushes']} ({wr})  "
+          f"fees ${s['staked']:.2f}  P&L ${s['pnl']:+.2f}  ROI {_pct(s['roi'])}")
+    if ev["legs"]:
+        print(f"  legs won {ev['legs_won']}/{ev['legs']} ({ev['leg_win_rate']:.0%}); each leg must win "
+              + ", ".join(f"{b['per_leg']:.1%} ({b['legs']} legs @ {b['multiplier']}x)" for b in ev["breakeven"])
+              + " to break even")
+    if ev["avg_close_ev"] is not None:
+        print(f"  EV at closing odds (estimate): {_pct(ev['avg_close_ev'])} per entry = "
+              f"${ev['close_ev_dollars']:+.2f}; finished entries said ${ev['finished_close_ev_dollars']:+.2f}, "
+              f"actually ${ev['actual_pnl']:+.2f}")
+    for title, groups in (("cash vs bonus-funded", u["by_funding"]), ("by multiplier", u["by_multiplier"])):
+        print(f"  {title}:")
+        for g in groups:
+            print(f"    {g['group']:<8} entries={g['bets']:3d}  W-L={g['wins']}-{g['losses']}  "
+                  f"fees ${g['staked']:8.2f}  P&L ${g['pnl']:+8.2f}")
 
 
 def _print_clv(c: dict) -> None:
@@ -778,12 +824,12 @@ def _main() -> None:
     p.add_argument("--no-sync", action="store_true", help="report from stored data only")
     p.add_argument("--days", type=int, help="only bets finished in the last N days")
     p.add_argument("--origin", choices=["bot", "manual", "mixed", "unknown"])
-    p.add_argument("--venue", choices=[KALSHI, POLY])
+    p.add_argument("--venue", choices=[KALSHI, POLY, "underdog"])
     p.add_argument("--sport")
     args = p.parse_args()
     db.init_db()
     if not args.no_sync:
-        print("Syncing account history from Kalshi and Polymarket US...")
+        print("Syncing account history from Kalshi, Polymarket US and Underdog...")
         for venue, res in sync_all().items():
             print(f"  {venue}: {res}")
     print_report(api_data(args.days, args.origin, args.venue, args.sport))

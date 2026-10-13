@@ -1,0 +1,237 @@
+"""
+Underdog sync for the account bet tracker - added 2026-10-13 (Michael:
+"sync to underdog ... do it in the same way as pikkit").
+
+Pikkit-style: bot/underdog_login.py has you log in once in a real Chrome
+window and keeps the session in ~/.underdog/session.json. This module then
+talks to the same private API the Underdog web app uses
+(api.underdogfantasy.com), read-only:
+
+    GET /v10/user/settled_entry_slips?page=N   (15 per page, meta.next)
+    GET /v10/user/active_entry_slips
+
+Each response bundles the slips plus every option/line/player/game they
+reference. Underdog access tokens last 10 MINUTES; the login also hands out
+a refresh token (rotated on every use), which this module trades for a new
+access token through Underdog's own login server the same way the web app
+does - so after one browser login, syncs keep working on their own until
+Underdog ends the login. If that ever fails, it says so and you run
+`python -m bot.underdog_login` again.
+
+What an Underdog entry is (seen in Michael's account, 2026-10-13): a
+Pick'em slip - usually 2 legs ("Higher 26.5 Kills on Maps 1+2") - with an
+entry fee, a FIXED payout multiplier (2.5x / 3.5x - NOT the product of the
+legs' odds, which multiply to ~3.6x) and a result won/lost/refunded. Many
+are paid with bonus money (`used_bonus_funds`), tracked separately.
+
+CLV for Pick'em: legs don't record the price at the moment you picked,
+only each option's last price before it locked (e.g. -112). So the
+closing-line measure is the slip's EXPECTED VALUE AT CLOSING ODDS:
+
+    close_ev = multiplier * product(fair_prob of each leg) - 1
+
+with fair_prob = (1 / decimal_price) / UD_OVERROUND - Underdog only returns
+the side you picked, so its margin is estimated from its standard balanced
+line (-112 both ways, overround 2/1.9 = 1.0526). Positive = the slip was
+worth more than the fee at the final prices. That's an estimate and is
+labelled as one everywhere it's shown.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import time
+
+import requests
+
+from . import account_sync as acct, db, underdog_login as login
+
+log = logging.getLogger("arb_bot.underdog_sync")
+
+UNDERDOG = "underdog"
+API = "https://api.underdogfantasy.com"
+TOKEN_URL = "https://login.underdogsports.com/oauth/token"
+UD_OVERROUND = 2 / 1.9
+_DEFAULT_PARAMS = {"product": "fantasy"}
+
+_SPORTS = {"NFL": "NFL", "CFB": "CFB", "NCAAF": "CFB", "MLB": "MLB", "NBA": "NBA", "WNBA": "WNBA",
+           "NHL": "NHL", "CBB": "CBB", "NCAAB": "CBB", "TENNIS": "Tennis", "SOCCER": "Soccer",
+           "FIFA": "Soccer", "MMA": "UFC", "UFC": "UFC", "PGA": "Golf", "GOLF": "Golf",
+           "CS": "Esports", "LOL": "Esports", "VAL": "Esports", "DOTA": "Esports",
+           "COD": "Esports", "R6": "Esports", "KBO": "KBO", "NPB": "NPB", "NASCAR": "NASCAR"}
+
+
+class UnderdogAuthError(RuntimeError):
+    """The saved Underdog login no longer works - log in again."""
+
+
+# --- session ------------------------------------------------------------------
+
+def _refresh(session: dict) -> dict:
+    if not session.get("refresh_token") or not session.get("client_id"):
+        raise UnderdogAuthError("no refresh token saved - run `python -m bot.underdog_login`")
+    r = requests.post(TOKEN_URL, timeout=30, json={
+        "grant_type": "refresh_token", "client_id": session["client_id"],
+        "refresh_token": session["refresh_token"]})
+    if r.status_code != 200:
+        raise UnderdogAuthError(f"Underdog refused the saved login ({r.status_code}) - "
+                                "run `python -m bot.underdog_login`")
+    tok = r.json()
+    headers = dict(session.get("headers") or {})
+    headers["authorization"] = f"Bearer {tok['access_token']}"
+    extra = {"access_expires_ts": time.time() + float(tok.get("expires_in") or 600)}
+    if tok.get("refresh_token"):  # rotated: the old one is now dead, save the new one first
+        extra["refresh_token"] = tok["refresh_token"]
+    login.save_session(headers, extra)
+    return login.load_session()
+
+
+def _session() -> dict:
+    s = login.load_session()
+    if not s or not (s.get("headers") or {}).get("authorization"):
+        raise UnderdogAuthError("not logged in - run `python -m bot.underdog_login`")
+    if time.time() > (s.get("access_expires_ts") or 0) - 60:
+        s = _refresh(s)
+    return s
+
+
+def _get(path: str, params: dict, session: dict) -> dict:
+    headers = {**session["headers"], "User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    r = requests.get(API + path, params=params, headers=headers, timeout=30)
+    if r.status_code == 401:
+        raise UnderdogAuthError("Underdog session rejected (401)")
+    r.raise_for_status()
+    return r.json()
+
+
+# --- normalizing ----------------------------------------------------------------
+
+def _index(data: dict) -> dict:
+    keys = ("over_under_options", "over_under_lines", "over_unders", "appearances",
+            "players", "games", "solo_games", "teams")
+    return {k: {x["id"]: x for x in data.get(k) or []} for k in keys}
+
+
+def _leg(sel: dict, ix: dict) -> dict:
+    opt = ix["over_under_options"].get(sel.get("option_id")) or {}
+    line = ix["over_under_lines"].get(opt.get("over_under_line_id")) or {}
+    ou = ix["over_unders"].get(line.get("over_under_id")) or {}
+    app_id = (ou.get("appearance_stat") or {}).get("appearance_id")
+    app = ix["appearances"].get(app_id) or {}
+    player = ix["players"].get(app.get("player_id")) or {}
+    game = ix["games"].get(app.get("match_id")) or ix["solo_games"].get(app.get("match_id")) or {}
+    sport_id = (game.get("sport_id") or player.get("sport_id") or "").upper()
+    try:
+        dec = float(opt["decimal_price"]) if opt.get("decimal_price") else None
+    except (TypeError, ValueError):
+        dec = None
+    head = (opt.get("selection_header") or "").strip()
+    sub = (opt.get("selection_subheader") or "").strip()
+    return {
+        "label": f"{head} {sub}".strip() or ou.get("title") or "?",
+        "sport": _SPORTS.get(sport_id, sport_id.title() or "Other"),
+        "game": game.get("title") or game.get("full_title"),
+        "scheduled_ts": acct._iso_ts(game.get("scheduled_at")),
+        "decimal_price": dec, "american_price": opt.get("american_price"),
+        "line_type": line.get("line_type"), "stat_value": line.get("stat_value"),
+        "result": sel.get("result"), "actual": sel.get("actual_stat_value"),
+        "category": ou.get("category"),
+    }
+
+
+def normalize_slip(slip: dict, ix: dict, state: str) -> dict:
+    legs = [_leg(sel, ix) for g in slip.get("selection_groups") or [] for sel in g.get("selections") or []]
+    result = slip.get("display_result") or None
+    return {
+        "entry_id": slip["id"], "created_ts": acct._iso_ts(slip.get("created_at")) or 0.0,
+        "settled_ts": acct._iso_ts(slip.get("payout_at")) if state == "settled" else None,
+        "state": state, "fee": float(slip.get("fee") or 0), "payout": float(slip.get("payout") or 0),
+        "result": result, "multiplier": float(slip.get("initial_max_payout_multiplier") or 0) or None,
+        "bonus": 1 if slip.get("used_bonus_funds") else 0, "slip_type": slip.get("type"),
+        "title": slip.get("subtitle"), "legs_json": json.dumps(legs),
+    }
+
+
+def close_ev(multiplier: float | None, legs: list[dict]) -> float | None:
+    """Slip EV per $1 of fee at the legs' closing odds (see module docstring)."""
+    if not multiplier or not legs or any(not leg.get("decimal_price") for leg in legs):
+        return None
+    p = math.prod((1 / leg["decimal_price"]) / UD_OVERROUND for leg in legs)
+    return multiplier * p - 1
+
+
+# --- sync ----------------------------------------------------------------------
+
+def sync_underdog(max_pages: int = 40) -> dict:
+    session = _session()
+    params = {**_DEFAULT_PARAMS, **(session.get("params") or {})}
+    rows = []
+    page = 1
+    while page and page <= max_pages:
+        data = _get("/v10/user/settled_entry_slips", {**params, "page": page}, session)
+        ix = _index(data.get("data") or {})
+        rows += [normalize_slip(s, ix, "settled") for s in (data.get("data") or {}).get("entry_slips") or []]
+        page = (data.get("meta") or {}).get("next")
+        time.sleep(0.3)
+    data = _get("/v10/user/active_entry_slips", params, session)
+    ix = _index(data.get("data") or {})
+    active = [normalize_slip(s, ix, "active") for s in (data.get("data") or {}).get("entry_slips") or []]
+    db.upsert_ud_entries(rows + active)
+    db.record_acct_sync(UNDERDOG, None, f"{len(rows)} settled, {len(active)} active")
+    return {"settled": len(rows), "active": len(active)}
+
+
+# --- ledger rows ------------------------------------------------------------------
+
+def ledger_rows(entries: list[dict]) -> list[dict]:
+    """Underdog entries in the same row shape account_sync.build_ledger makes,
+    so every report/table/filter treats them like any other bet."""
+    out = []
+    for e in entries:
+        legs = json.loads(e["legs_json"] or "[]")
+        sports = {leg["sport"] for leg in legs}
+        settled = e["state"] == "settled"
+        pnl = e["payout"] - e["fee"] if settled else None
+        ev = close_ev(e["multiplier"], legs)
+        result = None
+        if settled:
+            result = ("push" if e["result"] == "refunded" or abs(pnl) < 0.005
+                      else "win" if pnl > 0 else "loss")
+        label = " + ".join(leg["label"] for leg in legs) or e.get("title") or "Underdog entry"
+        out.append({
+            "venue": UNDERDOG, "market": e["entry_id"], "event": None,
+            "label": f"{e['multiplier'] or '?'}x · {label}", "sport": sports.pop() if len(sports) == 1 else "Mixed",
+            "type": "pick'em", "origin": "manual", "status": "settled" if settled else "open",
+            "first_ts": e["created_ts"], "close_ts": e["settled_ts"] if settled else None,
+            "n_fills": len(legs), "side": None, "qty": 1.0, "avg_price": None, "single_side": False,
+            "cost": e["fee"], "proceeds": 0.0, "payout": e["payout"] if settled else 0.0,
+            "fees": 0.0, "pnl": pnl, "open_qty": 0.0 if settled else 1.0,
+            "at_risk": 0.0 if settled else e["fee"], "result": result,
+            "funding": "bonus" if e["bonus"] else "cash", "legs": legs,
+            "multiplier": e["multiplier"], "close_ev": ev,
+            "close_ev_dollars": None if ev is None else ev * e["fee"],
+        })
+    return out
+
+
+def ev_summary(rows: list[dict]) -> dict:
+    have = [r for r in rows if r.get("venue") == UNDERDOG and r.get("close_ev") is not None]
+    fee = sum(r["cost"] for r in have)
+    legs = [leg for r in rows if r.get("venue") == UNDERDOG for leg in r.get("legs") or []]
+    graded = [leg for leg in legs if leg.get("result") in ("won", "lost")]
+    done = [r for r in have if r["status"] != "open"]
+    return {
+        "entries": len(have),
+        "avg_close_ev": sum(r["close_ev"] * r["cost"] for r in have) / fee if fee else None,
+        "close_ev_dollars": sum(r["close_ev_dollars"] for r in have),
+        "actual_pnl": sum(r["pnl"] for r in done),
+        "finished_close_ev_dollars": sum(r["close_ev_dollars"] for r in done),
+        "legs": len(graded), "legs_won": sum(leg["result"] == "won" for leg in graded),
+        "leg_win_rate": (sum(leg["result"] == "won" for leg in graded) / len(graded)) if graded else None,
+        # An n-leg slip paying M breaks even when each leg wins (1/M)^(1/n) of the time.
+        "breakeven": [{"legs": n, "multiplier": m, "per_leg": round((1 / m) ** (1 / n), 3)}
+                      for n, m in sorted({(len(r["legs"]), r["multiplier"]) for r in have
+                                          if r["multiplier"] and r["legs"]})],
+    }

@@ -4672,3 +4672,28 @@ bets to +5 min after the first buy. Futures and closes with a bid/ask gap
 over 10 pts (thin markets, e.g. a 0.605 "exact score: other" quote) get no
 CLV. Result across 1,043 bets: beat the close 48%, +0.4 pts avg, price edge
 +$197 vs $612 fees; app bets +0.5 pts, bot -0.6 pts.
+
+**Underdog sync, Pikkit-style — 2026-10-13** (Michael: "sync to underdog...
+do it in the same way as pikkit"). No public API/export exists, so:
+`python -m bot.underdog_login` opens a real Chrome (Playwright, channel
+"chrome", persistent profile `~/.underdog/chrome-profile`); Michael logs in
+himself, the script captures the API headers the web app sends plus
+Auth0's refresh token from `login.underdogsports.com/oauth/token` into
+`~/.underdog/session.json` (outside the repo, never committed). Access
+tokens last 10 MIN; `bot/underdog_sync.py` renews them with the refresh
+token (rotated each use - the new one is saved before anything else) - so
+after one browser login every sync runs headless. Never run the browser and
+a sync at the same time: two holders of one rotating refresh token can get
+the whole login revoked. Endpoints (api.underdogfantasy.com, plain scripts
+work with the token; app.underdogsports.com itself is Cloudflare-walled):
+`/v10/user/settled_entry_slips?page=N` (15/page, meta.next) and
+`/v10/user/active_entry_slips`, params product/product_experience_id/
+state_config_id saved from the capture. Entries are Pick'em slips stored in
+`ud_entries` and shown as venue "underdog" everywhere in the tracker. The
+payout multiplier is fixed (2.5x/3.5x for standard -112 legs, scaled up for
+longshot legs - a 2.3 + 13.9 slip paid 34.54x), NOT the product of leg odds.
+Legs keep only their last price before lock, so "CLV" for Underdog is the
+slip's EV at closing odds = multiplier x prod((1/dec)/1.0526) - 1 (margin
+estimated from the -112/-112 balanced line). First sync: 27 settled + 21
+active; -$463 on $1,120 fees, legs won 48%, EV at close about -26%/entry;
+every 2.5x entry was bonus-funded.

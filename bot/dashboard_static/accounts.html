@@ -66,7 +66,7 @@
 
 <div class="topbar">
   <div>
-    <h1>📒 Account Bets — Kalshi + Polymarket US</h1>
+    <h1>📒 Account Bets — Kalshi + Polymarket US + Underdog</h1>
     <div class="sub" id="syncInfo">loading…</div>
   </div>
   <div>
@@ -86,7 +86,7 @@
     <option value="bot">Bot</option></select></label>
   <label>Venue <select id="fVenue">
     <option value="">Both</option><option value="kalshi">Kalshi</option>
-    <option value="polymarket_us">Polymarket US</option></select></label>
+    <option value="polymarket_us">Polymarket US</option><option value="underdog">Underdog</option></select></label>
   <label>Sport <select id="fSport"><option value="">All</option></select></label>
 </div>
 
@@ -150,6 +150,19 @@
 
 <div class="section panel"><h2>Recent bets</h2><div id="recent"></div></div>
 
+<div class="section panel" id="udSection">
+  <h2>Underdog Pick'em</h2>
+  <div class="grid" id="udCards"></div>
+  <div class="note" id="udBreakeven"></div>
+  <div class="note">Underdog doesn't record each leg's price when you pick, only its last price before the game
+    locked, so "EV at close" is the slip's estimated value at those closing odds (Underdog's margin removed using
+    its standard −112/−112 line). Negative means the slip was worth less than the fee.</div>
+</div>
+<div class="section two" id="udTables">
+  <div class="panel"><h2>Underdog: cash vs. bonus-funded</h2><div id="udFunding"></div></div>
+  <div class="panel"><h2>Underdog: by payout multiplier</h2><div id="udMult"></div></div>
+</div>
+
 <div class="section panel"><h2>Polymarket US money in / out</h2><div id="cash"></div></div>
 
 <script>
@@ -159,14 +172,14 @@ const money = (x, d=2) => x == null ? '–' : `<span class="${x > 0.004 ? 'pos' 
 const plain = x => x == null ? '–' : `$${x.toFixed(2)}`;
 const pct = (x, sign=true) => x == null ? '–' : `<span class="${!sign ? '' : x > 0 ? 'pos' : x < 0 ? 'neg' : ''}">${sign && x > 0 ? '+' : ''}${(x*100).toFixed(1)}%</span>`;
 const day = ts => ts ? new Date(ts * 1000).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) : '';
-const venueTag = v => v === 'kalshi' ? 'Kalshi' : 'Polymarket';
+const venueTag = v => ({kalshi: 'Kalshi', polymarket_us: 'Polymarket', underdog: 'Underdog'})[v] || v;
 const pill = o => `<span class="pill ${o}">${o === 'manual' ? 'me' : esc(o)}</span>`;
 
 function groupTable(rows) {
   if (!rows.length) return '<div class="muted">No finished bets.</div>';
   return `<table><tr><th></th><th class="num">Bets</th><th class="num">W-L</th><th class="num">Win %</th>
     <th class="num">Staked</th><th class="num">P&amp;L</th><th class="num">ROI</th></tr>` +
-    rows.map(g => `<tr><td>${esc(g.group === 'manual' ? 'me (app)' : g.group === 'polymarket_us' ? 'Polymarket US' : g.group === 'kalshi' ? 'Kalshi' : g.group)}</td>
+    rows.map(g => `<tr><td>${esc(g.group === 'manual' ? 'me (app)' : g.group === 'polymarket_us' ? 'Polymarket US' : g.group === 'kalshi' ? 'Kalshi' : g.group === 'underdog' ? 'Underdog' : g.group)}</td>
       <td class="num">${g.bets}</td><td class="num">${g.wins}-${g.losses}</td>
       <td class="num">${g.win_rate == null ? '–' : (g.win_rate*100).toFixed(0)+'%'}</td>
       <td class="num">${plain(g.staked)}</td><td class="num">${money(g.pnl)}</td><td class="num">${pct(g.roi)}</td></tr>`).join('') + '</table>';
@@ -191,7 +204,8 @@ function betTable(rows, cols='done') {
 }
 
 const pts = x => x == null ? '–' : `<span class="${x > 0.0005 ? 'pos' : x < -0.0005 ? 'neg' : 'muted'}">${x > 0 ? '+' : ''}${(x*100).toFixed(1)}</span>`;
-const clvCell = r => r.clv_pts == null ? `<span class="muted" title="${esc(r.clv_status)}">–</span>`
+const clvCell = r => r.close_ev != null ? `<span title="Underdog slip EV at closing odds (estimate)">EV ${pct(r.close_ev)}</span>`
+  : r.clv_pts == null ? `<span class="muted" title="${esc(r.clv_status)}">–</span>`
   : `${pts(r.clv_pts)} <span class="muted">${r.clv_kind === 'live' ? 'live' : ''}</span>`;
 
 function clvTable(rows) {
@@ -322,6 +336,23 @@ function render(data) {
   $('wins').innerHTML = betTable(data.biggest_wins);
   $('losses').innerHTML = betTable(data.biggest_losses);
   $('recent').innerHTML = betTable(data.recent);
+  const ud = data.underdog, us = ud.summary, ue = ud.ev;
+  const hasUd = us.bets || ue.entries;
+  $('udSection').style.display = hasUd ? '' : 'none';
+  $('udTables').style.display = hasUd ? '' : 'none';
+  if (hasUd) {
+    $('udCards').innerHTML = [
+      card('Underdog P&L', money(us.pnl), `${us.bets} settled entries · ${plain(us.staked)} in fees`),
+      card('Entries won', us.win_rate == null ? '–' : (us.win_rate*100).toFixed(0)+'%', `${us.wins}-${us.losses}-${us.pushes} W-L-refund`),
+      card('Legs won', ue.leg_win_rate == null ? '–' : (ue.leg_win_rate*100).toFixed(0)+'%', `${ue.legs_won} of ${ue.legs}`),
+      card('EV at close', pct(ue.avg_close_ev), `≈ ${money(ue.close_ev_dollars)} (estimate)`),
+    ].join('');
+    $('udBreakeven').textContent = 'To break even, each leg must win: ' +
+      ue.breakeven.map(b => `${(b.per_leg*100).toFixed(1)}% (${b.legs} legs @ ${b.multiplier}x)`).join(', ') +
+      ` — your legs won ${ue.leg_win_rate == null ? '–' : (ue.leg_win_rate*100).toFixed(0) + '%'}.`;
+    $('udFunding').innerHTML = groupTable(ud.by_funding);
+    $('udMult').innerHTML = groupTable(ud.by_multiplier);
+  }
   const c = data.cash, rec = data.reconcile_polymarket;
   $('cash').innerHTML = `<table><tr><th class="num">Deposits</th><th class="num">Withdrawals</th><th class="num">Bonuses</th>
     <th class="num">Transfers</th><th class="num">Net in</th></tr><tr><td class="num">${plain(c.deposits)}</td>

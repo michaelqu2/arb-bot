@@ -12,3 +12,7 @@ polymarket-us>=0.1.2
 tzdata>=2024.1; platform_system == "Windows"
 # test-only
 pytest>=8.0
+# Underdog login only (bot/underdog_login.py drives your installed Chrome,
+# Pikkit-style). After `pip install playwright` no browser download is
+# needed - it uses channel="chrome".
+playwright>=1.40

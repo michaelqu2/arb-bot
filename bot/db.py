@@ -1385,6 +1385,23 @@ CREATE TABLE IF NOT EXISTS acct_kickoffs (
     PRIMARY KEY (venue, event)
 );
 
+-- Underdog Pick'em entries (bot/underdog_sync.py), one row per slip; the
+-- legs are kept as JSON since a slip is one bet with 2+ legs.
+CREATE TABLE IF NOT EXISTS ud_entries (
+    entry_id TEXT PRIMARY KEY,
+    created_ts REAL NOT NULL,
+    settled_ts REAL,
+    state TEXT NOT NULL,               -- 'active' | 'settled'
+    fee REAL NOT NULL,
+    payout REAL NOT NULL,
+    result TEXT,                       -- 'won' | 'lost' | 'refunded' | NULL while active
+    multiplier REAL,
+    bonus INTEGER NOT NULL,            -- 1 = paid with bonus funds
+    slip_type TEXT,
+    title TEXT,
+    legs_json TEXT
+);
+
 CREATE TABLE IF NOT EXISTS acct_sync_state (
     venue TEXT PRIMARY KEY,
     last_sync_ts REAL NOT NULL,
@@ -2820,3 +2837,16 @@ def store_acct_clv(venue: str, market: str, status: str, kickoff_ts: float | Non
 
 def list_acct_clv() -> list[dict]:
     return _acct_select("SELECT * FROM acct_clv")
+
+
+def upsert_ud_entries(rows) -> None:
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO ud_entries (entry_id, created_ts, settled_ts, state, fee, payout, "
+            "result, multiplier, bonus, slip_type, title, legs_json) VALUES (:entry_id, :created_ts, "
+            ":settled_ts, :state, :fee, :payout, :result, :multiplier, :bonus, :slip_type, :title, "
+            ":legs_json)", list(rows))
+
+
+def list_ud_entries() -> list[dict]:
+    return _acct_select("SELECT * FROM ud_entries ORDER BY created_ts")
