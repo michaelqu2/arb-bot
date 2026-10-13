@@ -111,6 +111,29 @@
 </div>
 
 <div class="section panel">
+  <h2>Closing line value — did the price move your way after you bet?</h2>
+  <div class="grid" id="clvCards"></div>
+  <div class="note" id="clvCoverage"></div>
+  <div class="note">Pregame bets are compared to the fair (mid) price at kickoff; live bets to the price 5 minutes after
+    you bought. Beating the close consistently is the best early sign of real edge — far less noisy than wins and
+    losses. "Price edge $" is what your prices were worth at the close; "after fees" subtracts what you paid in fees.
+    Actual P&amp;L minus the after-fees figure is roughly luck.</div>
+</div>
+
+<div class="section two">
+  <div class="panel"><h2>CLV by who placed it</h2><div id="clvOrigin"></div></div>
+  <div class="panel"><h2>CLV: pregame vs. live</h2><div id="clvKind"></div></div>
+</div>
+<div class="section two">
+  <div class="panel"><h2>CLV by sport</h2><div id="clvSport"></div></div>
+  <div class="panel"><h2>CLV by bet type</h2><div id="clvType"></div></div>
+</div>
+<div class="section two">
+  <div class="panel"><h2>Best prices vs. the close</h2><div id="clvBest"></div></div>
+  <div class="panel"><h2>Worst prices vs. the close</h2><div id="clvWorst"></div></div>
+</div>
+
+<div class="section panel">
   <h2>Price paid vs. how often it won</h2>
   <div id="buckets"></div>
   <div class="note">Straight bets held to settlement. The price you pay is the market's implied chance of
@@ -153,18 +176,42 @@ function betTable(rows, cols='done') {
   if (!rows.length) return '<div class="muted">None.</div>';
   if (cols === 'open') {
     return `<table><tr><th>Since</th><th>Venue</th><th>By</th><th>Bet</th><th class="num">Contracts</th>
-      <th class="num">Avg price</th><th class="num">At risk</th></tr>` + rows.map(r => `<tr>
+      <th class="num">Avg price</th><th class="num">At risk</th><th class="num">CLV pts</th></tr>` + rows.map(r => `<tr>
       <td>${day(r.first_ts)}</td><td>${venueTag(r.venue)}</td><td>${pill(r.origin)}</td>
       <td class="label">${esc(r.label)} <span class="muted">· ${esc(r.sport)} ${esc(r.type)}</span></td>
       <td class="num">${r.open_qty.toFixed(2)}</td><td class="num">${r.avg_price == null ? '–' : r.avg_price.toFixed(2)}</td>
-      <td class="num">${plain(r.at_risk)}</td></tr>`).join('') + '</table>';
+      <td class="num">${plain(r.at_risk)}</td><td class="num">${clvCell(r)}</td></tr>`).join('') + '</table>';
   }
   return `<table><tr><th>Date</th><th>Venue</th><th>By</th><th>Bet</th><th class="num">Staked</th>
-    <th class="num">Avg price</th><th class="num">P&amp;L</th></tr>` + rows.map(r => `<tr>
+    <th class="num">Avg price</th><th class="num">CLV pts</th><th class="num">P&amp;L</th></tr>` + rows.map(r => `<tr>
     <td>${day(r.close_ts || r.first_ts)}</td><td>${venueTag(r.venue)}</td><td>${pill(r.origin)}</td>
     <td class="label">${esc(r.label)} <span class="muted">· ${esc(r.sport)} ${esc(r.type)}</span></td>
     <td class="num">${plain(r.cost)}</td><td class="num">${r.avg_price == null ? '–' : r.avg_price.toFixed(2)}</td>
-    <td class="num">${money(r.pnl)}</td></tr>`).join('') + '</table>';
+    <td class="num">${clvCell(r)}</td><td class="num">${money(r.pnl)}</td></tr>`).join('') + '</table>';
+}
+
+const pts = x => x == null ? '–' : `<span class="${x > 0.0005 ? 'pos' : x < -0.0005 ? 'neg' : 'muted'}">${x > 0 ? '+' : ''}${(x*100).toFixed(1)}</span>`;
+const clvCell = r => r.clv_pts == null ? `<span class="muted" title="${esc(r.clv_status)}">–</span>`
+  : `${pts(r.clv_pts)} <span class="muted">${r.clv_kind === 'live' ? 'live' : ''}</span>`;
+
+function clvTable(rows) {
+  if (!rows.length) return '<div class="muted">No bets with CLV yet.</div>';
+  return `<table><tr><th></th><th class="num">Bets</th><th class="num">Beat close</th><th class="num">Avg pts</th>
+    <th class="num">Price edge $</th><th class="num">After fees</th><th class="num">Actual P&amp;L</th></tr>` + rows.map(g => `<tr>
+    <td>${esc(g.group === 'manual' ? 'me (app)' : g.group)}</td><td class="num">${g.bets}</td>
+    <td class="num">${g.beat_rate == null ? '–' : (g.beat_rate*100).toFixed(0)+'%'}</td>
+    <td class="num">${pts(g.avg_clv_pts)}</td><td class="num">${money(g.clv_gross)}</td><td class="num">${money(g.clv_ev)}</td>
+    <td class="num">${money(g.actual_pnl)}</td></tr>`).join('') + '</table>';
+}
+
+function clvBetTable(rows) {
+  if (!rows.length) return '<div class="muted">None yet.</div>';
+  return `<table><tr><th>Date</th><th>By</th><th>Bet</th><th class="num">Paid</th><th class="num">Close</th>
+    <th class="num">CLV pts</th><th class="num">P&amp;L</th></tr>` + rows.map(r => `<tr>
+    <td>${day(r.first_ts)}</td><td>${pill(r.origin)}</td>
+    <td class="label">${esc(r.label)} <span class="muted">· ${venueTag(r.venue)} ${esc(r.sport)}${r.clv_kind === 'live' ? ' · live' : ''}</span></td>
+    <td class="num">${r.clv_entry.toFixed(3)}</td><td class="num">${r.close_fair.toFixed(3)}</td>
+    <td class="num">${pts(r.clv_pts)}</td><td class="num">${r.pnl == null ? '<span class="muted">open</span>' : money(r.pnl)}</td></tr>`).join('') + '</table>';
 }
 
 function card(k, v, s='') { return `<div class="card"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`; }
@@ -252,6 +299,25 @@ function render(data) {
   $('bySport').innerHTML = groupTable(data.by_sport);
   $('byType').innerHTML = groupTable(data.by_type);
   renderBuckets(data.price_buckets);
+  const cs = data.clv.summary;
+  $('clvCards').innerHTML = [
+    card('Beat the close', cs.beat_rate == null ? '–' : (cs.beat_rate*100).toFixed(0)+'%', `${cs.beat_close} of ${cs.bets} bets`),
+    card('Avg CLV', pts(cs.avg_clv_pts), cs.avg_clv_pct == null ? '' : `points · ${(cs.avg_clv_pct*100).toFixed(1)}% on price paid`),
+    card('Price edge $', money(cs.clv_gross), 'value at closing prices, before fees'),
+    card('After fees', money(cs.clv_ev), `fees ${plain(cs.clv_fees)}`),
+    card('Finished: CLV vs. actual', money(cs.finished_clv_ev), `actually ${cs.actual_pnl >= 0 ? '+' : '−'}$${Math.abs(cs.actual_pnl).toFixed(2)}`),
+    card('Pregame / live', `${cs.pregame} / ${cs.live}`, 'bets with CLV'),
+  ].join('');
+  const labels = {ok: 'with CLV', no_kickoff: 'no game start time (futures etc.)', no_price: 'no price history',
+                  pending: 'game not started yet', not_checked: 'not looked up yet', futures: 'futures (no close)',
+                  wide_spread: 'close too thin to trust'};
+  $('clvCoverage').textContent = 'Coverage: ' + Object.entries(data.clv.coverage).map(([k, v]) => `${v} ${labels[k] || k}`).join(' · ');
+  $('clvOrigin').innerHTML = clvTable(data.clv.by_origin);
+  $('clvKind').innerHTML = clvTable(data.clv.by_kind);
+  $('clvSport').innerHTML = clvTable(data.clv.by_sport);
+  $('clvType').innerHTML = clvTable(data.clv.by_type);
+  $('clvBest').innerHTML = clvBetTable(data.clv.best);
+  $('clvWorst').innerHTML = clvBetTable(data.clv.worst);
   $('open').innerHTML = betTable(data.open, 'open');
   $('wins').innerHTML = betTable(data.biggest_wins);
   $('losses').innerHTML = betTable(data.biggest_losses);

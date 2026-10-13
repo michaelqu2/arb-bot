@@ -4656,3 +4656,19 @@ each checked against the exchanges' own records (see the module docstring):
 First full sync (all history, Kalshi from Aug 24, Polymarket from May 29):
 1,099 finished bets, +$370.54 on $21.6k staked (+1.7% ROI); app bets +$377,
 bot bets -$6 over 200 legs. 41 tests (`tests/test_account_sync.py`).
+
+**CLV for every synced bet — 2026-10-13** (Michael: "for every bets give clv
+analysis"). `bot/account_clv.py`, run at the end of every `sync_all()`
+(time-boxed; first backfill of ~1,100 markets took ~13 min). Closing prices:
+Kalshi 1-minute candlesticks + kickoff from `/milestones` `start_date`;
+Polymarket US has NO price history in its official API, but the public
+gateway the website charts from does - Connect/JSON POST
+`gateway.polymarket.us/gateway.price_history.v1.PriceHistoryService/GetPriceHistory`
+`{symbol: slug, fidelity: 1, timestamp: {startTimestamp, endTimestamp}}` ->
+per-minute `longPrice`/`shortPrice` = each side's BUY price (matched 13/15
+real fills), kickoff from `gateway.events.v1.EventsService/GetEventBySlug`
+`startTime`. Pregame bets compare to the bid/ask MIDPOINT at kickoff; live
+bets to +5 min after the first buy. Futures and closes with a bid/ask gap
+over 10 pts (thin markets, e.g. a 0.605 "exact score: other" quote) get no
+CLV. Result across 1,043 bets: beat the close 48%, +0.4 pts avg, price edge
++$197 vs $612 fees; app bets +0.5 pts, bot -0.6 pts.

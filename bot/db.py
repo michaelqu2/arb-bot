@@ -1360,6 +1360,31 @@ CREATE TABLE IF NOT EXISTS acct_cash (
     PRIMARY KEY (venue, txn_id)
 );
 
+-- Closing line per market (bot/account_clv.py): the price of each side at
+-- the bet's reference time - kickoff for a pregame bet, first buy + 5 min
+-- for a live one. `a_*` is the yes/long side, `b_*` the no/short side;
+-- *_ask is the buy price, *_fair the bid/ask midpoint. status: 'ok' |
+-- 'pending' (reference time not reached) | 'no_kickoff' | 'no_price'.
+CREATE TABLE IF NOT EXISTS acct_clv (
+    venue TEXT NOT NULL,
+    market TEXT NOT NULL,
+    status TEXT NOT NULL,
+    kickoff_ts REAL,
+    ref_ts REAL,
+    price_ts REAL,
+    a_ask REAL, b_ask REAL, a_fair REAL, b_fair REAL,
+    checked_ts REAL NOT NULL,
+    PRIMARY KEY (venue, market)
+);
+
+CREATE TABLE IF NOT EXISTS acct_kickoffs (
+    venue TEXT NOT NULL,
+    event TEXT NOT NULL,
+    kickoff_ts REAL,                   -- NULL = looked up, none found
+    checked_ts REAL NOT NULL,
+    PRIMARY KEY (venue, event)
+);
+
 CREATE TABLE IF NOT EXISTS acct_sync_state (
     venue TEXT PRIMARY KEY,
     last_sync_ts REAL NOT NULL,
@@ -2770,3 +2795,28 @@ def known_acct_fill_ids(venue: str) -> set[str]:
     with get_conn() as conn:
         return {r[0] for r in conn.execute(
             "SELECT fill_id FROM acct_fills WHERE venue = ?", (venue,))}
+
+
+def store_acct_kickoff(venue: str, event: str, kickoff_ts: float | None) -> None:
+    with get_conn() as conn:
+        conn.execute("INSERT OR REPLACE INTO acct_kickoffs (venue, event, kickoff_ts, checked_ts) "
+                     "VALUES (?, ?, ?, ?)", (venue, event, kickoff_ts, time.time()))
+
+
+def list_acct_kickoffs() -> list[dict]:
+    return _acct_select("SELECT * FROM acct_kickoffs")
+
+
+def store_acct_clv(venue: str, market: str, status: str, kickoff_ts: float | None, *,
+                   ref_ts=None, price_ts=None, a_ask=None, b_ask=None, a_fair=None,
+                   b_fair=None) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO acct_clv (venue, market, status, kickoff_ts, ref_ts, price_ts, "
+            "a_ask, b_ask, a_fair, b_fair, checked_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (venue, market, status, kickoff_ts, ref_ts, price_ts, a_ask, b_ask, a_fair, b_fair,
+             time.time()))
+
+
+def list_acct_clv() -> list[dict]:
+    return _acct_select("SELECT * FROM acct_clv")

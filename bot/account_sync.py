@@ -197,7 +197,7 @@ def normalize_kalshi_fill(f: dict, client_ids: dict, titles: dict) -> dict:
     return {
         "venue": KALSHI, "fill_id": f["fill_id"],
         "ts": _iso_ts(f.get("created_time")) or float(f.get("ts") or 0),
-        "market": ticker, "event": ticker.rsplit("-", 1)[0],
+        "market": ticker, "event": "-".join(ticker.split("-")[:2]),
         "title": titles.get(ticker), "contract": "yes" if yes else "no",
         "action": "buy", "qty": qty, "price": price,
         "fee": float(f.get("fee_cost") or 0), "origin": kalshi_origin(f, client_ids),
@@ -387,6 +387,12 @@ def sync_all() -> dict:
             if "Access denied" in msg or "<html" in msg.lower():
                 msg = "blocked by the exchange's Cloudflare (try again later)"
             out[venue] = {"error": msg[:300]}
+    try:
+        from . import account_clv
+        out["clv"] = account_clv.update_clv()
+    except Exception as e:  # noqa: BLE001
+        log.exception("CLV update failed")
+        out["clv"] = {"error": str(e)[:300]}
     return out
 
 
@@ -603,8 +609,12 @@ def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = 
 def api_data(days: int | None = None, origin: str | None = None,
              venue: str | None = None, sport: str | None = None) -> dict:
     """Everything the dashboard's accounts page and the CLI report show."""
-    all_rows = build_ledger(db.list_acct_fills(), db.list_acct_settlements())
+    from . import account_clv as clv
+    fills = db.list_acct_fills()
+    all_rows = build_ledger(fills, db.list_acct_settlements())
+    clv.attach_clv(all_rows, fills, db.list_acct_clv())
     rows = filter_rows(all_rows, days, origin, venue, sport)
+    with_clv = [r for r in rows if r.get("clv_pts") is not None]
     done = [r for r in rows if r["status"] != "open"]
     day_rows = daily(rows)
     cash = db.list_acct_cash()
@@ -636,6 +646,16 @@ def api_data(days: int | None = None, origin: str | None = None,
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
         "reconcile_polymarket": reconcile_polymarket(all_rows, cash, pm_bal),
         "sports": sorted({r["sport"] for r in all_rows}),
+        "clv": {
+            "summary": clv.clv_summary(rows),
+            "coverage": clv.clv_coverage(rows),
+            "by_origin": clv.clv_group_by(rows, lambda r: r["origin"]),
+            "by_sport": clv.clv_group_by(rows, lambda r: r["sport"]),
+            "by_type": clv.clv_group_by(rows, lambda r: r["type"]),
+            "by_kind": clv.clv_group_by(rows, lambda r: r["clv_kind"]),
+            "best": sorted(with_clv, key=lambda r: r["clv_pts"], reverse=True)[:8],
+            "worst": sorted(with_clv, key=lambda r: r["clv_pts"])[:8],
+        },
     }
 
 
@@ -714,6 +734,8 @@ def print_report(data: dict) -> None:
         print(f"  {venue} {r['origin']:<6} {r['open_qty']:8.2f} @ {r['avg_price'] or 0:.2f}  "
               f"${r['at_risk']:7.2f} at risk  {r['label'][:70]}")
 
+    _print_clv(data["clv"])
+
     c = data["cash"]
     print(f"\n--- Polymarket US money in/out ---")
     print(f"  deposits ${c['deposits']:.2f}  withdrawals ${c['withdrawals']:.2f}  "
@@ -722,6 +744,32 @@ def print_report(data: dict) -> None:
     if rec:
         print(f"  check: money in + trading = ${rec['implied']:.2f}, Polymarket reports "
               f"${rec['reported']:.2f} (gap ${rec['gap']:+.2f} - activity the feed doesn't show)")
+
+
+def _print_clv(c: dict) -> None:
+    s = c["summary"]
+    cov = ", ".join(f"{k}={v}" for k, v in sorted(c["coverage"].items()))
+    print("\n--- Closing line value (did the price move your way after you bet?) ---")
+    print(f"  coverage: {cov}")
+    if not s["bets"]:
+        print("  no bets with CLV yet")
+        return
+    print(f"  {s['bets']} bets ({s['pregame']} pregame vs. kickoff, {s['live']} live vs. +5 min): "
+          f"beat the close {s['beat_rate']:.0%} of the time, avg {s['avg_clv_pts'] * 100:+.1f} pts "
+          f"({_pct(s['avg_clv_pct'])} on price paid), stake-weighted")
+    print(f"  at closing prices: price edge ${s['clv_gross']:+.2f} - fees ${s['clv_fees']:.2f} "
+          f"= ${s['clv_ev']:+.2f}")
+    print(f"  finished bets: CLV said "
+          f"${s['finished_clv_ev']:+.2f}, actually made ${s['actual_pnl']:+.2f} "
+          f"(difference = luck)")
+    for title, groups in (("by who placed it", c["by_origin"]), ("by sport", c["by_sport"]),
+                          ("by bet type", c["by_type"]), ("pregame vs live", c["by_kind"])):
+        print(f"  {title}:")
+        for g in groups:
+            print(f"    {str(g['group']):<12} bets={g['bets']:4d}  beat close {g['beat_rate']:.0%}  "
+                  f"avg {g['avg_clv_pts'] * 100:+5.1f} pts  edge ${g['clv_gross']:+8.2f}  "
+                  f"after fees ${g['clv_ev']:+8.2f}  "
+                  f"actual ${g['actual_pnl']:+8.2f}")
 
 
 def _main() -> None:
