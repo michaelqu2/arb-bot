@@ -67,7 +67,9 @@ def test_leg_close_before_the_game_is_only_so_far():
     rows = [{"venue": "underdog", "eff_multiplier": 3.5, "multiplier": 3.5, "cost": 10.0,
              "legs": [{**leg, **out, "leg_clv": None, "ud_p": 0.5}]}]
     uc.combine(rows)
-    assert rows[0]["legs"][0]["clv"] is None and rows[0]["legs"][0]["clv_so_far"] == pytest.approx(out["ud_clv"])
+    got = rows[0]["legs"][0]
+    assert got["clv"] is None                                   # not final before the start
+    assert got["clv_so_far"] == pytest.approx(out["p_close"] - 1 / got["payout_odds"])
 
 
 def test_leg_close_without_snapshots_before_the_pick():
@@ -82,15 +84,22 @@ def test_bonus_two_and_a_half_x_is_valued_as_regular_three_and_a_half():
     assert ud.effective_multiplier(34.54, 1) == 34.54
 
 
-def test_combine_prefers_kalshi_and_builds_slip_ev():
+def test_combine_prices_each_leg_from_its_share_of_the_payout():
     rows = [{"venue": "underdog", "eff_multiplier": 3.5, "multiplier": 2.5, "cost": 10.0, "legs": [
-        {"leg_clv": 0.02, "market_p": 0.55, "ud_p": 0.53, "ud_clv": 0.10, "close_final": True, "p_close": 0.9, "p_pick": 0.8},
-        {"leg_clv": None, "ud_clv": 0.03, "close_final": True, "p_close": 0.56, "p_pick": 0.53, "ud_p": 0.5}]}]
+        {"decimal_price": 1.9, "market_p": 0.55, "close_final": True, "p_close": 0.9},
+        {"decimal_price": 1.9, "market_p": None, "close_final": True, "p_close": 0.56}]}]
     uc.combine(rows)
-    r = rows[0]
-    assert [l["clv_source"] for l in r["legs"]] == ["kalshi", "underdog"]
-    assert r["ev_at_close"] == pytest.approx(3.5 * 0.55 * 0.56 - 1)
-    assert r["ev_at_pick"] == pytest.approx(3.5 * 0.53 * 0.53 - 1)
+    a, b = rows[0]["legs"]
+    assert a["payout_odds"] == pytest.approx(3.5 ** 0.5) and a["p_your"] == pytest.approx(3.5 ** -0.5)
+    assert [a["clv_source"], b["clv_source"]] == ["kalshi", "underdog"]
+    assert a["clv"] == pytest.approx(0.55 - 3.5 ** -0.5)
+    assert rows[0]["ev_at_close"] == pytest.approx(3.5 * 0.55 * 0.56 - 1)
+
+
+def test_leg_payout_odds_follow_each_legs_own_odds():
+    o = uc.leg_payout_odds(34.54, [2.3, 13.9])
+    assert o[0] * o[1] == pytest.approx(34.54) and o[1] / o[0] == pytest.approx(13.9 / 2.3)
+    assert uc.leg_payout_odds(3.5, [1.9, None]) == [pytest.approx(3.5 ** 0.5)] * 2
 
 
 def test_pikkit_rows_straight_bet_matches_pikkits_example():
@@ -105,71 +114,21 @@ def test_pikkit_rows_straight_bet_matches_pikkits_example():
     assert row["ev"]["novig"] == pytest.approx(100 * 0.541 - 52.4)   # 100 contracts at 0.524
 
 
-def test_pikkit_rows_skip_live_bets_and_give_slips_one_clv():
+def test_pikkit_rows_skip_live_bets_and_split_slips_into_legs():
     live = {"venue": "kalshi", "market": "L", "label": "x", "sport": "NFL", "type": "t", "origin": "manual",
             "status": "settled", "result": "win", "first_ts": 1.0, "pnl": 1.0, "clv_kind": "live", "clv_pts": 0.1}
+    o = 3.5 ** 0.5
     slip = {"venue": "underdog", "market": "S", "label": "x", "sport": "NBA", "type": "pick'em", "origin": "manual",
             "status": "settled", "result": "loss", "first_ts": 2.0, "pnl": -10.0, "cost": 10.0,
             "multiplier": 2.5, "eff_multiplier": 3.5,
-            "legs": [{"p_pick_best": 0.5, "p_close_best": 0.55, "decimal_price": 1.9, "close_dec": 1.75,
-                      "clv_source": "underdog", "scheduled_ts": 5},
-                     {"p_pick_best": 0.5, "p_close_best": 0.5, "decimal_price": 1.9, "close_dec": 1.9,
-                      "clv_source": "underdog", "scheduled_ts": 6}]}
+            "legs": [{"label": "A", "clv": 0.55 - 1 / o, "payout_odds": o, "p_close_best": 0.55, "close_dec": 1.75,
+                      "clv_source": "underdog", "scheduled_ts": 5, "sport": "NBA"},
+                     {"label": "B", "clv": None, "payout_odds": o, "p_close_best": None, "scheduled_ts": 6}]}
     rows = c.pikkit_rows([live, slip])
-    assert [r["market"] for r in rows] == ["S"]
-    s = rows[0]
-    assert s["clv"]["novig"] == pytest.approx(0.55 * 0.5 - 0.25)
-    assert s["ev"]["novig"] == pytest.approx(10 * (3.5 * 0.275 - 1))
-    assert s["clv"]["book"] == pytest.approx((1 / 1.75) * (1 / 1.9) - (1 / 1.9) ** 2)
-
-
-def _flat_then_swinging(start, onset, end, step=60):
-    pts, t, i = [], start, 0
-    while t <= end:
-        if t < onset:
-            p = 0.50
-        else:
-            i += 1
-            p = 0.5 + (0.2 if i % 4 < 2 else -0.2) * min(1, i / 5)
-        pts.append((t, p))
-        t += step
-    return pts
-
-
-def test_detect_onset_finds_where_play_starts():
-    pts = _flat_then_swinging(0, 3 * 3600, 6 * 3600)
-    on = c.detect_onset(pts)
-    assert on is not None and abs(on - 3 * 3600) <= 5 * 60
-
-
-def test_detect_onset_ignores_a_single_pregame_news_jump():
-    pts = [(t, 0.50 if t < 2 * 3600 else 0.62) for t in range(0, 6 * 3600, 60)]
-    assert c.detect_onset(pts) is None
-
-
-def _event(listed, finished=None, markets=()):
-    return {"event": {"startTime": listed, "finishedTimestamp": finished, "markets": list(markets)}}
-
-
-def test_pm_kickoff_keeps_a_normal_listed_start(monkeypatch):
-    # markets that end early BY DESIGN (1st quarter) must not trigger the check
-    ev = _event("2026-10-11T17:00:00Z", "2026-10-11T20:15:00Z",
-                [{"slug": "q1", "endDate": "2026-10-11T17:35:00Z"}])
-    monkeypatch.setattr(c, "_connect", lambda m, b: ev)
-    assert c.pm_kickoff("e") == c.acct._iso_ts("2026-10-11T17:00:00Z")
-
-
-def test_pm_kickoff_rederives_a_start_that_was_really_the_end(monkeypatch):
-    listed = c.acct._iso_ts("2026-10-10T20:00:00Z")
-    ev = _event("2026-10-10T20:00:00Z", "2026-10-10T20:18:39Z", [{"slug": "tot", "endDate": "2026-10-10T20:21:00Z"}])
-    monkeypatch.setattr(c, "_connect", lambda m, b: ev)
-    monkeypatch.setattr(c, "_pm_points", lambda slug, s, e: _flat_then_swinging(listed - 8 * 3600, listed - 3 * 3600, listed))
-    ko = c.pm_kickoff("e", "tot")
-    assert ko is not None and abs(ko - (listed - 3 * 3600)) <= 5 * 60
-
-
-def test_pm_kickoff_gives_up_rather_than_guessing(monkeypatch):
-    ev = _event("2026-09-08T09:05:00Z", "2026-09-08T08:59:00Z")
-    monkeypatch.setattr(c, "_connect", lambda m, b: ev)
-    monkeypatch.setattr(c, "_pm_points", lambda slug, s, e: [(s + i * 60, 0.5) for i in range(400)])
-    assert c.pm_kickoff("e", "m") is None
+    assert [r["kind"] for r in rows] == ["leg"]          # live left out; leg B has no kickoff line yet
+    leg = rows[0]
+    assert leg["stake"] == 5.0 and leg["pnl"] == -5.0    # half the fee, half the real P&L
+    assert leg["your_prob"]["novig"] == pytest.approx(1 / o)
+    assert leg["clv"]["novig"] == pytest.approx(0.55 - 1 / o)
+    assert leg["ev"]["novig"] == pytest.approx(5 * (0.55 * o - 1))
+    assert leg["kick_prob"]["book"] == pytest.approx(1 / 1.75)

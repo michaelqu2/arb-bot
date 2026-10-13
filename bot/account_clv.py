@@ -440,27 +440,28 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                 "type": r["type"], "origin": r["origin"], "status": r["status"], "result": r.get("result"),
                 "placed_ts": r["first_ts"], "pnl": r.get("pnl")}
         if r["venue"] == "underdog":
+            # Each leg is its own bet (Michael 2026-10-13): stake split evenly,
+            # odds = its share of the payout (underdog_clv.leg_payout_odds),
+            # actual P&L = the slip's real P&L split evenly (keeps totals real).
             legs = r.get("legs") or []
-            if not legs or any(l.get("p_close_best") is None for l in legs):
-                continue
-            mult = r.get("eff_multiplier") or r.get("multiplier")
-            pick_nv = [l.get("p_pick_best") for l in legs]
-            pick_bk = [1 / l["decimal_price"] if l.get("decimal_price") else None for l in legs]
-            # Same-book kickoff price: Underdog's own price at kickoff when
-            # that's the source, else the Kalshi fair price (no Underdog price).
-            kick_bk = [1 / l["close_dec"] if l.get("clv_source") == "underdog" and l.get("close_dec")
-                       else l["p_close_best"] for l in legs]
-            kick_nv = [l["p_close_best"] for l in legs]
-            if None in pick_nv or None in pick_bk:
-                continue
-            stake = r["cost"]
-            out.append({**base, "kind": "parlay", "legs": len(legs), "stake": stake, "fees": 0.0,
-                        "kickoff_ts": max(l.get("scheduled_ts") or 0 for l in legs),
-                        "your_prob": {"novig": _prod(pick_nv), "book": _prod(pick_bk)},
-                        "kick_prob": {"novig": _prod(kick_nv), "book": _prod(kick_bk)},
-                        "clv": {"novig": _prod(kick_nv) - _prod(pick_nv), "book": _prod(kick_bk) - _prod(pick_bk)},
-                        "ev": {"novig": stake * (mult * _prod(kick_nv) - 1), "book": stake * (mult * _prod(kick_bk) - 1)},
-                        "multiplier": mult})
+            n = len(legs)
+            for i, leg in enumerate(legs):
+                if leg.get("clv") is None or not leg.get("payout_odds"):
+                    continue
+                stake, o = r["cost"] / n, leg["payout_odds"]
+                kick_nv = leg["p_close_best"]
+                kick_bk = (1 / leg["close_dec"] if leg.get("clv_source") == "underdog" and leg.get("close_dec")
+                           else kick_nv)
+                your = 1 / o
+                out.append({**base, "label": f'{leg["label"]} ({i + 1} of {n} · {r.get("eff_multiplier") or r.get("multiplier")}x slip)',
+                            "sport": leg.get("sport") or r["sport"], "kind": "leg", "legs": 1, "stake": stake,
+                            "fees": 0.0, "kickoff_ts": leg.get("scheduled_ts"), "leg_result": leg.get("result"),
+                            "pnl": None if r.get("pnl") is None else r["pnl"] / n,
+                            "your_prob": {"novig": your, "book": your},
+                            "kick_prob": {"novig": kick_nv, "book": kick_bk},
+                            "clv": {"novig": kick_nv - your, "book": kick_bk - your},
+                            "ev": {"novig": stake * (kick_nv * o - 1), "book": stake * (kick_bk * o - 1)},
+                            "source": leg.get("clv_source")})
             continue
         if r.get("clv_kind") != "pregame" or r.get("clv_pts") is None:
             continue

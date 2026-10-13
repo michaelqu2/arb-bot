@@ -1206,7 +1206,7 @@ function renderPikkit() {
   const ud = ACC.clv_focus && ACC.clv_focus.underdog;
   $('pkNote').innerHTML = `Kickoff line = the last price before the game started (Kalshi 1-minute prices, Polymarket's price history,
     Underdog's board snapshotted every few minutes before each start). ${PK.method === 'novig' ? 'No-vig: the margin is removed from the kickoff line.' : 'Same book: the kickoff price at the book you bet at, margin included.'}
-    Underdog slips get one overall CLV (all legs multiplied, like Pikkit's parlays), counting bonus 2.5x entries as 3.5x.
+    Underdog entries are split into one bet per leg: equal share of the fee, and odds = the leg's share of the payout (a 3.5x two-pick = √3.5 = 1.871 = −115 per leg, split by each leg's own odds when they differ), with bonus 2.5x entries counted as 3.5x; actual profit is the entry's real P&L split evenly.
     ${ACC.clv_excluded_live ? `${ACC.clv_excluded_live} live (in-game) bets are left out — there's no pregame line to beat.` : ''}
     ${ud ? `Underdog: ${ud.open_legs_tracked} open legs are being tracked toward kickoff (${ud.so_far_beating} moving your way so far).` : ''}${ci}`;
 }
@@ -1297,7 +1297,7 @@ function renderAccounts(d) {
     $('udLegStat').innerHTML = legGroup(u.legs_by_stat, 'Stat');
     $('udLegSide').innerHTML = legGroup(u.legs_by_side, 'Side');
     $('udLegs').innerHTML = `<table><thead><tr><th>Game day</th><th>Pick</th><th class="num">Actual</th><th class="num">Margin</th><th>Result</th>
-        <th class="num">Your odds</th><th class="num">Fair at pick</th><th class="num">Fair at kickoff</th><th class="num">CLV</th><th>Entry</th></tr></thead><tbody>` +
+        <th class="num">UD odds</th><th class="num" title="1 / this leg's share of the payout (3.5x two-pick = 1.871 each = 53.5%)">Your price</th><th class="num">Kickoff line</th><th class="num">CLV</th><th>Entry</th></tr></thead><tbody>` +
       u.legs.map(l => `<tr class="click" data-bet-venue="underdog" data-bet-market="${esc(l.entry_id)}">
         <td>${dayStr(l.scheduled_ts)}</td><td class="wrap">${esc(l.label)} <span class="muted">· ${esc(l.sport)}</span></td>
         <td class="num">${dash(l.actual)}</td>

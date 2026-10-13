@@ -226,38 +226,58 @@ def leg_summary(rows: list[dict]) -> dict:
     }
 
 
+def leg_payout_odds(mult: float | None, decs: list) -> list:
+    """Split a slip's payout into per-leg decimal odds - Michael (2026-10-13):
+    "seperate the two slip and each slip is 50% or sqrt of x3.5 with odds".
+    The legs' odds must multiply back to the slip multiplier, and are split in
+    proportion to each leg's own Underdog odds: o_i = dec_i * (M / prod dec)^(1/n).
+    Two equal legs at 3.5x -> sqrt(3.5) = 1.871 each (-115, 53.5%); a 2.3 +
+    13.9 slip at 34.54x -> ~2.39 + ~14.45. A leg with no odds counts as equal."""
+    n = len(decs)
+    if not mult or not n:
+        return [None] * n
+    known = [d for d in decs if d]
+    if len(known) < n:  # missing odds on a leg: split the payout evenly
+        return [mult ** (1 / n)] * n
+    k = (mult / _prod(decs)) ** (1 / n)
+    return [d * k for d in decs]
+
+
 def combine(rows: list[dict]) -> None:
-    """Per leg, ONE CLV figure: the Kalshi market's (sharp, external) when it
-    exists, else Underdog's own line movement (bot/underdog_lines.py). Per
-    slip: fair value at the pick and at the close, each = effective
-    multiplier x chance every leg hits - 1, when every leg has a close."""
+    """Per leg, ONE CLV figure. Your price for a leg = 1 / its share of the
+    payout (leg_payout_odds); the kickoff line = the Kalshi market's fair
+    price when Kalshi lists that prop (sharp, external), else Underdog's own
+    margin-free price in the last board snapshot before the start
+    (bot/underdog_lines.py). leg CLV = kickoff chance - your chance."""
     for r in rows:
         if r.get("venue") != "underdog":
             continue
         mult = r.get("eff_multiplier") or r.get("multiplier")
-        picks, closes = [], []
-        for leg in r.get("legs") or []:
-            if leg.get("leg_clv") is not None:          # Kalshi market vs Underdog's pick price
-                leg["clv"], leg["clv_source"] = leg["leg_clv"], "kalshi"
-                leg["p_close_best"] = leg["market_p"]
-                leg["p_pick_best"] = leg["ud_p"]
-            elif leg.get("ud_clv") is not None and leg.get("close_final"):   # Underdog's own close
-                leg["clv"], leg["clv_source"] = leg["ud_clv"], "underdog"
-                leg["p_close_best"] = leg["p_close"]
-                leg["p_pick_best"] = leg["p_pick"]
+        legs = r.get("legs") or []
+        odds = leg_payout_odds(mult, [leg.get("decimal_price") for leg in legs])
+        closes = []
+        for leg, o in zip(legs, odds):
+            leg["payout_odds"] = o
+            leg["p_your"] = 1 / o if o else None
+            leg["p_pick_best"] = leg["p_your"]
+            if leg.get("market_p") is not None:              # Kalshi player-prop market
+                leg["p_close_best"], leg["clv_source"] = leg["market_p"], "kalshi"
+            elif leg.get("p_close") is not None and leg.get("close_final"):   # Underdog's own kickoff line
+                leg["p_close_best"], leg["clv_source"] = leg["p_close"], "underdog"
             else:
-                leg["clv"] = leg["clv_source"] = leg["p_close_best"] = None
-                leg["p_pick_best"] = leg.get("ud_p")
-            # Game not started yet: how the line has moved SO FAR (not a close).
-            leg["clv_so_far"] = leg.get("ud_clv") if leg.get("ud_clv") is not None and not leg.get("close_final") else None
-            picks.append(leg["p_pick_best"])
+                leg["p_close_best"] = leg["clv_source"] = None
+            leg["clv"] = (leg["p_close_best"] - leg["p_your"]
+                          if leg["p_close_best"] is not None and leg["p_your"] is not None else None)
+            # Game not started yet: where the line stands SO FAR (not final).
+            leg["clv_so_far"] = (leg["p_close"] - leg["p_your"]
+                                 if leg.get("p_close") is not None and not leg.get("close_final")
+                                 and leg["p_your"] is not None else None)
             closes.append(leg["p_close_best"])
         have_close = bool(closes) and all(p is not None for p in closes)
-        have_pick = bool(picks) and all(p is not None for p in picks)
         r["ev_at_close"] = mult * _prod(closes) - 1 if mult and have_close else None
-        r["ev_at_pick"] = mult * _prod(picks) - 1 if mult and have_pick else None
-        r["slip_clv"] = (r["ev_at_close"] - r["ev_at_pick"]) if r["ev_at_close"] is not None and r["ev_at_pick"] is not None else None
-        r["legs_with_clv"] = sum((leg.get("clv") is not None) for leg in r.get("legs") or [])
+        r["ev_at_pick"] = 0.0 if mult and legs else None   # by construction the payout IS your price
+        r["slip_clv"] = r["ev_at_close"]
+        r["legs_with_clv"] = sum((leg.get("clv") is not None) for leg in legs)
 
 
 def clv_report(rows: list[dict]) -> dict:
