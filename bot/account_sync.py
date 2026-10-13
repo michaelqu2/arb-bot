@@ -1,0 +1,745 @@
+"""
+Account bet tracker - syncs EVERY real trade on the Kalshi and Polymarket US
+accounts (bot and hand-placed alike) and analyzes them, Pikkit-style.
+Added 2026-10-13 (Michael: "continue from the bet analysis thing. sync more
+bet and have more features").
+
+Why this exists next to bot/ev_bet_analysis.py: that tool only grades bets
+the +EV bot itself logged in ev_fills, and the +EV bot has been idle since
+the SportsGameOdds key went inactive. Meanwhile the money actually moving is
+arb/lead-lag trades (logged on the AWS server, not here) and Michael's own
+app trades (logged nowhere). The exchanges themselves keep the full record,
+so this reads it straight from them:
+
+    python -m bot.account_sync                 # sync, then print the report
+    python -m bot.account_sync --no-sync       # report from what's stored
+    python -m bot.account_sync --days 30 --origin manual
+
+How the accounting works - every rule below was checked against the
+exchanges' own records on 2026-10-13 before being trusted:
+
+  Kalshi. Every fill is an ACQUISITION: `book_side == "bid"` buys YES at
+  yes_price, `"ask"` buys NO at no_price - including fills Kalshi labels
+  "sell" (selling YES is recorded as buying NO). Holding one YES and one NO
+  of the same market is a pair Kalshi pays out at $1 immediately. With that
+  reading, the YES/NO counts and total cost rebuilt from fills matched
+  Kalshi's own settlement records on all 616 settled markets (0 mismatches);
+  the naive "action/side" reading mismatched 74. Settlement `revenue` (cents)
+  is the payout for whatever unpaired contracts were still held.
+
+  Polymarket US. My half of each trade is aggressorExecution when
+  trade.isAggressor, else passiveExecution. trade.price is ALWAYS in long
+  terms, so a short contract costs 1 - price; commission is the execution's
+  commissionNotionalCollected (negative = a maker rebate). That reproduced
+  Polymarket's own recorded cost basis on 436 of 437 resolved positions and
+  exactly the 6 positions the API reported open. At a resolution, `side` is
+  the WINNING side and beforePosition.cashValue is the payout (0 for a loss,
+  shares x $1 for a win, a fair-value amount for a neutral/void result) -
+  consistent on all 455 resolutions. Polymarket's own "realized" field is
+  NOT used: it reads 0 on plenty of winners.
+
+  Who placed it. Polymarket tags each order MANUAL_ORDER_INDICATOR_MANUAL
+  (app) vs _AUTOMATIC (API = this bot). Kalshi doesn't, but this bot always
+  sets a uuid client_order_id ("mk-" prefix for maker orders) and the app
+  sends none; fills whose order isn't findable fall back to "fractional
+  count = manual" (the bot only ever trades whole contracts).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import re
+import statistics
+import time
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+from . import config, db, kalshi_auth
+
+log = logging.getLogger("arb_bot.account_sync")
+
+KALSHI = "kalshi"
+POLY = "polymarket_us"
+
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+# Kalshi re-fetches this far behind the newest fill already stored, so a
+# late-arriving fill can never be skipped.
+_KALSHI_OVERLAP_S = 2 * 86400
+# Polymarket's Cloudflare rejected limit=500 outright (2026-10-13); 100 works.
+_PM_PAGE = 100
+
+
+def _iso_ts(s: str | None) -> float | None:
+    """Parse an exchange ISO-8601 time (Polymarket uses nanoseconds, which
+    datetime.fromisoformat can't take) to epoch seconds."""
+    if not s:
+        return None
+    m = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$", s)
+    if not m:
+        return None
+    base, frac, tz = m.groups()
+    dt = datetime.fromisoformat(base).replace(tzinfo=timezone.utc)
+    if tz and tz != "Z":
+        sign = 1 if tz[0] == "+" else -1
+        hh, mm = int(tz[1:3]), int(tz[4:6])
+        dt -= sign * timedelta(hours=hh, minutes=mm)
+    return dt.timestamp() + (float("0." + frac) if frac else 0.0)
+
+
+def _num(x) -> float:
+    """Polymarket amounts are {"value": "1.23"} or plain strings/numbers."""
+    if isinstance(x, dict):
+        x = x.get("value")
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+# --- classification ---------------------------------------------------------
+
+_KALSHI_LEAGUES = [  # checked in order - longest/most specific first
+    ("NCAAF", "CFB"), ("WNBA", "WNBA"), ("NBA", "NBA"), ("NFL", "NFL"),
+    ("MLB", "MLB"), ("NHL", "NHL"), ("ATPCHALLENGER", "Tennis"), ("ATP", "Tennis"),
+    ("WTACHALLENGER", "Tennis"), ("WTA", "Tennis"), ("UFC", "UFC"),
+    ("KBO", "KBO"), ("NPB", "NPB"), ("LALIGA", "Soccer"), ("UCL", "Soccer"),
+    ("UEL", "Soccer"), ("MLS", "Soccer"), ("LEAGUESCUP", "Soccer"), ("EPL", "Soccer"),
+    ("LIGAMX", "Soccer"), ("SERIEA", "Soccer"), ("BUNDESLIGA", "Soccer"), ("LIGUE1", "Soccer"),
+]
+_PM_LEAGUES = {
+    "nfl": "NFL", "cfb": "CFB", "mlb": "MLB", "nba": "NBA", "wnba": "WNBA",
+    "nhl": "NHL", "atp": "Tennis", "wta": "Tennis", "ufc": "UFC",
+    "fwc": "Soccer", "epl": "Soccer", "lal": "Soccer", "ucl": "Soccer",
+    "sea": "Soccer", "mls": "Soccer", "kbo": "KBO", "npb": "NPB",
+}
+_PM_TYPES = {"aec": "moneyline", "atc": "moneyline", "asc": "spread", "tsc": "total",
+             "astatc": "player prop", "aadc": "game prop", "tec": "futures"}
+_WINNER_WORDS = ("GAME", "MATCH", "SETWINNER")
+_GAME_PROP_WORDS = ("EXTRAS", "RFI", "BTTS", "DISTANCE", "ROUNDS", "OT", "CORNERS", "TEAMSACK")
+
+
+def classify(venue: str, market: str) -> tuple[str, str]:
+    """(sport, bet type) for a Kalshi ticker or Polymarket slug."""
+    if venue == KALSHI:
+        series = market.split("-")[0]
+        series = series[2:] if series.startswith("KX") else series
+        for prefix, sport in _KALSHI_LEAGUES:
+            if series.startswith(prefix):
+                rest = series[len(prefix):]
+                break
+        else:
+            return "Other", "other"
+        if "SPREAD" in rest:
+            kind = "spread"
+        elif "TEAMTOTAL" in rest:
+            kind = "team total"
+        elif "TOTAL" in rest:
+            kind = "total"
+        elif rest == "" or any(w in rest for w in _WINNER_WORDS) \
+                or re.fullmatch(r"(F5|[1-4]Q|[12]H)", rest):
+            kind = "moneyline"
+        elif any(w in rest for w in _GAME_PROP_WORDS):
+            kind = "game prop"
+        else:
+            kind = "player prop"
+        return sport, kind
+    parts = market.split("-")
+    kind = _PM_TYPES.get(parts[0], "other")
+    league = parts[1] if len(parts) > 1 else ""
+    if league == "f" and len(parts) > 2:  # tec-f-wc-...: futures on a competition
+        league = {"wc": "fwc"}.get(parts[2], parts[2])
+    return _PM_LEAGUES.get(league, "Other"), kind
+
+
+# --- Kalshi -----------------------------------------------------------------
+
+def _kalshi_get(path: str, params: dict) -> dict:
+    full = "/trade-api/v2" + path
+    r = requests.get(config.KALSHI_API_BASE + path, params=params, timeout=30,
+                     headers=kalshi_auth.auth_headers("GET", full))
+    r.raise_for_status()
+    return r.json()
+
+
+def _kalshi_all(path: str, key: str, limit: int, **params) -> list[dict]:
+    out, cursor = [], None
+    while True:
+        q = dict(params, limit=limit)
+        if cursor:
+            q["cursor"] = cursor
+        page = _kalshi_get(path, q)
+        rows = page.get(key) or []
+        out += rows
+        cursor = page.get("cursor")
+        if not cursor or not rows:
+            return out
+
+
+def kalshi_origin(fill: dict, client_ids: dict) -> str:
+    """'bot' / 'manual' / 'unknown' - see the module docstring."""
+    cid = client_ids.get(fill.get("order_id"))
+    if cid is not None:
+        if cid.startswith("mk-") or _UUID_RE.match(cid):
+            return "bot"
+        return "manual" if cid == "" else "unknown"
+    qty = float(fill.get("count_fp") or fill.get("count") or 0)
+    return "manual" if abs(qty - round(qty)) > 1e-9 else "unknown"
+
+
+def normalize_kalshi_fill(f: dict, client_ids: dict, titles: dict) -> dict:
+    qty = float(f.get("count_fp") or f.get("count") or 0)
+    yes = f.get("book_side", "bid") == "bid"
+    price = float(f["yes_price_dollars"] if yes else f["no_price_dollars"])
+    ticker = f.get("ticker") or f["market_ticker"]
+    return {
+        "venue": KALSHI, "fill_id": f["fill_id"],
+        "ts": _iso_ts(f.get("created_time")) or float(f.get("ts") or 0),
+        "market": ticker, "event": ticker.rsplit("-", 1)[0],
+        "title": titles.get(ticker), "contract": "yes" if yes else "no",
+        "action": "buy", "qty": qty, "price": price,
+        "fee": float(f.get("fee_cost") or 0), "origin": kalshi_origin(f, client_ids),
+        "order_id": f.get("order_id"),
+    }
+
+
+def normalize_kalshi_settlement(s: dict) -> dict:
+    return {"venue": KALSHI, "market": s["ticker"], "ts": _iso_ts(s.get("settled_time")) or 0,
+            "result": s.get("market_result"), "payout": (s.get("revenue") or 0) / 100.0}
+
+
+def _kalshi_titles(tickers: list[str]) -> dict:
+    """Human-readable YES outcome per ticker (e.g. "Buffalo wins by over 3.5
+    points"), 100 tickers per request. Best effort - a missing title just
+    shows the ticker."""
+    titles = {}
+    for i in range(0, len(tickers), 100):
+        chunk = tickers[i:i + 100]
+        try:
+            page = _kalshi_get("/markets", {"tickers": ",".join(chunk), "limit": 100})
+        except Exception as e:  # noqa: BLE001
+            log.warning("Kalshi titles lookup failed: %s", e)
+            continue
+        for m in page.get("markets") or []:
+            titles[m["ticker"]] = m.get("yes_sub_title") or m.get("title") or m["ticker"]
+    return titles
+
+
+def sync_kalshi() -> dict:
+    stored = db.list_acct_fills()
+    have = [f for f in stored if f["venue"] == KALSHI]
+    since = max((f["ts"] for f in have), default=0) - _KALSHI_OVERLAP_S
+    params = {"min_ts": int(since)} if have else {}
+    raw_fills = _kalshi_all("/portfolio/fills", "fills", 1000, **params)
+    orders = _kalshi_all("/portfolio/orders", "orders", 200, **params)
+    if not have:  # first sync: orders older than Kalshi's cutoff live here
+        try:
+            orders += _kalshi_all("/historical/orders", "orders", 200)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Kalshi historical orders unavailable: %s", e)
+    client_ids = {o["order_id"]: o.get("client_order_id") or "" for o in orders}
+    known_titles = {f["market"]: f["title"] for f in have if f["title"]}
+    need = sorted({(f.get("ticker") or f["market_ticker"]) for f in raw_fills} - set(known_titles))
+    titles = {**known_titles, **_kalshi_titles(need)}
+    fills = [normalize_kalshi_fill(f, client_ids, titles) for f in raw_fills]
+    # A fill seen before keeps its origin if this pass can't see its order.
+    prev = {f["fill_id"]: f["origin"] for f in have}
+    for f in fills:
+        if f["origin"] == "unknown" and prev.get(f["fill_id"], "unknown") != "unknown":
+            f["origin"] = prev[f["fill_id"]]
+    settlements = [normalize_kalshi_settlement(s)
+                   for s in _kalshi_all("/portfolio/settlements", "settlements", 1000)]
+    balance = None
+    try:
+        balance = float(_kalshi_get("/portfolio/balance", {}).get("balance_dollars"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Kalshi balance unavailable: %s", e)
+    db.upsert_acct_rows(fills=fills, settlements=settlements)
+    db.record_acct_sync(KALSHI, balance)
+    return {"fills": len(fills), "settlements": len(settlements), "balance": balance}
+
+
+# --- Polymarket US ----------------------------------------------------------
+
+_CASH_KINDS = {
+    "ACTIVITY_TYPE_ACCOUNT_DEPOSIT": "deposit",
+    "ACTIVITY_TYPE_ACCOUNT_ADVANCED_DEPOSIT": "deposit",
+    "ACTIVITY_TYPE_ACCOUNT_WITHDRAWAL": "withdrawal",
+    "ACTIVITY_TYPE_REFERRAL_BONUS": "bonus",
+    "ACTIVITY_TYPE_TRANSFER": "transfer",
+}
+
+
+def normalize_pm_activity(a: dict) -> tuple[str, dict] | None:
+    """('fill'|'settlement'|'cash', row) for one Polymarket activity, or None."""
+    kind = a.get("type")
+    if kind == "ACTIVITY_TYPE_TRADE":
+        t = a["trade"]
+        me = t.get("aggressorExecution") if t.get("isAggressor") else t.get("passiveExecution")
+        if not me:
+            return None
+        o = me.get("order") or {}
+        intent = o.get("intent") or ""
+        if "LONG" in intent:
+            contract = "long"
+        elif "SHORT" in intent:
+            contract = "short"
+        else:
+            return None
+        action = "buy" if intent.startswith("ORDER_INTENT_BUY") else "sell"
+        long_px = _num(t.get("price"))
+        md = o.get("marketMetadata") or {}
+        title = md.get("outcome") or ""
+        if md.get("title"):
+            title = f"{title} ({md['title']})" if title else md["title"]
+        indicator = o.get("manualOrderIndicator") or ""
+        origin = ("manual" if indicator.endswith("_MANUAL")
+                  else "bot" if indicator.endswith("_AUTOMATIC") else "unknown")
+        return "fill", {
+            "venue": POLY, "fill_id": me.get("id") or t["id"],
+            "ts": _iso_ts(me.get("transactTime") or t.get("createTime")) or 0,
+            "market": t["marketSlug"], "event": md.get("eventSlug"), "title": title or None,
+            "contract": contract, "action": action, "qty": _num(me.get("lastShares")),
+            "price": long_px if contract == "long" else 1.0 - long_px,
+            "fee": _num(me.get("commissionNotionalCollected")), "origin": origin,
+            "order_id": o.get("id"),
+        }
+    if kind == "ACTIVITY_TYPE_POSITION_RESOLUTION":
+        r = a["positionResolution"]
+        b = r.get("beforePosition") or {}
+        side = (r.get("side") or "").replace("POSITION_RESOLUTION_SIDE_", "").lower() or None
+        return "settlement", {
+            "venue": POLY, "market": r["marketSlug"], "ts": _iso_ts(r.get("updateTime")) or 0,
+            "result": side, "payout": _num(b.get("cashValue")),
+        }
+    if kind in _CASH_KINDS:
+        x = a.get("accountBalanceChange") or {}
+        return "cash", {
+            "venue": POLY, "txn_id": x.get("transactionId"),
+            "ts": _iso_ts(x.get("createTime") or x.get("updateTime")) or 0,
+            "kind": _CASH_KINDS[kind], "amount": _num(x.get("amount")),
+            "status": (x.get("status") or "").replace("ACCOUNT_BALANCE_CHANGE_STATUS_", "").lower(),
+        }
+    return None
+
+
+def sync_polymarket(client=None) -> dict:
+    """Pages newest-first and stops at the first page with nothing new, so
+    routine re-syncs cost one or two requests."""
+    if client is None:
+        from . import executor
+        client = executor._polymarket_client()
+    known_fills = db.known_acct_fill_ids(POLY)
+    known_settled = {s["market"] for s in db.list_acct_settlements() if s["venue"] == POLY}
+    known_cash = {c["txn_id"] for c in db.list_acct_cash() if c["venue"] == POLY}
+    fills, settlements, cash = [], [], []
+    cursor, pages = None, 0
+    while True:
+        q = {"limit": _PM_PAGE}
+        if cursor:
+            q["cursor"] = cursor
+        resp = client.portfolio.activities(q)
+        pages += 1
+        new_on_page = 0
+        for a in resp.get("activities") or []:
+            got = normalize_pm_activity(a)
+            if got is None:
+                continue
+            kind, row = got
+            if kind == "fill":
+                new_on_page += row["fill_id"] not in known_fills
+                fills.append(row)
+            elif kind == "settlement":
+                new_on_page += row["market"] not in known_settled
+                settlements.append(row)
+            else:
+                # pending deposits change status later - always re-store
+                new_on_page += row["txn_id"] not in known_cash or row["status"] != "completed"
+                cash.append(row)
+        cursor = resp.get("nextCursor")
+        if resp.get("eof") or not cursor or not resp.get("activities") or new_on_page == 0:
+            break
+        time.sleep(0.3)
+    balance = None
+    try:
+        bals = client.account.balances().get("balances") or []
+        balance = float(bals[0]["currentBalance"]) if bals else None
+    except Exception as e:  # noqa: BLE001
+        log.warning("Polymarket balance unavailable: %s", e)
+    db.upsert_acct_rows(fills=fills, settlements=settlements, cash=cash)
+    db.record_acct_sync(POLY, balance)
+    return {"fills": len(fills), "settlements": len(settlements), "cash": len(cash),
+            "pages": pages, "balance": balance}
+
+
+def sync_all() -> dict:
+    """Sync both venues; one failing never stops the other."""
+    db.init_db()
+    out = {}
+    for venue, fn in ((KALSHI, sync_kalshi), (POLY, sync_polymarket)):
+        try:
+            out[venue] = fn()
+        except Exception as e:  # noqa: BLE001
+            log.exception("%s sync failed", venue)
+            msg = str(e)
+            if "Access denied" in msg or "<html" in msg.lower():
+                msg = "blocked by the exchange's Cloudflare (try again later)"
+            out[venue] = {"error": msg[:300]}
+    return out
+
+
+# --- ledger -----------------------------------------------------------------
+
+_EPS = 1e-6
+
+
+def build_ledger(fills: list[dict], settlements: list[dict]) -> list[dict]:
+    """One row per (venue, market): what was bought/sold, what it paid out,
+    and the P&L. Pure - takes the stored rows, returns plain dicts."""
+    by_market = defaultdict(list)
+    for f in fills:
+        by_market[(f["venue"], f["market"])].append(f)
+    settled = {(s["venue"], s["market"]): s for s in settlements}
+    rows = []
+    for (venue, market), fs in by_market.items():
+        fs.sort(key=lambda f: f["ts"])
+        side_a, side_b = ("yes", "no") if venue == KALSHI else ("long", "short")
+        held = {side_a: 0.0, side_b: 0.0}
+        bought_qty = {side_a: 0.0, side_b: 0.0}
+        bought_cost = {side_a: 0.0, side_b: 0.0}
+        cost = proceeds = fees = 0.0
+        for f in fs:
+            amt = f["qty"] * f["price"]
+            if f["action"] == "buy":
+                held[f["contract"]] += f["qty"]
+                bought_qty[f["contract"]] += f["qty"]
+                bought_cost[f["contract"]] += amt
+                cost += amt
+            else:
+                held[f["contract"]] -= f["qty"]
+                proceeds += amt
+            fees += f["fee"]
+        if venue == KALSHI:
+            # a YES+NO pair is paid out at $1 right away
+            pairs = min(held["yes"], held["no"])
+            proceeds += pairs
+            held = {k: v - pairs for k, v in held.items()}
+        s = settled.get((venue, market))
+        payout = s["payout"] if s else 0.0
+        exposure = held[side_a] - held[side_b]
+        if s:
+            status = "settled"
+        elif abs(held[side_a]) < _EPS and abs(held[side_b]) < _EPS:
+            status = "closed"
+        else:
+            status = "open"
+        pnl = proceeds + payout - cost - fees
+        sides_bought = [k for k in (side_a, side_b) if bought_qty[k] > _EPS]
+        main = max((side_a, side_b), key=lambda k: bought_cost[k])
+        single = len(sides_bought) == 1 and not any(f["action"] == "sell" for f in fs)
+        origins = {f["origin"] for f in fs}
+        sport, kind = classify(venue, market)
+        title = next((f["title"] for f in fs if f.get("title")), None) or market
+        label = title if main == side_a else f"NOT {title}"
+        rows.append({
+            "venue": venue, "market": market, "event": fs[0].get("event"),
+            "label": label, "sport": sport, "type": kind,
+            "origin": origins.pop() if len(origins) == 1 else "mixed",
+            "status": status, "first_ts": fs[0]["ts"],
+            "close_ts": s["ts"] if s else (fs[-1]["ts"] if status == "closed" else None),
+            "n_fills": len(fs), "side": main,
+            "qty": bought_qty[main], "avg_price": (bought_cost[main] / bought_qty[main]
+                                                   if bought_qty[main] > _EPS else None),
+            "single_side": single, "cost": cost, "proceeds": proceeds, "payout": payout,
+            "fees": fees, "pnl": pnl if status != "open" else None,
+            "open_qty": abs(exposure) if status == "open" else 0.0,
+            "at_risk": max(cost + fees - proceeds, 0.0) if status == "open" else 0.0,
+            "result": (None if status == "open" else
+                       "win" if pnl > 0.005 else "loss" if pnl < -0.005 else "push"),
+        })
+    rows.sort(key=lambda r: r["close_ts"] or r["first_ts"])
+    return rows
+
+
+# --- analysis ---------------------------------------------------------------
+
+def summarize(rows: list[dict]) -> dict:
+    """Totals for a set of FINISHED (settled/closed) bets."""
+    done = [r for r in rows if r["status"] != "open"]
+    wins = sum(r["result"] == "win" for r in done)
+    losses = sum(r["result"] == "loss" for r in done)
+    staked = sum(r["cost"] for r in done)
+    pnl = sum(r["pnl"] for r in done)
+    return {
+        "bets": len(done), "wins": wins, "losses": losses,
+        "pushes": len(done) - wins - losses,
+        "win_rate": wins / (wins + losses) if wins + losses else None,
+        "staked": staked, "pnl": pnl, "roi": pnl / staked if staked > _EPS else None,
+        "fees": sum(r["fees"] for r in done),
+        "avg_pnl": pnl / len(done) if done else None,
+    }
+
+
+def group_by(rows: list[dict], key) -> list[dict]:
+    groups = defaultdict(list)
+    for r in rows:
+        groups[key(r)].append(r)
+    out = [{"group": g, **summarize(rs)} for g, rs in groups.items()]
+    out = [o for o in out if o["bets"]]
+    out.sort(key=lambda o: o["pnl"], reverse=True)
+    return out
+
+
+_PRICE_BUCKETS = [(0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.01)]
+
+
+def price_buckets(rows: list[dict]) -> list[dict]:
+    """Implied odds vs. reality for straight bets (one side bought, held to
+    settlement): the average price you paid IS the market's implied win
+    chance - winning more often than that is where profit comes from."""
+    out = []
+    for lo, hi in _PRICE_BUCKETS:
+        rs = [r for r in rows if r["status"] == "settled" and r["single_side"]
+              and r["avg_price"] is not None and lo <= r["avg_price"] < hi]
+        if not rs:
+            continue
+        wins = sum(r["payout"] > _EPS for r in rs)
+        weight = sum(r["qty"] for r in rs)
+        out.append({
+            "bucket": f"{lo:.0%}-{min(hi, 1):.0%}", "bets": len(rs),
+            "implied": sum(r["avg_price"] * r["qty"] for r in rs) / weight if weight else None,
+            "actual": wins / len(rs),
+            "pnl": sum(r["pnl"] for r in rs),
+            "roi": (sum(r["pnl"] for r in rs) / sum(r["cost"] for r in rs)
+                    if sum(r["cost"] for r in rs) > _EPS else None),
+        })
+    return out
+
+
+def _local_day(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+
+def daily(rows: list[dict]) -> list[dict]:
+    """Realized P&L per local calendar day (by settle/close time), with a
+    running total - the Pikkit calendar."""
+    by_day = defaultdict(list)
+    for r in rows:
+        if r["status"] != "open" and r["close_ts"]:
+            by_day[_local_day(r["close_ts"])].append(r)
+    out, cum = [], 0.0
+    for day in sorted(by_day):
+        s = summarize(by_day[day])
+        cum += s["pnl"]
+        out.append({"date": day, **s, "cumulative": cum})
+    return out
+
+
+def streaks(rows: list[dict]) -> dict:
+    seq = [r["result"] for r in sorted((r for r in rows if r["status"] != "open"),
+                                        key=lambda r: r["close_ts"] or 0)
+           if r["result"] in ("win", "loss")]
+    best = {"win": 0, "loss": 0}
+    run_kind, run = None, 0
+    for x in seq:
+        run = run + 1 if x == run_kind else 1
+        run_kind = x
+        best[x] = max(best[x], run)
+    return {"longest_win": best["win"], "longest_loss": best["loss"],
+            "current": (f"{run} {'win' if run_kind == 'win' else 'loss'}"
+                        f"{'' if run == 1 else 's' if run_kind == 'win' else 'es'}"
+                        if run_kind else None)}
+
+
+def max_drawdown(day_rows: list[dict]) -> float:
+    peak = dd = 0.0
+    for d in day_rows:
+        peak = max(peak, d["cumulative"])
+        dd = min(dd, d["cumulative"] - peak)
+    return dd
+
+
+def cash_summary(cash: list[dict]) -> dict:
+    done = [c for c in cash if c["status"] == "completed"]
+    tot = Counter()
+    for c in done:
+        tot[c["kind"]] += c["amount"]
+    return {"deposits": tot["deposit"], "withdrawals": tot["withdrawal"],
+            "bonuses": tot["bonus"], "transfers": tot["transfer"],
+            "net_in": tot["deposit"] - tot["withdrawal"] + tot["bonus"] + tot["transfer"]}
+
+
+def reconcile_polymarket(rows: list[dict], cash: list[dict], reported: float | None) -> dict | None:
+    """Sanity check: money in + every trade's cash flow should land near the
+    balance Polymarket reports. A gap means something isn't visible in the
+    activity feed (margin/bonus bookkeeping, pre-history) - shown, not hidden."""
+    if reported is None:
+        return None
+    pm = [r for r in rows if r["venue"] == POLY]
+    trading = sum(r["proceeds"] + r["payout"] - r["cost"] - r["fees"] for r in pm)
+    implied = cash_summary([c for c in cash if c["venue"] == POLY])["net_in"] + trading
+    return {"implied": implied, "reported": reported, "gap": reported - implied}
+
+
+def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = None,
+                venue: str | None = None, sport: str | None = None) -> list[dict]:
+    cutoff = time.time() - days * 86400 if days else None
+    out = []
+    for r in rows:
+        if origin and r["origin"] != origin:
+            continue
+        if venue and r["venue"] != venue:
+            continue
+        if sport and r["sport"].lower() != sport.lower():
+            continue
+        if cutoff and (r["close_ts"] or r["first_ts"]) < cutoff:
+            continue
+        out.append(r)
+    return out
+
+
+def api_data(days: int | None = None, origin: str | None = None,
+             venue: str | None = None, sport: str | None = None) -> dict:
+    """Everything the dashboard's accounts page and the CLI report show."""
+    all_rows = build_ledger(db.list_acct_fills(), db.list_acct_settlements())
+    rows = filter_rows(all_rows, days, origin, venue, sport)
+    done = [r for r in rows if r["status"] != "open"]
+    day_rows = daily(rows)
+    cash = db.list_acct_cash()
+    state = {s["venue"]: s for s in db.list_acct_sync_state()}
+    pm_bal = (state.get(POLY) or {}).get("balance")
+    open_rows = sorted((r for r in all_rows if r["status"] == "open"),
+                       key=lambda r: r["at_risk"], reverse=True)
+    finished = sorted(done, key=lambda r: r["pnl"])
+    return {
+        "generated_ts": time.time(),
+        "filters": {"days": days, "origin": origin, "venue": venue, "sport": sport},
+        "sync": state,
+        "summary": summarize(rows),
+        "by_venue": group_by(rows, lambda r: r["venue"]),
+        "by_origin": group_by(rows, lambda r: r["origin"]),
+        "by_sport": group_by(rows, lambda r: r["sport"]),
+        "by_type": group_by(rows, lambda r: r["type"]),
+        "price_buckets": price_buckets(rows),
+        "daily": day_rows,
+        "streaks": streaks(rows),
+        "max_drawdown": max_drawdown(day_rows),
+        "best_day": max(day_rows, key=lambda d: d["pnl"], default=None),
+        "worst_day": min(day_rows, key=lambda d: d["pnl"], default=None),
+        "biggest_wins": finished[::-1][:8],
+        "biggest_losses": finished[:8],
+        "recent": sorted(done, key=lambda r: r["close_ts"] or 0, reverse=True)[:40],
+        "open": open_rows,
+        "open_at_risk": sum(r["at_risk"] for r in open_rows),
+        "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
+        "reconcile_polymarket": reconcile_polymarket(all_rows, cash, pm_bal),
+        "sports": sorted({r["sport"] for r in all_rows}),
+    }
+
+
+# --- CLI report ---------------------------------------------------------------
+
+def _money(x) -> str:
+    return "      -" if x is None else f"{x:+8.2f}"
+
+
+def _pct(x) -> str:
+    return "   -" if x is None else f"{x:+.1%}" if abs(x) < 10 else f"{x:+.0%}"
+
+
+def _group_table(title: str, groups: list[dict]) -> None:
+    print(f"\n--- {title} ---")
+    for g in groups:
+        wr = "-" if g["win_rate"] is None else f"{g['win_rate']:.0%}"
+        print(f"  {str(g['group']):<14} bets={g['bets']:4d}  W-L={g['wins']}-{g['losses']}"
+              f"  win%={wr:>4}  staked=${g['staked']:9.2f}  P&L=${_money(g['pnl'])}"
+              f"  ROI={_pct(g['roi'])}")
+
+
+def _bet_line(r: dict) -> str:
+    when = _local_day(r["close_ts"] or r["first_ts"])
+    venue = "K" if r["venue"] == KALSHI else "P"
+    return (f"  {when} {venue} {r['origin']:<6} {r['sport']:<6} ${_money(r['pnl'])}  "
+            f"{r['label'][:70]}")
+
+
+def print_report(data: dict) -> None:
+    s = data["summary"]
+    f = data["filters"]
+    scope = ", ".join(f"{k}={v}" for k, v in f.items() if v) or "all time"
+    print(f"=== Account bet tracker ({scope}) ===")
+    for venue, st in (data["sync"] or {}).items():
+        bal = "" if st.get("balance") is None else f"  balance=${st['balance']:.2f}"
+        print(f"  {venue}: last synced {datetime.fromtimestamp(st['last_sync_ts']):%Y-%m-%d %H:%M}{bal}")
+    wr = "-" if s["win_rate"] is None else f"{s['win_rate']:.1%}"
+    print(f"\nFinished bets: {s['bets']}  W-L-P {s['wins']}-{s['losses']}-{s['pushes']}  "
+          f"win%={wr}")
+    print(f"Staked ${s['staked']:.2f}   P&L ${s['pnl']:+.2f}   ROI {_pct(s['roi'])}   "
+          f"fees ${s['fees']:.2f}")
+    st = data["streaks"]
+    print(f"Streaks: longest win {st['longest_win']}, longest loss {st['longest_loss']}, "
+          f"now {st['current']}.  Max drawdown ${data['max_drawdown']:.2f}")
+    if data["best_day"]:
+        print(f"Best day {data['best_day']['date']} ${data['best_day']['pnl']:+.2f}   "
+              f"worst day {data['worst_day']['date']} ${data['worst_day']['pnl']:+.2f}")
+
+    _group_table("By venue", data["by_venue"])
+    _group_table("Who placed it (bot = this codebase, manual = app)", data["by_origin"])
+    _group_table("By sport", data["by_sport"])
+    _group_table("By bet type", data["by_type"])
+
+    print("\n--- Price paid vs. how often it won (straight bets held to settlement) ---")
+    print("  Win more often than the price implies = real edge.")
+    for b in data["price_buckets"]:
+        print(f"  {b['bucket']:>8}  bets={b['bets']:4d}  implied={b['implied']:.0%}  "
+              f"won={b['actual']:.0%}  P&L=${_money(b['pnl'])}  ROI={_pct(b['roi'])}")
+
+    print("\n--- Last 14 days ---")
+    for d in data["daily"][-14:]:
+        print(f"  {d['date']}  bets={d['bets']:3d}  W-L={d['wins']}-{d['losses']}  "
+              f"P&L=${_money(d['pnl'])}  running=${_money(d['cumulative'])}")
+
+    print("\n--- Biggest wins ---")
+    for r in data["biggest_wins"][:5]:
+        print(_bet_line(r))
+    print("\n--- Biggest losses ---")
+    for r in data["biggest_losses"][:5]:
+        print(_bet_line(r))
+
+    print(f"\n--- Open positions ({len(data['open'])}, ${data['open_at_risk']:.2f} at risk) ---")
+    for r in data["open"][:20]:
+        venue = "K" if r["venue"] == KALSHI else "P"
+        print(f"  {venue} {r['origin']:<6} {r['open_qty']:8.2f} @ {r['avg_price'] or 0:.2f}  "
+              f"${r['at_risk']:7.2f} at risk  {r['label'][:70]}")
+
+    c = data["cash"]
+    print(f"\n--- Polymarket US money in/out ---")
+    print(f"  deposits ${c['deposits']:.2f}  withdrawals ${c['withdrawals']:.2f}  "
+          f"bonuses ${c['bonuses']:.2f}  transfers ${c['transfers']:.2f}")
+    rec = data["reconcile_polymarket"]
+    if rec:
+        print(f"  check: money in + trading = ${rec['implied']:.2f}, Polymarket reports "
+              f"${rec['reported']:.2f} (gap ${rec['gap']:+.2f} - activity the feed doesn't show)")
+
+
+def _main() -> None:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--no-sync", action="store_true", help="report from stored data only")
+    p.add_argument("--days", type=int, help="only bets finished in the last N days")
+    p.add_argument("--origin", choices=["bot", "manual", "mixed", "unknown"])
+    p.add_argument("--venue", choices=[KALSHI, POLY])
+    p.add_argument("--sport")
+    args = p.parse_args()
+    db.init_db()
+    if not args.no_sync:
+        print("Syncing account history from Kalshi and Polymarket US...")
+        for venue, res in sync_all().items():
+            print(f"  {venue}: {res}")
+    print_report(api_data(args.days, args.origin, args.venue, args.sport))
+
+
+if __name__ == "__main__":
+    _main()

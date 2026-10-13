@@ -1194,3 +1194,8 @@ EV_RECALIBRATE_INTERVAL_SECONDS = int(
 # in-game collection runs in separate files.
 DB_PATH = os.environ.get("ARB_DB_PATH", "data/arb_bot.db")
 LOG_PATH = "logs/arb_bot.log"
+
+
+# bot/account_sync.py - how often bot/dashboard.py re-syncs the Kalshi and
+# Polymarket US account history in the background (0 = only when asked).
+ACCOUNT_SYNC_INTERVAL_S = float(os.getenv("ACCOUNT_SYNC_INTERVAL_S", "900"))

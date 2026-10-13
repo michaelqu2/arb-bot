@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account Bets</title>
+<style>
+  :root {
+    --bg: #0b0d12; --bg-alt: #12151c; --panel: #171a22; --panel-2: #1c202a;
+    --border: #262b38; --text: #e8eaf0; --muted: #8891a6; --muted-2: #5c6479;
+    --green: #34d399; --red: #f5657a; --accent: #5b9dff; --gold: #f4c15c;
+  }
+  * { box-sizing: border-box; }
+  html, body { background: var(--bg); }
+  body {
+    margin: 0; padding: 28px; color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px; line-height: 1.4;
+    background: radial-gradient(ellipse 1200px 500px at 20% -10%, rgba(91,157,255,0.08), transparent), var(--bg);
+  }
+  h1 { font-size: 21px; margin: 0 0 2px; }
+  h2 { font-size: 13px; margin: 0 0 14px; color: var(--muted); font-weight: 700;
+       text-transform: uppercase; letter-spacing: 0.06em; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .topbar { display: flex; justify-content: space-between; align-items: flex-end;
+            margin-bottom: 18px; flex-wrap: wrap; gap: 12px; }
+  button, select {
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
+  }
+  button.primary { background: linear-gradient(180deg, #6aa8ff, var(--accent)); border: none; color: #fff; font-weight: 600; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  a { color: var(--accent); text-decoration: none; }
+  .filters { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; align-items: center; }
+  .filters label { color: var(--muted); font-size: 12px; }
+  .section { margin-bottom: 22px; }
+  .panel { background: linear-gradient(180deg, var(--panel), var(--bg-alt));
+           border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; overflow-x: auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .card .v { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase;
+       letter-spacing: 0.04em; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 6px 8px; border-bottom: 1px solid rgba(38,43,56,0.6); white-space: nowrap; }
+  td.label { white-space: normal; min-width: 220px; }
+  td.num, th.num { text-align: right; }
+  .pos { color: var(--green); } .neg { color: var(--red); } .muted { color: var(--muted); }
+  .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .pill.bot { color: var(--accent); border-color: rgba(91,157,255,0.4); }
+  .pill.manual { color: var(--gold); border-color: rgba(244,193,92,0.4); }
+  .bar { height: 7px; border-radius: 4px; background: var(--border); position: relative; min-width: 120px; }
+  .bar i { position: absolute; top: 0; height: 7px; border-radius: 4px; }
+  .cal { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 14px); gap: 3px; }
+  .cal div { width: 14px; height: 14px; border-radius: 3px; background: var(--panel-2); }
+  .note { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 16px; font-size: 13px;
+            background: rgba(245,101,122,0.1); color: var(--red); border: 1px solid rgba(245,101,122,0.28); }
+  @media (max-width: 600px) { body { padding: 16px; } .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div>
+    <h1>📒 Account Bets — Kalshi + Polymarket US</h1>
+    <div class="sub" id="syncInfo">loading…</div>
+  </div>
+  <div>
+    <a href="/"><button>← +EV bot analysis</button></a>
+    <button class="primary" id="syncBtn" onclick="syncNow()">Sync now</button>
+  </div>
+</div>
+
+<div id="errors"></div>
+
+<div class="filters">
+  <label>Period <select id="fDays">
+    <option value="">All time</option><option value="7">Last 7 days</option>
+    <option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+  <label>Placed by <select id="fOrigin">
+    <option value="">Everyone</option><option value="manual">Me (app)</option>
+    <option value="bot">Bot</option></select></label>
+  <label>Venue <select id="fVenue">
+    <option value="">Both</option><option value="kalshi">Kalshi</option>
+    <option value="polymarket_us">Polymarket US</option></select></label>
+  <label>Sport <select id="fSport"><option value="">All</option></select></label>
+</div>
+
+<div class="section grid" id="cards"></div>
+
+<div class="section two">
+  <div class="panel"><h2>Running profit</h2><div id="chart"></div></div>
+  <div class="panel"><h2>Daily calendar (last 16 weeks)</h2><div id="cal"></div>
+    <div class="note">Green = winning day, red = losing day; darker = bigger. Hover for the amount.</div></div>
+</div>
+
+<div class="section two">
+  <div class="panel"><h2>Who placed it</h2><div id="byOrigin"></div>
+    <div class="note">Bot arb trades come in pairs (one leg on each venue), so the bot's win % is
+      meaningless — its P&amp;L is what counts.</div></div>
+  <div class="panel"><h2>By venue</h2><div id="byVenue"></div></div>
+</div>
+
+<div class="section two">
+  <div class="panel"><h2>By sport</h2><div id="bySport"></div></div>
+  <div class="panel"><h2>By bet type</h2><div id="byType"></div></div>
+</div>
+
+<div class="section panel">
+  <h2>Price paid vs. how often it won</h2>
+  <div id="buckets"></div>
+  <div class="note">Straight bets held to settlement. The price you pay is the market's implied chance of
+    winning — you only make money in a bucket where the blue (actual) bar beats the grey (implied) one by
+    more than fees.</div>
+</div>
+
+<div class="section panel"><h2>Open positions</h2><div id="open"></div></div>
+
+<div class="section two">
+  <div class="panel"><h2>Biggest wins</h2><div id="wins"></div></div>
+  <div class="panel"><h2>Biggest losses</h2><div id="losses"></div></div>
+</div>
+
+<div class="section panel"><h2>Recent bets</h2><div id="recent"></div></div>
+
+<div class="section panel"><h2>Polymarket US money in / out</h2><div id="cash"></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = (x, d=2) => x == null ? '–' : `<span class="${x > 0.004 ? 'pos' : x < -0.004 ? 'neg' : 'muted'}">${x < 0 ? '−' : x > 0 ? '+' : ''}$${Math.abs(x).toFixed(d)}</span>`;
+const plain = x => x == null ? '–' : `$${x.toFixed(2)}`;
+const pct = (x, sign=true) => x == null ? '–' : `<span class="${!sign ? '' : x > 0 ? 'pos' : x < 0 ? 'neg' : ''}">${sign && x > 0 ? '+' : ''}${(x*100).toFixed(1)}%</span>`;
+const day = ts => ts ? new Date(ts * 1000).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) : '';
+const venueTag = v => v === 'kalshi' ? 'Kalshi' : 'Polymarket';
+const pill = o => `<span class="pill ${o}">${o === 'manual' ? 'me' : esc(o)}</span>`;
+
+function groupTable(rows) {
+  if (!rows.length) return '<div class="muted">No finished bets.</div>';
+  return `<table><tr><th></th><th class="num">Bets</th><th class="num">W-L</th><th class="num">Win %</th>
+    <th class="num">Staked</th><th class="num">P&amp;L</th><th class="num">ROI</th></tr>` +
+    rows.map(g => `<tr><td>${esc(g.group === 'manual' ? 'me (app)' : g.group === 'polymarket_us' ? 'Polymarket US' : g.group === 'kalshi' ? 'Kalshi' : g.group)}</td>
+      <td class="num">${g.bets}</td><td class="num">${g.wins}-${g.losses}</td>
+      <td class="num">${g.win_rate == null ? '–' : (g.win_rate*100).toFixed(0)+'%'}</td>
+      <td class="num">${plain(g.staked)}</td><td class="num">${money(g.pnl)}</td><td class="num">${pct(g.roi)}</td></tr>`).join('') + '</table>';
+}
+
+function betTable(rows, cols='done') {
+  if (!rows.length) return '<div class="muted">None.</div>';
+  if (cols === 'open') {
+    return `<table><tr><th>Since</th><th>Venue</th><th>By</th><th>Bet</th><th class="num">Contracts</th>
+      <th class="num">Avg price</th><th class="num">At risk</th></tr>` + rows.map(r => `<tr>
+      <td>${day(r.first_ts)}</td><td>${venueTag(r.venue)}</td><td>${pill(r.origin)}</td>
+      <td class="label">${esc(r.label)} <span class="muted">· ${esc(r.sport)} ${esc(r.type)}</span></td>
+      <td class="num">${r.open_qty.toFixed(2)}</td><td class="num">${r.avg_price == null ? '–' : r.avg_price.toFixed(2)}</td>
+      <td class="num">${plain(r.at_risk)}</td></tr>`).join('') + '</table>';
+  }
+  return `<table><tr><th>Date</th><th>Venue</th><th>By</th><th>Bet</th><th class="num">Staked</th>
+    <th class="num">Avg price</th><th class="num">P&amp;L</th></tr>` + rows.map(r => `<tr>
+    <td>${day(r.close_ts || r.first_ts)}</td><td>${venueTag(r.venue)}</td><td>${pill(r.origin)}</td>
+    <td class="label">${esc(r.label)} <span class="muted">· ${esc(r.sport)} ${esc(r.type)}</span></td>
+    <td class="num">${plain(r.cost)}</td><td class="num">${r.avg_price == null ? '–' : r.avg_price.toFixed(2)}</td>
+    <td class="num">${money(r.pnl)}</td></tr>`).join('') + '</table>';
+}
+
+function card(k, v, s='') { return `<div class="card"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`; }
+
+function renderChart(daily) {
+  if (daily.length < 2) { $('chart').innerHTML = '<div class="muted">Not enough days yet.</div>'; return; }
+  const W = 640, H = 220, P = 34;
+  const ys = daily.map(d => d.cumulative);
+  const lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), span = (hi - lo) || 1;
+  const x = i => P + i * (W - 2*P) / (daily.length - 1);
+  const y = v => H - P - (v - lo) * (H - 2*P) / span;
+  const path = ys.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const last = ys[ys.length - 1];
+  const col = last >= 0 ? 'var(--green)' : 'var(--red)';
+  const dots = daily.map((d, i) => `<circle cx="${x(i)}" cy="${y(d.cumulative)}" r="6" fill="transparent">
+    <title>${d.date}: day ${d.pnl >= 0 ? '+' : ''}$${d.pnl.toFixed(2)}, running ${d.cumulative >= 0 ? '+' : ''}$${d.cumulative.toFixed(2)}</title></circle>`).join('');
+  $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Running profit">
+    <line x1="${P}" x2="${W-P}" y1="${y(0)}" y2="${y(0)}" stroke="var(--border)" stroke-dasharray="4 4"/>
+    <text x="4" y="${y(hi)+4}" fill="var(--muted)" font-size="11">$${hi.toFixed(0)}</text>
+    <text x="4" y="${y(lo)+4}" fill="var(--muted)" font-size="11">$${lo.toFixed(0)}</text>
+    <text x="${P}" y="${H-8}" fill="var(--muted)" font-size="11">${daily[0].date}</text>
+    <text x="${W-P}" y="${H-8}" fill="var(--muted)" font-size="11" text-anchor="end">${daily[daily.length-1].date}</text>
+    <path d="${path}" fill="none" stroke="${col}" stroke-width="2.2"/>${dots}</svg>`;
+}
+
+function renderCalendar(daily) {
+  const by = Object.fromEntries(daily.map(d => [d.date, d]));
+  const max = Math.max(1, ...daily.map(d => Math.abs(d.pnl)));
+  const today = new Date(); today.setHours(0,0,0,0);
+  const start = new Date(today); start.setDate(start.getDate() - (16*7 - 1) - start.getDay());
+  let cells = '';
+  for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+    const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    const r = by[key];
+    let bg = 'var(--panel-2)', tip = `${key}: no finished bets`;
+    if (r) {
+      const a = 0.25 + 0.75 * Math.min(1, Math.abs(r.pnl) / max);
+      bg = r.pnl >= 0 ? `rgba(52,211,153,${a})` : `rgba(245,101,122,${a})`;
+      tip = `${key}: ${r.pnl >= 0 ? '+' : '−'}$${Math.abs(r.pnl).toFixed(2)} (${r.wins}-${r.losses})`;
+    }
+    cells += `<div style="background:${bg}" title="${tip}"></div>`;
+  }
+  $('cal').innerHTML = `<div class="cal">${cells}</div>`;
+}
+
+function renderBuckets(rows) {
+  if (!rows.length) { $('buckets').innerHTML = '<div class="muted">No settled straight bets.</div>'; return; }
+  $('buckets').innerHTML = `<table><tr><th>Price paid</th><th class="num">Bets</th><th>Implied vs. actual win rate</th>
+    <th class="num">Implied</th><th class="num">Won</th><th class="num">P&amp;L</th><th class="num">ROI</th></tr>` +
+    rows.map(b => `<tr><td>${b.bucket}</td><td class="num">${b.bets}</td>
+      <td><div class="bar"><i style="width:${(b.implied*100).toFixed(0)}%;background:var(--muted-2)"></i></div>
+          <div class="bar" style="margin-top:3px"><i style="width:${(b.actual*100).toFixed(0)}%;background:var(--accent)"></i></div></td>
+      <td class="num">${(b.implied*100).toFixed(0)}%</td><td class="num">${(b.actual*100).toFixed(0)}%</td>
+      <td class="num">${money(b.pnl)}</td><td class="num">${pct(b.roi)}</td></tr>`).join('') + '</table>';
+}
+
+function render(data) {
+  const s = data.summary;
+  const parts = Object.entries(data.sync || {}).map(([v, st]) =>
+    `${venueTag(v)} synced ${new Date(st.last_sync_ts*1000).toLocaleTimeString()}${st.balance != null ? ` · cash $${st.balance.toFixed(2)}` : ''}`);
+  $('syncInfo').textContent = parts.join('  ·  ') || 'never synced — press Sync now';
+  const errs = Object.entries((data.last_sync_result || {}).result || {}).filter(([, r]) => r.error);
+  $('errors').innerHTML = errs.map(([v, r]) => `<div class="banner">${venueTag(v)} sync failed: ${esc(r.error)}</div>`).join('');
+
+  const sel = $('fSport'), cur = sel.value;
+  sel.innerHTML = '<option value="">All</option>' + (data.sports || []).map(x => `<option>${esc(x)}</option>`).join('');
+  sel.value = cur;
+
+  const st = data.streaks || {};
+  $('cards').innerHTML = [
+    card('Profit', money(s.pnl), `${s.bets} finished bets`),
+    card('ROI', pct(s.roi), `on ${plain(s.staked)} staked`),
+    card('Win rate', s.win_rate == null ? '–' : (s.win_rate*100).toFixed(1)+'%', `${s.wins}-${s.losses}-${s.pushes} W-L-P`),
+    card('Avg per bet', money(s.avg_pnl), `fees ${plain(s.fees)}`),
+    card('Open', plain(data.open_at_risk), `${data.open.length} positions at risk`),
+    card('Max drawdown', money(data.max_drawdown), 'from peak'),
+    card('Best day', data.best_day ? money(data.best_day.pnl) : '–', data.best_day ? data.best_day.date : ''),
+    card('Worst day', data.worst_day ? money(data.worst_day.pnl) : '–', data.worst_day ? data.worst_day.date : ''),
+    card('Streak', esc(st.current || '–'), `best ${st.longest_win || 0}W · worst ${st.longest_loss || 0}L`),
+  ].join('');
+
+  renderChart(data.daily); renderCalendar(data.daily);
+  $('byOrigin').innerHTML = groupTable(data.by_origin);
+  $('byVenue').innerHTML = groupTable(data.by_venue);
+  $('bySport').innerHTML = groupTable(data.by_sport);
+  $('byType').innerHTML = groupTable(data.by_type);
+  renderBuckets(data.price_buckets);
+  $('open').innerHTML = betTable(data.open, 'open');
+  $('wins').innerHTML = betTable(data.biggest_wins);
+  $('losses').innerHTML = betTable(data.biggest_losses);
+  $('recent').innerHTML = betTable(data.recent);
+  const c = data.cash, rec = data.reconcile_polymarket;
+  $('cash').innerHTML = `<table><tr><th class="num">Deposits</th><th class="num">Withdrawals</th><th class="num">Bonuses</th>
+    <th class="num">Transfers</th><th class="num">Net in</th></tr><tr><td class="num">${plain(c.deposits)}</td>
+    <td class="num">${plain(c.withdrawals)}</td><td class="num">${plain(c.bonuses)}</td><td class="num">${plain(c.transfers)}</td>
+    <td class="num">${plain(c.net_in)}</td></tr></table>` + (rec ? `<div class="note">Check: money in + every trade = ${plain(rec.implied)};
+    Polymarket reports ${plain(rec.reported)} (gap ${money(rec.gap)} — bookkeeping the activity feed doesn't show, e.g. margin or bonus holds).</div>` : '');
+}
+
+function query() {
+  const p = new URLSearchParams();
+  for (const [k, id] of [['days','fDays'],['origin','fOrigin'],['venue','fVenue'],['sport','fSport']])
+    if ($(id).value) p.set(k, $(id).value);
+  return p.toString();
+}
+
+async function load() {
+  try {
+    const res = await fetch('/api/accounts?' + query());
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    render(data);
+  } catch (e) { $('errors').innerHTML = `<div class="banner">Couldn't load: ${esc(e.message)}</div>`; }
+}
+
+async function syncNow() {
+  const b = $('syncBtn'); b.disabled = true; b.textContent = 'Syncing…';
+  try { await fetch('/api/accounts/sync', {method: 'POST'}); } finally {
+    b.disabled = false; b.textContent = 'Sync now'; load();
+  }
+}
+
+for (const id of ['fDays','fOrigin','fVenue','fSport']) $(id).addEventListener('change', load);
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

@@ -12,7 +12,10 @@ cloud service, no external hosting.
 
     python -m bot.dashboard [--port 8765]
 
-Then open http://127.0.0.1:8765 in a browser. The page auto-refreshes
+Then open http://127.0.0.1:8765 in a browser. /accounts is the whole-
+account bet tracker (bot/account_sync.py - every Kalshi and Polymarket US
+trade, bot or hand-placed), re-synced in the background every
+config.ACCOUNT_SYNC_INTERVAL_S. The page auto-refreshes
 every 15s by re-fetching /api/data; a "Resolve now" button POSTs to
 /api/resolve, which calls ev_bet_analysis.resolve_pending() (the same
 network-dependent resolution step the CLI tool runs) - kept as an
@@ -25,14 +28,45 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
-from . import db, ev_bet_analysis
+from . import account_sync, config, db, ev_bet_analysis
 
 log = logging.getLogger("arb_bot.dashboard")
 
 _STATIC_DIR = Path(__file__).parent / "dashboard_static"
+
+# One account sync at a time - the background loop and the "Sync now"
+# button share this, so they can't hit the exchanges twice at once.
+_SYNC_LOCK = threading.Lock()
+_LAST_SYNC_RESULT: dict = {}
+
+
+def _run_account_sync() -> dict:
+    global _LAST_SYNC_RESULT
+    with _SYNC_LOCK:
+        _LAST_SYNC_RESULT = {"ts": time.time(), "result": account_sync.sync_all()}
+        return _LAST_SYNC_RESULT
+
+
+def _sync_loop(interval_s: float) -> None:
+    while True:
+        try:
+            _run_account_sync()
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("background account sync failed")
+        time.sleep(interval_s)
+
+
+def _account_filters(query: str) -> dict:
+    q = {k: v[0] for k, v in parse_qs(query).items() if v and v[0]}
+    days = q.get("days")
+    return {"days": int(days) if days and days.isdigit() else None,
+            "origin": q.get("origin"), "venue": q.get("venue"), "sport": q.get("sport")}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -48,8 +82,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):  # noqa: N802 - required name by BaseHTTPRequestHandler
-        if self.path in ("/", "/index.html"):
+        url = urlparse(self.path)
+        if url.path in ("/", "/index.html"):
             self._send_file("index.html", "text/html")
+        elif url.path in ("/accounts", "/accounts.html"):
+            self._send_file("accounts.html", "text/html")
+        elif url.path == "/api/accounts":
+            try:
+                data = account_sync.api_data(**_account_filters(url.query))
+                data["last_sync_result"] = _LAST_SYNC_RESULT
+                self._send_json(data)
+            except Exception as e:  # noqa: BLE001
+                log.exception("account api_data() failed")
+                self._send_json({"error": str(e)}, status=500)
         elif self.path == "/api/data":
             try:
                 self._send_json(ev_bet_analysis.api_data())
@@ -60,7 +105,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):  # noqa: N802
-        if self.path == "/api/resolve":
+        if self.path == "/api/accounts/sync":
+            try:
+                self._send_json(_run_account_sync())
+            except Exception as e:  # noqa: BLE001
+                log.exception("account sync failed")
+                self._send_json({"error": str(e)}, status=500)
+        elif self.path == "/api/resolve":
             try:
                 summary = ev_bet_analysis.resolve_pending()
                 self._send_json(summary)
@@ -91,6 +142,11 @@ def main():
     args = parser.parse_args()
 
     db.init_db()  # idempotent - same as every other bot/*.py entry point
+    if config.ACCOUNT_SYNC_INTERVAL_S > 0:
+        threading.Thread(target=_sync_loop, args=(config.ACCOUNT_SYNC_INTERVAL_S,),
+                         daemon=True, name="account-sync").start()
+        print(f"Syncing Kalshi + Polymarket account history every "
+              f"{config.ACCOUNT_SYNC_INTERVAL_S / 60:.0f} min (Accounts page: /accounts)")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), _Handler)
     print(f"Dashboard running at http://127.0.0.1:{args.port} (Ctrl+C to stop)")
     print("Real trading data - stays on this machine, nothing is uploaded anywhere.")

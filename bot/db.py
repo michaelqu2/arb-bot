@@ -1308,6 +1308,64 @@ CREATE TABLE IF NOT EXISTS ev_dynamic_params (
     sample_size INTEGER NOT NULL,
     note TEXT
 );
+
+-- Account history synced straight from the exchanges (added 2026-10-13,
+-- Michael: "sync more bet and have more features") - bot/account_sync.py.
+-- Unlike ev_fills/arb_fills (which only know about orders THIS bot placed),
+-- these mirror every real trade on the Kalshi and Polymarket US accounts,
+-- including ones placed by hand in the apps, so the bet tracker sees the
+-- whole account the way Pikkit does. Re-syncing is idempotent: rows are
+-- keyed by the exchange's own ids and simply overwritten.
+--   acct_fills: one row per fill. `contract` is the contract acquired or
+--     sold - 'yes'/'no' on Kalshi, 'long'/'short' on Polymarket US - and
+--     `price` is per contract in THAT contract's own terms (never the
+--     other side's), so cost is always price * qty.
+--   acct_settlements: one row per settled/resolved market; `payout` is the
+--     dollars the account received at settlement.
+--   acct_cash: Polymarket US deposits/withdrawals/bonuses/transfers.
+CREATE TABLE IF NOT EXISTS acct_fills (
+    venue TEXT NOT NULL,               -- 'kalshi' | 'polymarket_us'
+    fill_id TEXT NOT NULL,
+    ts REAL NOT NULL,
+    market TEXT NOT NULL,              -- Kalshi ticker | Polymarket market slug
+    event TEXT,
+    title TEXT,
+    contract TEXT NOT NULL,            -- 'yes'/'no' | 'long'/'short'
+    action TEXT NOT NULL,              -- 'buy' | 'sell'
+    qty REAL NOT NULL,
+    price REAL NOT NULL,
+    fee REAL NOT NULL,
+    origin TEXT NOT NULL,              -- 'bot' | 'manual' | 'unknown'
+    order_id TEXT,
+    PRIMARY KEY (venue, fill_id)
+);
+CREATE INDEX IF NOT EXISTS idx_acct_fills_market ON acct_fills (venue, market);
+
+CREATE TABLE IF NOT EXISTS acct_settlements (
+    venue TEXT NOT NULL,
+    market TEXT NOT NULL,
+    ts REAL NOT NULL,
+    result TEXT,
+    payout REAL NOT NULL,
+    PRIMARY KEY (venue, market)
+);
+
+CREATE TABLE IF NOT EXISTS acct_cash (
+    venue TEXT NOT NULL,
+    txn_id TEXT NOT NULL,
+    ts REAL NOT NULL,
+    kind TEXT NOT NULL,                -- 'deposit' | 'withdrawal' | 'bonus' | 'transfer'
+    amount REAL NOT NULL,              -- positive; direction comes from `kind`
+    status TEXT NOT NULL,
+    PRIMARY KEY (venue, txn_id)
+);
+
+CREATE TABLE IF NOT EXISTS acct_sync_state (
+    venue TEXT PRIMARY KEY,
+    last_sync_ts REAL NOT NULL,
+    balance REAL,                      -- cash balance the venue reported at sync time
+    note TEXT
+);
 """
 
 
@@ -2658,3 +2716,57 @@ def log_tennis_set_winner_eval(cycle_ts, matched, combo):
              _ask(p, matched.player_a), _ask(p, matched.player_b),
              1 if matched.tradeable() else 0, "; ".join(matched.flags)),
         )
+
+
+# --- Exchange account history (bot/account_sync.py) -------------------------
+
+def upsert_acct_rows(fills=(), settlements=(), cash=()) -> None:
+    """Write synced account rows; re-syncing the same ids just overwrites."""
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO acct_fills (venue, fill_id, ts, market, event, title, "
+            "contract, action, qty, price, fee, origin, order_id) "
+            "VALUES (:venue, :fill_id, :ts, :market, :event, :title, :contract, :action, "
+            ":qty, :price, :fee, :origin, :order_id)", list(fills))
+        conn.executemany(
+            "INSERT OR REPLACE INTO acct_settlements (venue, market, ts, result, payout) "
+            "VALUES (:venue, :market, :ts, :result, :payout)", list(settlements))
+        conn.executemany(
+            "INSERT OR REPLACE INTO acct_cash (venue, txn_id, ts, kind, amount, status) "
+            "VALUES (:venue, :txn_id, :ts, :kind, :amount, :status)", list(cash))
+
+
+def record_acct_sync(venue: str, balance: float | None, note: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO acct_sync_state (venue, last_sync_ts, balance, note) "
+            "VALUES (?, ?, ?, ?)", (venue, time.time(), balance, note))
+
+
+def _acct_select(sql: str, args=()) -> list[dict]:
+    with get_conn() as conn:
+        cur = conn.execute(sql, args)
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+
+def list_acct_fills() -> list[dict]:
+    return _acct_select("SELECT * FROM acct_fills ORDER BY ts")
+
+
+def list_acct_settlements() -> list[dict]:
+    return _acct_select("SELECT * FROM acct_settlements")
+
+
+def list_acct_cash() -> list[dict]:
+    return _acct_select("SELECT * FROM acct_cash ORDER BY ts")
+
+
+def list_acct_sync_state() -> list[dict]:
+    return _acct_select("SELECT * FROM acct_sync_state")
+
+
+def known_acct_fill_ids(venue: str) -> set[str]:
+    with get_conn() as conn:
+        return {r[0] for r in conn.execute(
+            "SELECT fill_id FROM acct_fills WHERE venue = ?", (venue,))}

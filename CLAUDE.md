@@ -4622,3 +4622,37 @@ then a cheap Kalshi sell-back. Server .env A/B now
 Polymarket as the leg to sell back). Same-venue Kalshi arbs were checked
 and rejected as an improvement: 0 of 68 post-ghost-fix windows would have
 filled even at 300ms. 1,688 tests.
+
+## Whole-account bet tracker — 2026-10-13
+
+Michael: "continue from the bet analysis thing. sync more bet and have more
+features". `bot/ev_bet_analysis.py` only knows bets the +EV bot logged (idle
+since the SportsGameOdds key died); `bot/account_sync.py` instead syncs EVERY
+trade on both accounts - bot and hand-placed - straight from the exchanges
+(Kalshi `/portfolio/fills` + `/portfolio/settlements` + `/portfolio/orders` +
+`/historical/orders`; Polymarket US `portfolio.activities`) into new tables
+`acct_fills`/`acct_settlements`/`acct_cash`/`acct_sync_state`, and reports
+P&L by venue, by who placed it (bot vs app), sport, bet type, price-paid vs.
+win-rate, daily calendar, streaks, drawdown, open positions. `python -m
+bot.account_sync [--no-sync] [--days N] [--origin bot|manual] [--venue ..]
+[--sport ..]`; dashboard page `/accounts` (`python -m bot.dashboard`
+re-syncs every `ACCOUNT_SYNC_INTERVAL_S`, default 900s). Accounting rules,
+each checked against the exchanges' own records (see the module docstring):
+  - Kalshi: every fill is an ACQUISITION - `book_side` bid = YES at yes price,
+    ask = NO at no price (a "sell" of YES is recorded as buying NO); a YES+NO
+    pair pays $1 immediately; settlement `revenue` (cents) is the payout.
+    Rebuilt counts/costs matched all 616 settlements (the naive action/side
+    reading mismatched 74). Bot vs app: bot orders carry a uuid
+    `client_order_id` ("mk-" for maker), app orders none.
+  - Polymarket: my execution = aggressorExecution if isAggressor else
+    passiveExecution; trade.price is LONG terms (short costs 1 - price);
+    commission = commissionNotionalCollected. Resolution `side` = WINNING
+    side, payout = beforePosition.cashValue; Polymarket's "realized" field is
+    unreliable (0 on winners) and unused. Matched 436/437 cost bases, all 455
+    resolutions, and the 6 open positions. `manualOrderIndicator` says app vs
+    API. Polymarket's Cloudflare rejects activities `limit=500`; use 100.
+    Money-in + trading lands $49 off the reported balance (margin/bonus
+    bookkeeping not in the feed) - shown as a "gap", not hidden.
+First full sync (all history, Kalshi from Aug 24, Polymarket from May 29):
+1,099 finished bets, +$370.54 on $21.6k staked (+1.7% ROI); app bets +$377,
+bot bets -$6 over 200 legs. 41 tests (`tests/test_account_sync.py`).
