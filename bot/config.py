@@ -369,6 +369,14 @@ ARB_MAX_CONTRACTS = int(os.environ.get("ARB_MAX_CONTRACTS", "0"))
 # Send both legs of a 1-contract fast-path trade at once instead of Kalshi
 # first (2026-10-12: Polymarket's price was gone in the ~0.66s leg-in wait).
 ARB_PARALLEL_LEGS = os.environ.get("ARB_PARALLEL_LEGS", "0") == "1"
+# 1-contract fast-path leg order: "parallel" (both at once) or "pm_first"
+# (Polymarket alone first; Kalshi only after it fills). 2026-10-12.
+ARB_LEG_MODE = os.environ.get("ARB_LEG_MODE", "parallel")
+# When one leg filled and the other missed, re-send the missing one this many
+# times (at the best price keeping the pair >= ARB_RETRY_MIN_EDGE) before
+# selling the filled leg back. -0.01: a pair at -1c beats a 1-2c sell-back.
+ARB_LEG_RETRIES = int(os.environ.get("ARB_LEG_RETRIES", "3"))
+ARB_RETRY_MIN_EDGE = float(os.environ.get("ARB_RETRY_MIN_EDGE", "-0.01"))
 # Per-leg slippage budgets (2026-10-12; default = ARB_MAX_SLIPPAGE_CENTS):
 # Polymarket's is spent first because its cheap quote is the one that goes.
 # None = follow ARB_MAX_SLIPPAGE_CENTS.

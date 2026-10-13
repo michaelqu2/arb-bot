@@ -1078,51 +1078,64 @@ def _log_attempt(rec: dict) -> None:
         log.debug("could not log attempt: %s", e)
 
 
+def _retry_cap(other_px: float, fee_of, *, floor: float, kalshi_leg: bool, step: float,
+               start: float):
+    """Highest price for the leg still missing such that the PAIR (with the
+    other leg already filled at other_px) still clears `floor` - never
+    below `start` (the first try's limit). None if even `start` breaks it."""
+    best = None
+    c = 0.99
+    while c >= start - 1e-9:
+        x = round(c, 3)
+        k, p = (x, other_px) if kalshi_leg else (other_px, x)
+        if 1.0 - k - p - fee_of(k, p) >= floor - 1e-9:
+            best = x
+            break
+        c -= step
+    return best
+
+
 def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_side,
                        kalshi_limit, poly_ref, poly_side, poly_limit, liquidity=None):
     """
-    Fast-path trade of exactly ONE contract pair with both legs sent AT
-    ONCE (config.ARB_PARALLEL_LEGS, 2026-10-12). Found live: with the
-    leg-in flow, Kalshi filled 2/2 but Polymarket's IOC (sent ~0.66s later,
-    after Kalshi confirmed) found its price gone both times. One contract
-    keeps every sell-back exact. Reconcile: both filled -> locked pair;
-    one filled -> sell that one back; neither -> archive the attempt so the
-    game can be retried; any unknown state -> alert, no further orders.
+    Fast-path trade of exactly ONE contract pair (config.ARB_PARALLEL_LEGS).
+    One contract keeps every sell-back exact.
+
+    Leg order (config.ARB_LEG_MODE, 2026-10-12):
+      - "parallel": both legs at once (Polymarket's quote was gone in the
+        ~0.66s leg-in wait for Kalshi's confirmation).
+      - "pm_first" (Michael: "try poly first"): Polymarket alone first -
+        it is the leg that keeps missing, so a miss there costs nothing -
+        then Kalshi, whose books are deep, only once Polymarket filled.
+    Retries (Michael: "try fill it multiple times before sell the kalshi"):
+    when exactly one leg filled, the missing leg is re-sent up to
+    ARB_LEG_RETRIES times at the highest price that keeps the pair at or
+    above ARB_RETRY_MIN_EDGE (default -1c: a pair at -1c still beats a
+    sell-back, which costs 1-2c). Only if those all miss is the filled leg
+    sold back. Any unknown state -> alert, no further orders.
     """
     from concurrent.futures import ThreadPoolExecutor
 
-    def _k():
+    def _k(limit):
         try:
-            r = _place_kalshi_order(kalshi_ref, kalshi_side, kalshi_limit, kalshi_limit, count=1)
+            r = _place_kalshi_order(kalshi_ref, kalshi_side, limit, limit, count=1)
         except OrderRejected as e:
             log.warning("%s - Kalshi order refused, nothing placed: %s", pair, e)
             return 0, None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
-    def _p():
-        r = _place_polymarket_order(poly_ref, poly_side, poly_limit, poly_limit, count=1)
+    def _p(limit):
+        r = _place_polymarket_order(poly_ref, poly_side, limit, limit, count=1)
         if r.get("status") == "unknown":
             return None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
-    liq = liquidity or {}
-    log.info("Sending BOTH legs at once for %s: kalshi %s @ <=%.2f (ask %s, %s available) and "
-             "polymarket_us %s @ <=%.3f (ask %s, %s available), x1", pair, kalshi_side,
-             kalshi_limit, liq.get("kalshi_ask"), liq.get("kalshi_size"), poly_side, poly_limit,
-             liq.get("poly_ask"), liq.get("poly_size"))
-    t_sent = time.time()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        fk, fp = pool.submit(_k), pool.submit(_p)
+    def _safe(fn, *a, venue=""):
         try:
-            ks = fk.result()
+            return fn(*a)
         except Exception as e:  # noqa: BLE001 - unknown
-            log.error("%s: Kalshi send failed: %s", pair, e)
-            ks = None
-        try:
-            ps = fp.result()
-        except Exception as e:  # noqa: BLE001 - unknown
-            log.error("%s: Polymarket send failed: %s", pair, e)
-            ps = None
+            log.error("%s: %s send failed: %s", pair, venue, e)
+            return None
 
     def naked(platform, ref, side, price, oplat, oref, oside, opx):
         nid = _record_naked_position(pair, filled_platform=platform, filled_ref=ref,
@@ -1132,26 +1145,84 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
         risk_manager.record_fill_result(0.0, position_closed=False)
         return nid
 
-    if ks is None or ps is None:
+    def unknown(ks, ps):
         log.error("LEG STATE UNKNOWN on %s (kalshi=%s, polymarket=%s) - no further orders. "
                   "CHECK BOTH POSITIONS MANUALLY.", pair, ks, ps)
         naked("kalshi", kalshi_ref, kalshi_side, kalshi_limit,
               "polymarket_us", poly_ref, poly_side, poly_limit)
         _resolve_arb_fill(row, "leg_unknown")
         raise LegFailure(f"leg state unknown for {pair}")
+
+    mode = config.ARB_LEG_MODE
+    liq = liquidity or {}
+    log.info("Sending %s for %s: kalshi %s @ <=%.2f (ask %s, %s available) and polymarket_us "
+             "%s @ <=%.3f (ask %s, %s available), x1",
+             "POLYMARKET FIRST" if mode == "pm_first" else "BOTH legs at once", pair,
+             kalshi_side, kalshi_limit, liq.get("kalshi_ask"), liq.get("kalshi_size"),
+             poly_side, poly_limit, liq.get("poly_ask"), liq.get("poly_size"))
+    t_sent = time.time()
+    retries = {"kalshi": 0, "polymarket": 0}
+    if mode == "pm_first":
+        ps = _safe(_p, poly_limit, venue="Polymarket")
+        if ps is None:
+            unknown(None, ps)
+        ks = (0, None) if ps[0] < 1 else _safe(_k, kalshi_limit, venue="Kalshi")
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fk = pool.submit(_safe, _k, kalshi_limit, venue="Kalshi")
+            fp = pool.submit(_safe, _p, poly_limit, venue="Polymarket")
+            ks, ps = fk.result(), fp.result()
+    if ks is None or ps is None:
+        unknown(ks, ps)
     (k_got, k_px), (p_got, p_px) = ks, ps
-    _log_attempt({"pair": pair, "kalshi_ref": kalshi_ref, "kalshi_side": kalshi_side,
-                  "kalshi_limit": kalshi_limit, "poly_ref": poly_ref, "poly_side": poly_side,
-                  "poly_limit": poly_limit, **liq, "kalshi_filled": k_got,
-                  "poly_filled": p_got, "kalshi_fill_px": k_px, "poly_fill_px": p_px,
-                  "seconds": round(time.time() - t_sent, 3)})
     # Kalshi's reported price for a NO buy isn't proven to be in NO terms:
     # book the limit (worst case), same rule as the leg-in flow.
-    k_px = kalshi_limit if (kalshi_side == "no" or not k_px) else k_px
+    k_book = lambda px, lim: lim if (kalshi_side == "no" or not px) else px  # noqa: E731
+
+    floor = config.ARB_RETRY_MIN_EDGE
+    if k_got >= 1 and p_got < 1:
+        k_px = k_book(k_px, kalshi_limit)
+        cap = _retry_cap(k_px, fee_of, floor=floor, kalshi_leg=False, step=0.005,
+                         start=poly_limit)
+        while cap is not None and retries["polymarket"] < config.ARB_LEG_RETRIES:
+            retries["polymarket"] += 1
+            log.warning("%s: Polymarket missed - retry %d @ <=%.3f before selling Kalshi back",
+                        pair, retries["polymarket"], cap)
+            ps = _safe(_p, cap, venue="Polymarket")
+            if ps is None:
+                unknown((k_got, k_px), None)
+            p_got, p_px = ps
+            if p_got >= 1:
+                poly_limit = cap
+                break
+    elif p_got >= 1 and k_got < 1 and mode == "pm_first":
+        p_px = p_px or poly_limit
+        cap = _retry_cap(p_px, fee_of, floor=floor, kalshi_leg=True, step=0.01,
+                         start=kalshi_limit)
+        while cap is not None and retries["kalshi"] < config.ARB_LEG_RETRIES:
+            retries["kalshi"] += 1
+            log.warning("%s: Kalshi missed - retry %d @ <=%.2f before selling Polymarket back",
+                        pair, retries["kalshi"], cap)
+            ks = _safe(_k, round(cap, 2), venue="Kalshi")
+            if ks is None:
+                unknown(None, (p_got, p_px))
+            k_got, k_px = ks
+            if k_got >= 1:
+                kalshi_limit = round(cap, 2)
+                break
+
+    _log_attempt({"pair": pair, "mode": mode, "kalshi_ref": kalshi_ref,
+                  "kalshi_side": kalshi_side, "kalshi_limit": kalshi_limit,
+                  "poly_ref": poly_ref, "poly_side": poly_side, "poly_limit": poly_limit, **liq,
+                  "kalshi_filled": k_got, "poly_filled": p_got, "kalshi_fill_px": k_px,
+                  "poly_fill_px": p_px, "retries": retries,
+                  "seconds": round(time.time() - t_sent, 3)})
+    k_px = k_book(k_px, kalshi_limit)
     p_px = p_px or poly_limit
     if k_got >= 1 and p_got >= 1:
         pnl = 1.0 - k_px - p_px - fee_of(k_px, p_px)
-        log.info("Both legs filled for %s: 1 contract pair. Est realized PnL: $%.3f", pair, pnl)
+        log.info("Both legs filled for %s: 1 contract pair (retries %s). Est realized PnL: "
+                 "$%.3f", pair, retries, pnl)
         risk_manager.record_pnl(pnl)
         _resolve_arb_fill(row, "complete", pnl)
         return {"status": "complete", "pnl": pnl, "contracts": 1}
@@ -1165,7 +1236,8 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
             _resolve_arb_fill(row, "unfilled")
         return None
     if k_got >= 1:
-        log.error("LEG FAILURE on %s: only Kalshi filled - selling it back.", pair)
+        log.error("LEG FAILURE on %s: only Kalshi filled (after %d Polymarket retries) - "
+                  "selling it back.", pair, retries["polymarket"])
         nid = naked("kalshi", kalshi_ref, kalshi_side, k_px, "polymarket_us", poly_ref,
                     poly_side, poly_limit)
         _resolve_arb_fill(row, "naked_kalshi")
@@ -1173,7 +1245,8 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
                             entry_price=k_px, risk_manager=risk_manager, pair=pair,
                             held_side=kalshi_side)
         raise LegFailure(f"only kalshi filled for {pair}")
-    log.error("LEG FAILURE on %s: only Polymarket filled - selling it back.", pair)
+    log.error("LEG FAILURE on %s: only Polymarket filled (after %d Kalshi retries) - "
+              "selling it back.", pair, retries["kalshi"])
     nid = naked("polymarket_us", poly_ref, poly_side, p_px, "kalshi", kalshi_ref,
                 kalshi_side, kalshi_limit)
     _resolve_arb_fill(row, "naked_polymarket")

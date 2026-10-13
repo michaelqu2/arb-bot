@@ -1615,3 +1615,84 @@ def test_parallel_kalshi_rejection_with_no_polymarket_fill_is_a_clean_miss(monke
     rm = RiskManager()
     r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.14, 0.745), rm, 10.0)
     assert r is None and released and not naked and rm.open_position_count == 0
+
+
+def _seq_orders(monkeypatch, kalshi_fills, poly_fills):
+    """Fake venues that fill per call from the given sequences."""
+    sent = []
+    kf, pf = iter(kalshi_fills), iter(poly_fills)
+
+    def k(ticker, side, price, size, *, reduce_only=False, count=None, **kw):
+        got = next(kf)
+        sent.append(("kalshi", price, got))
+        return {"status": "filled" if got else "unfilled", "fill_price": price if got else None,
+                "fill_count": float(got)}
+
+    def pm(slug, side, price, size, count=None):
+        got = next(pf)
+        sent.append(("polymarket_us", price, got))
+        return {"status": "filled" if got else "unfilled", "fill_price": price if got else None,
+                "fill_count": float(got)}
+    monkeypatch.setattr(executor, "_place_kalshi_order", k)
+    monkeypatch.setattr(executor, "_place_polymarket_order", pm)
+    monkeypatch.setattr(executor.config, "DRY_RUN", False)
+    monkeypatch.setattr(executor.config, "ARB_MAX_SLIPPAGE_CENTS", 0)
+    monkeypatch.setattr(executor.config, "ARB_MAX_CONTRACTS", 1)
+    monkeypatch.setattr(executor.config, "ARB_PARALLEL_LEGS", True)
+    unwinds = []
+    monkeypatch.setattr(executor, "_resolve_via_unwind",
+                        lambda row, **kw: unwinds.append(kw["platform"]))
+    return sent, unwinds
+
+
+def test_polymarket_retry_fills_before_any_sell_back(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [1], [0, 0, 1])
+    monkeypatch.setattr(executor.config, "ARB_LEG_RETRIES", 3)
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert r["status"] == "complete" and not unwinds
+    pm_prices = [p for v, p, g in sent if v == "polymarket_us"]
+    assert len(pm_prices) == 3 and pm_prices[1] >= pm_prices[0]   # retries may pay up
+    from bot import arb_scanner
+    assert 1 - 0.40 - pm_prices[1] - arb_scanner.compute_mlb_fees(0.40, pm_prices[1]) >= -0.01 - 1e-9
+
+
+def test_polymarket_retries_exhausted_then_kalshi_is_sold_back(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [1], [0, 0, 0, 0])
+    monkeypatch.setattr(executor.config, "ARB_LEG_RETRIES", 3)
+    with pytest.raises(executor.LegFailure):
+        executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert sum(1 for v, *_ in sent if v == "polymarket_us") == 4 and unwinds == ["kalshi"]
+
+
+def test_pm_first_miss_never_sends_kalshi(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [], [0])
+    monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "pm_first")
+    monkeypatch.setattr(executor.db, "release_arb_fill_after_miss", lambda row: None)
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert r is None and [v for v, *_ in sent] == ["polymarket_us"] and not unwinds
+
+
+def test_pm_first_fill_then_kalshi_retry_completes(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [0, 1], [1])
+    monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "pm_first")
+    monkeypatch.setattr(executor.config, "ARB_LEG_RETRIES", 2)
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert r["status"] == "complete" and not unwinds
+    assert [v for v, *_ in sent] == ["polymarket_us", "kalshi", "kalshi"]
+
+
+def test_retry_cap_never_goes_below_the_floor():
+    from bot import arb_scanner
+    fee = arb_scanner.compute_mlb_fees
+    cap = executor._retry_cap(0.40, fee, floor=-0.01, kalshi_leg=False, step=0.005, start=0.50)
+    assert cap is not None and 1 - 0.40 - cap - fee(0.40, cap) >= -0.01 - 1e-9
+    assert 1 - 0.40 - (cap + 0.005) - fee(0.40, cap + 0.005) < -0.01
+    assert executor._retry_cap(0.40, fee, floor=0.5, kalshi_leg=False, step=0.005, start=0.5) is None

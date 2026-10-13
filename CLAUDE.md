@@ -4545,3 +4545,18 @@ Kalshi hedge ask not rising, for PM_MAKER_QUIET_S). Outcomes in
 data/pm_maker_paper_<date>.jsonl, "PM MAKER PAPER" every 5 min in the log.
 Real Polymarket resting orders come only after this paper data looks
 good. 1,669 tests.
+Polymarket-first + retries, 2026-10-12 ~17:50 (Michael: "for polymarket
+lets try fill it multiple times before sell the kalshi. also try poly
+first ... then we can try faster server"). Monday Night Football so far:
+11 attempts on the faster setup, Kalshi filled 9, Polymarket 0 (its quote
+was repriced before the order landed - e.g. a 0.47 short with 461 showing
+expired at insert while the market moved to 0.53-0.55); PM maker paper
+496 quotes, 0 fills. `executor._parallel_one_pair()` now has
+`config.ARB_LEG_MODE` ("parallel" | "pm_first", .env: pm_first) - Polymarket
+alone first (a miss costs nothing), Kalshi only after it fills - and
+`ARB_LEG_RETRIES` (.env: 3): when exactly one leg filled, the missing one
+is re-sent at `_retry_cap()` = the best price keeping the pair >=
+ARB_RETRY_MIN_EDGE (-1c; beats a 1-2c sell-back) before the filled leg is
+sold back. Attempt log now carries mode + retries. If Polymarket still
+can't be caught first, the next step is a server near the exchanges.
+1,676 tests.
