@@ -44,6 +44,7 @@ consistent with this project's core-risk discipline of failing closed,
 not silently misreading a response into a false "filled".
 """
 
+import json
 import logging
 import threading
 import time
@@ -622,6 +623,14 @@ def _sync_final_result(resp: dict, quantity: int) -> dict | None:
     rec = _polymarket_fill_from_order(order, quantity)
     if rec is not None:
         rec["final"] = True
+        if not rec.get("fill_count"):
+            # Diagnostic (2026-10-12): Polymarket misses with plenty of size
+            # showing and a 5c cushion - record WHY the exchange ended it.
+            last = execs[-1]
+            detail = {k: v for k, v in order.items()
+                      if k not in ("marketMetadata", "executions")}
+            log.info("Polymarket order not filled: exec=%s detail=%s",
+                     last.get("type"), json.dumps(detail, default=str)[:600])
     return rec
 
 
