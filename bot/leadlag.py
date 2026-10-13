@@ -199,7 +199,13 @@ class LeadLagPaper:
                 if db.has_arb_fill_attempt(gk):
                     log.info("LEADLAG live skipped for %s: the IOC path already traded it", gk)
                     return
-                res = executor.execute_leadlag(sig, rm, fee_fn)
+                if not executor.claim_market(gk):
+                    log.info("LEADLAG live skipped for %s: another real trade is in flight", gk)
+                    return
+                try:
+                    res = executor.execute_leadlag(sig, rm, fee_fn)
+                finally:
+                    executor.release_market(gk)
                 self.live_results.append({"gk": gk, **res})
             except SystemExit:
                 raise

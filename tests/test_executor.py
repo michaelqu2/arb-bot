@@ -1786,3 +1786,24 @@ def test_pm_rest_mode_uses_the_resting_order_then_kalshi(monkeypatch):
                                              RiskManager(), 10.0)
     assert r["status"] == "complete" and rested == [executor.config.PM_REST_SECONDS]
     assert [v for v, *_ in sent] == ["kalshi"]
+
+
+def test_parallel_polymarket_only_fill_retries_kalshi_before_selling_back(monkeypatch):
+    # seen live 2026-10-12: parallel mode sold Polymarket back with 0 Kalshi retries
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [0, 1], [1])
+    monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "parallel")
+    monkeypatch.setattr(executor.config, "ARB_LEG_RETRIES", 2)
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert r["status"] == "complete" and not unwinds
+    assert sum(1 for v, *_ in sent if v == "kalshi") == 2
+
+
+def test_claim_market_allows_one_real_trade_per_market_at_a_time():
+    assert executor.claim_market("g1")
+    assert not executor.claim_market("g1")
+    assert executor.claim_market("g2")
+    executor.release_market("g1")
+    assert executor.claim_market("g1")
+    executor.release_market("g1"); executor.release_market("g2")

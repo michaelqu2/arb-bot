@@ -55,6 +55,27 @@ from . import config, db, kalshi_auth, kalshi_client, polymarket_client
 
 log = logging.getLogger("arb_bot.executor")
 
+
+# One real trade per market at a time across BOTH real-order paths (the IOC
+# fast path and lead-lag). Seen live 2026-10-12: both fired on the same NFL
+# team-total within 0.3s, sending overlapping orders to one market.
+_CLAIMS: set = set()
+_CLAIM_LOCK = threading.Lock()
+
+
+def claim_market(game_key: str) -> bool:
+    """True if this caller now owns `game_key` for a real trade."""
+    with _CLAIM_LOCK:
+        if game_key in _CLAIMS:
+            return False
+        _CLAIMS.add(game_key)
+        return True
+
+
+def release_market(game_key: str) -> None:
+    with _CLAIM_LOCK:
+        _CLAIMS.discard(game_key)
+
 _KALSHI_ORDER_PATH = "/trade-api/v2/portfolio/events/orders"
 
 # A pure sanity backstop, independent of risk_manager's own MAX_TRADE_SIZE_
@@ -1278,7 +1299,7 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
             if p_got >= 1:
                 poly_limit = cap
                 break
-    elif p_got >= 1 and k_got < 1 and mode in ("pm_first", "pm_rest"):
+    elif p_got >= 1 and k_got < 1:     # any mode: retry Kalshi before selling Polymarket
         p_px = p_px or poly_limit
         cap = _retry_cap(p_px, fee_of, floor=floor, kalshi_leg=True, step=0.01,
                          start=kalshi_limit)

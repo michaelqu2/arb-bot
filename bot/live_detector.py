@@ -2394,6 +2394,10 @@ def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
             log.error("No execution mapping for %s legs %s/%s - refusing.",
                       live.matched.game_key, combo.get("leg_1"), combo.get("leg_2"))
             return
+    gk = live.matched.game_key
+    if not executor.claim_market(gk):
+        log.info("Skipping %s: another real trade on this market is in flight", gk)
+        return
     try:
         executor.execute_matched_opportunity(
             live.matched, combo, risk_manager,
@@ -2411,6 +2415,8 @@ def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
         log.exception(
             "Real execution attempt failed for %s (fast path)",
             live.matched.game_key)
+    finally:
+        executor.release_market(gk)
 
 
 def _close_window(live, out, now: float) -> None:
