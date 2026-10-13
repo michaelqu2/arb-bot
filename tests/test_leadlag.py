@@ -258,3 +258,22 @@ def test_same_game_never_has_two_real_trades_in_flight(monkeypatch, fake):
         j()
     ll._go_live(dict(SIG), FEE)
     assert len(pool.jobs) == 3
+
+
+def test_live_kalshi_no_leg_is_booked_at_its_limit_not_the_yes_price(fake):
+    # live 2026-10-12: a NO bought for 0.73 is reported as a YES sell @ 0.27
+    fake["pm"] = {"status": "unfilled", "fill_count": 0.0}
+    fake["k"] = {"status": "filled", "fill_count": 1.0, "fill_price": 0.27}
+    entries = []
+    executor_unwind = executor._resolve_via_unwind
+    import bot.executor as ex
+    ex_unwind = lambda row, **k: entries.append(k["entry_price"])
+    sig = dict(SIG, k_kind="no", k_lim=0.75)
+    import pytest as _p
+    mp = _p.MonkeyPatch()
+    mp.setattr(ex, "_resolve_via_unwind", ex_unwind)
+    try:
+        r = ex.execute_leadlag(sig, RiskManager(), FEE)
+    finally:
+        mp.undo()
+    assert r["status"] == "pm_missed" and entries == [0.75]

@@ -1807,7 +1807,10 @@ def execute_leadlag(sig: dict, risk_manager, fee_fn) -> dict:
         return {"status": "leg_unknown"}
     (p_got, p_fill), (k_got, k_fill) = pm, ks
     p_fill = p_fill or sig["p_lim"]
-    k_fill = k_fill or sig["k_lim"]
+    # A Kalshi NO buy is reported as a YES sell at the YES price (live
+    # 2026-10-12: NO bought for 0.73 came back as 0.27, so a -$0.03 sell-back
+    # was booked as +$0.43). Book NO legs at the limit, like every other path.
+    k_fill = sig["k_lim"] if (sig.get("k_kind") == "no" or not k_fill) else k_fill
     if p_got >= 1 and k_got >= 1:
         pnl = 1.0 - k_fill - p_fill - fee_fn(k_fill, p_fill)
         log.warning("%s: BOTH LEGS FILLED - Polymarket @ %.3f + Kalshi @ %.2f, est PnL $%.3f",
