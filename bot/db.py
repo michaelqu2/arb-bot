@@ -1402,6 +1402,46 @@ CREATE TABLE IF NOT EXISTS ud_entries (
     legs_json TEXT
 );
 
+-- Market price for each Underdog leg at game start (bot/underdog_clv.py):
+-- p = the Kalshi player-prop market's fair chance the picked side hits.
+CREATE TABLE IF NOT EXISTS ud_leg_clv (
+    entry_id TEXT NOT NULL,
+    leg_idx INTEGER NOT NULL,
+    status TEXT NOT NULL,              -- 'ok' | 'no_market' | 'no_price'
+    p REAL,
+    method TEXT,                       -- 'exact' | 'interpolated'
+    series TEXT,
+    tickers TEXT,
+    note TEXT,
+    checked_ts REAL NOT NULL,
+    PRIMARY KEY (entry_id, leg_idx)
+);
+
+-- Arb-bot trades/attempts mirrored from the AWS server (bot/arb_sync.py).
+CREATE TABLE IF NOT EXISTS arb_trades (
+    trade_id TEXT PRIMARY KEY,         -- 'server:<arb_fills.id>'
+    ts REAL NOT NULL,
+    game_key TEXT,
+    source TEXT,
+    kalshi_ref TEXT,
+    poly_ref TEXT,
+    leg_1_price REAL,
+    leg_2_price REAL,
+    size_dollars REAL,
+    status TEXT,
+    resolved_ts REAL
+);
+
+CREATE TABLE IF NOT EXISTS arb_attempts (
+    attempt_id TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    pair TEXT,
+    mode TEXT,
+    kalshi_ref TEXT,
+    poly_ref TEXT,
+    raw TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS acct_sync_state (
     venue TEXT PRIMARY KEY,
     last_sync_ts REAL NOT NULL,
@@ -2850,3 +2890,36 @@ def upsert_ud_entries(rows) -> None:
 
 def list_ud_entries() -> list[dict]:
     return _acct_select("SELECT * FROM ud_entries ORDER BY created_ts")
+
+
+def store_ud_leg_clv(entry_id: str, leg_idx: int, row: dict) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO ud_leg_clv (entry_id, leg_idx, status, p, method, series, tickers, "
+            "note, checked_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (entry_id, leg_idx, row["status"], row.get("p"), row.get("method"), row.get("series"),
+             row.get("tickers"), row.get("note"), time.time()))
+
+
+def list_ud_leg_clv() -> list[dict]:
+    return _acct_select("SELECT * FROM ud_leg_clv")
+
+
+def upsert_arb_rows(trades=(), attempts=()) -> None:
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO arb_trades (trade_id, ts, game_key, source, kalshi_ref, poly_ref, "
+            "leg_1_price, leg_2_price, size_dollars, status, resolved_ts) VALUES (:trade_id, :ts, "
+            ":game_key, :source, :kalshi_ref, :poly_ref, :leg_1_price, :leg_2_price, :size_dollars, "
+            ":status, :resolved_ts)", list(trades))
+        conn.executemany(
+            "INSERT OR REPLACE INTO arb_attempts (attempt_id, ts, pair, mode, kalshi_ref, poly_ref, raw) "
+            "VALUES (:attempt_id, :ts, :pair, :mode, :kalshi_ref, :poly_ref, :raw)", list(attempts))
+
+
+def list_arb_trades() -> list[dict]:
+    return _acct_select("SELECT * FROM arb_trades ORDER BY ts")
+
+
+def list_arb_attempts() -> list[dict]:
+    return _acct_select("SELECT * FROM arb_attempts ORDER BY ts")

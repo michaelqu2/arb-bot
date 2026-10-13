@@ -138,7 +138,19 @@ def _leg(sel: dict, ix: dict) -> dict:
         "line_type": line.get("line_type"), "stat_value": line.get("stat_value"),
         "result": sel.get("result"), "actual": sel.get("actual_stat_value"),
         "category": ou.get("category"),
+        # What bot/underdog_clv.py needs to find the same prop on Kalshi.
+        "player": " ".join(x for x in (player.get("first_name"), player.get("last_name")) if x).strip(),
+        "sport_id": sport_id, "stat": (ou.get("appearance_stat") or {}).get("stat"),
+        "choice": opt.get("choice"),  # 'higher' | 'lower'
+        "line": _float(line.get("stat_value")),
     }
+
+
+def _float(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
 
 
 def normalize_slip(slip: dict, ix: dict, state: str) -> dict:

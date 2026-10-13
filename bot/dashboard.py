@@ -90,6 +90,14 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/")
             self.end_headers()
+        elif url.path == "/api/accounts/bet":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            try:
+                detail = account_sync.bet_detail(q.get("venue", ""), q.get("market", ""))
+                self._send_json(detail or {"error": "bet not found"}, status=200 if detail else 404)
+            except Exception as e:  # noqa: BLE001
+                log.exception("bet_detail() failed")
+                self._send_json({"error": str(e)}, status=500)
         elif url.path == "/api/accounts":
             try:
                 data = account_sync.api_data(**_account_filters(url.query))

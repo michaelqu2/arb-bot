@@ -391,9 +391,17 @@ def sync_all() -> dict:
     if underdog_login.load_session():  # only once you've logged in to Underdog
         try:
             out[underdog_sync.UNDERDOG] = underdog_sync.sync_underdog()
+            from . import underdog_clv
+            out["underdog_clv"] = underdog_clv.update_ud_clv()
         except Exception as e:  # noqa: BLE001
             log.exception("underdog sync failed")
             out[underdog_sync.UNDERDOG] = {"error": str(e)[:300]}
+    try:
+        from . import arb_sync
+        out["arb_bot"] = arb_sync.sync_arb()
+    except Exception as e:  # noqa: BLE001 - the server being unreachable never blocks the rest
+        log.warning("arb-bot sync failed: %s", e)
+        out["arb_bot"] = {"error": str(e)[:300]}
     try:
         from . import account_clv
         out["clv"] = account_clv.update_clv()
@@ -630,17 +638,39 @@ def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = 
     return out
 
 
+def all_ledger_rows() -> list[dict]:
+    """Every bet on every venue, with CLV attached - one row shape."""
+    from . import account_clv as clv, underdog_clv, underdog_sync as ud
+    fills = db.list_acct_fills()
+    rows = build_ledger(fills, db.list_acct_settlements())
+    clv.attach_clv(rows, fills, db.list_acct_clv())
+    ud_rows = ud.ledger_rows(db.list_ud_entries())
+    underdog_clv.attach(ud_rows)
+    for r in ud_rows:
+        r.update({"clv_kind": None, "clv_pts": None, "clv_status": "pickem"})
+    return rows + ud_rows
+
+
+def bet_detail(venue: str, market: str) -> dict | None:
+    """One bet with everything behind it: its fills, settlement, closing
+    price and (Underdog) legs, plus any arb trade it was a leg of."""
+    row = next((r for r in all_ledger_rows() if r["venue"] == venue and r["market"] == market), None)
+    if row is None:
+        return None
+    fills = [f for f in db.list_acct_fills() if f["venue"] == venue and f["market"] == market]
+    settle = next((s for s in db.list_acct_settlements()
+                   if s["venue"] == venue and s["market"] == market), None)
+    clv = next((c for c in db.list_acct_clv() if c["venue"] == venue and c["market"] == market), None)
+    col = "kalshi_ref" if venue == KALSHI else "poly_ref"
+    arb = [t for t in db.list_arb_trades() if t.get(col) == market] if venue in (KALSHI, POLY) else []
+    return {"bet": row, "fills": fills, "settlement": settle, "close": clv, "arb_trades": arb}
+
+
 def api_data(days: int | None = None, origin: str | None = None,
              venue: str | None = None, sport: str | None = None) -> dict:
     """Everything the dashboard's accounts page and the CLI report show."""
-    from . import account_clv as clv
-    fills = db.list_acct_fills()
-    all_rows = build_ledger(fills, db.list_acct_settlements())
-    clv.attach_clv(all_rows, fills, db.list_acct_clv())
-    from . import underdog_sync as ud
-    for r in ud.ledger_rows(db.list_ud_entries()):
-        r.update({"clv_kind": None, "clv_pts": None, "clv_status": "pickem"})
-        all_rows.append(r)
+    from . import account_clv as clv, arb_sync, underdog_clv, underdog_sync as ud
+    all_rows = all_ledger_rows()
     rows = filter_rows(all_rows, days, origin, venue, sport)
     ud_rows = [r for r in rows if r["venue"] == ud.UNDERDOG]
     ud_ev = [r for r in ud_rows if r.get("close_ev") is not None]
@@ -676,9 +706,14 @@ def api_data(days: int | None = None, origin: str | None = None,
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
         "reconcile_polymarket": reconcile_polymarket(all_rows, cash, pm_bal),
         "sports": sorted({r["sport"] for r in all_rows}),
+        # every filtered bet, so the page can drill into a day/sport/bucket
+        # without another request (Pikkit-style click-through)
+        "bets": rows,
+        "arb": arb_sync.analyze(all_rows),
         "underdog": {
             "summary": summarize(ud_rows),
             "ev": ud.ev_summary(ud_rows),
+            "market": underdog_clv.leg_summary(ud_rows),
             "by_funding": group_by(ud_rows, lambda r: r["funding"]),
             "by_multiplier": group_by(ud_rows, lambda r: f"{r['multiplier']}x"),
             "by_sport": group_by(ud_rows, lambda r: r["sport"]),

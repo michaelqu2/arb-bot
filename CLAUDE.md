@@ -4711,3 +4711,29 @@ Underdog section, open positions, best/worst vs close, biggest wins/losses,
 recent bets, Polymarket money in/out) and "+EV bot" (the original page,
 unchanged, `#ev`). Checked in headless Chrome: no page errors, no
 horizontal scroll at phone width.
+
+**Underdog market CLV, click-through, arb-bot section — 2026-10-13**
+(Michael: "for underdog clv shouldn't be this bad also have the option to
+click in and see. also add another section for arb bot. additionally give
+more option to click and preview stuff like pikkit").
+- Underdog's first "EV at close" only reflected its payout table (nearly
+  every leg is -112, so every 2-pick slip read -12.5%/-37.5%). Real leg CLV
+  now comes from `bot/underdog_clv.py`: each leg is matched to the same
+  Kalshi player prop (ladder rung with floor_strike == line, strike_type
+  "greater"; interpolated between rungs otherwise), priced at the bid/ask
+  mid at Underdog's scheduled_at; leg CLV = market chance - Underdog's
+  implied chance; slip "market EV" needs every leg priced. Table
+  `ud_leg_clv`. Coverage on 2026-10-13 was 5/96 legs: NBA preseason isn't
+  on Kalshi, and CFB yards / NHL shots / esports / tennis games / fantasy
+  points (different scoring) have no Kalshi market - shown as "no market",
+  never guessed.
+- `bot/arb_sync.py` mirrors the server's `arb_fills` + `arb_attempts_*.jsonl`
+  over SSH (ARB_SERVER_SSH / ARB_SERVER_KEY) into `arb_trades`/`arb_attempts`
+  and joins each trade to the exchange ledger's bot rows for P&L - each
+  market's row credited ONCE (retries share refs) and only for legs the
+  status says filled. First read: 97 trades, 1 both-filled, 51 one-leg
+  sell-backs (~4c each), 44 nothing filled; arb P&L -$2.09.
+- The page: every bet row, calendar day, chart point, breakdown row, price
+  bucket, venue/origin card and several hero cards open a pop-up (lists are
+  filtered client-side from `bets` in /api/accounts; one bet fetches
+  `/api/accounts/bet?venue=&market=` -> fills, close, legs, arb trades).
