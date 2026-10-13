@@ -4583,3 +4583,27 @@ can't be caught first, the next step is a server near the exchanges.
   (`executor._sync_final_result`), replacing 0.3-1s of retrieve polling;
   verified live on a real 1-contract fill (0.41s total, -$0.01 round
   trip). 1,682 tests.
+
+## Bots moved to an AWS server in Virginia — 2026-10-13
+
+Michael: "i want to move it to the virgina server". Both bots now run on
+AWS EC2 `arb-bot` (t3.small, Ubuntu 24.04, us-east-1d, 18.215.248.16,
+account 434628139976), NOT on the PC. SSH: `ssh -i
+%USERPROFILE%\.ssh\arb-bot-us-east-1.pem ubuntu@18.215.248.16` (security
+group `arb-bot-ssh` allows port 22 from Michael's IP 131.179.95.38 only -
+update it if his IP changes). Code in `~/arb-bot` (copied with `git
+archive HEAD`, venv `.venv`, Python 3.12), keys `~/arb-bot/.env` and
+`~/.kalshi/kalshi_key.pem` (both 600). systemd units `arb-live_detector`/
+`arb-main` (Restart=always, enabled at boot), logs
+`~/arb-bot/logs/{live_detector,main}{.log,.err.log}` in UTC.
+`data/arb_bot.db` there started with only the arb_fills/naked_positions/
+ev_fills tables copied from the PC (dedup history); the PC's 2.4GB DB
+stays on the PC. **The PC copy is OFF**: watchdog and both bots stopped,
+Startup entry renamed `arb-bot-watchdog.cmd.disabled-moved-to-aws`. Never
+run both at once - two copies would double every order. To deploy a code
+change: commit, `git archive HEAD | ssh ... 'tar -x -C ~/arb-bot'`, then
+`sudo systemctl restart arb-live_detector` (check no order in flight).
+Measured before switching (kept-open connections): public live data
+Kalshi 72 -> 27 ms, Polymarket 113 -> 20 ms; logged-in requests Kalshi
+96 -> 70 ms, Polymarket 104 -> 34 ms. Old stopped instance "PlayByPlay"
+(us-west-1, i-0b338870d148c75fa) left as is per Michael.
