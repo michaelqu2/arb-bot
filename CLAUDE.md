@@ -4781,3 +4781,33 @@ multiplied; bonus 2.5x valued as 3.5x). Live bets are excluded (no pregame
 line). Rows from `account_clv.pikkit_rows()`; expected profit excludes
 exchange fees, shown alongside. First read (Michael's pregame bets): no-vig
 51.6% beating, +0.7%, +$146 expected; same book 59.8%, +1.5%, +$381; fees $419.
+
+**CLV correctness pass — 2026-10-13** (Michael: "make sure everything is
+good", then "make sure the clv is correct because it doesnt look right").
+- REAL BUG: Polymarket's listed event start is sometimes really the END
+  (Rice vs East Carolina listed 20:00 UTC, finished 20:18, total already
+  decided; a UFC fight's listed start = result time) -> "kickoff lines" taken
+  mid/after game (+53% / -36% CLV). `account_clv.pm_kickoff()` now treats a
+  listed start as wrong only on evidence about THAT game: the event finished
+  <45 min after it, or the bet's own market closed <45 min after it with its
+  price already decided (vs normal 6h earlier). Then the real start =
+  `detect_onset()` (first point the price starts swinging AND keeps swinging;
+  a lone news jump doesn't count); if not found -> no CLV, never a guess.
+  First version used "earliest-ending market in the event" and misfired on
+  247 events (every event has 1st-quarter/1st-half markets that close early)
+  - caught and replaced; `recheck_polymarket_kickoffs()` re-derived all 355
+  events: exactly 4 corrected (Rice/ECU, the UFC fight, 2 tennis matches that
+  "finished" before their listed start - those 2 left out). Kalshi milestone
+  starts were already right (0/60 with pre-start swings).
+- Polymarket cash reconciliation: `currentBalance` includes collateral for
+  open SHORT positions (`marginRequirement`); with that removed the ledger
+  matches the feed to the cent - a constant -$150 remains (one of two $150
+  July deposits likely reversed off-feed).
+- Underdog: open entries that vanish from both lists (edited/cancelled
+  before lock) are marked `cancelled` and drop out of everything; token
+  refresh is under a cross-process lock file (~/.underdog/refresh.lock) so a
+  hand-run sync and the dashboard can't spend the single-use refresh token
+  twice. Polymarket incremental sync no longer re-pulls all pages because of
+  old REJECTED deposits.
+- Corrected CLV, Michael's pregame bets: no-vig 51.7% beating, +0.67%,
+  +$109 expected; same book 59.9%, +1.44%, +$343; fees $417.

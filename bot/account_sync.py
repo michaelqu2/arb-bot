@@ -48,6 +48,7 @@ exchanges' own records on 2026-10-13 before being trusted:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import re
 import statistics
@@ -326,6 +327,9 @@ def normalize_pm_activity(a: dict) -> tuple[str, dict] | None:
     return None
 
 
+_FINAL_CASH = {"completed", "rejected", "failed", "cancelled", "canceled", "declined", "reversed"}
+
+
 def sync_polymarket(client=None) -> dict:
     """Pages newest-first and stops at the first page with nothing new, so
     routine re-syncs cost one or two requests."""
@@ -356,21 +360,25 @@ def sync_polymarket(client=None) -> dict:
                 new_on_page += row["market"] not in known_settled
                 settlements.append(row)
             else:
-                # pending deposits change status later - always re-store
-                new_on_page += row["txn_id"] not in known_cash or row["status"] != "completed"
+                # a deposit still in progress can change status later; finished
+                # ones (completed / rejected / failed / cancelled) never do
+                new_on_page += row["txn_id"] not in known_cash or row["status"] not in _FINAL_CASH
                 cash.append(row)
         cursor = resp.get("nextCursor")
         if resp.get("eof") or not cursor or not resp.get("activities") or new_on_page == 0:
             break
         time.sleep(0.3)
-    balance = None
+    balance, margin = None, None
     try:
         bals = client.account.balances().get("balances") or []
         balance = float(bals[0]["currentBalance"]) if bals else None
+        margin = float(bals[0].get("marginRequirement") or 0) if bals else None
     except Exception as e:  # noqa: BLE001
         log.warning("Polymarket balance unavailable: %s", e)
     db.upsert_acct_rows(fills=fills, settlements=settlements, cash=cash)
-    db.record_acct_sync(POLY, balance)
+    # currentBalance includes the collateral held against open SHORT positions
+    # (its marginRequirement) - kept so the reconciliation can take it out.
+    db.record_acct_sync(POLY, balance, json.dumps({"margin_requirement": margin}))
     return {"fills": len(fills), "settlements": len(settlements), "cash": len(cash),
             "pages": pages, "balance": balance}
 
@@ -611,16 +619,22 @@ def cash_summary(cash: list[dict]) -> dict:
             "net_in": tot["deposit"] - tot["withdrawal"] + tot["bonus"] + tot["transfer"]}
 
 
-def reconcile_polymarket(rows: list[dict], cash: list[dict], reported: float | None) -> dict | None:
-    """Sanity check: money in + every trade's cash flow should land near the
-    balance Polymarket reports. A gap means something isn't visible in the
-    activity feed (margin/bonus bookkeeping, pre-history) - shown, not hidden."""
+def reconcile_polymarket(rows: list[dict], cash: list[dict], reported: float | None,
+                         margin: float | None = None) -> dict | None:
+    """Sanity check: money in + every trade's cash flow should equal the
+    balance Polymarket reports, once the collateral it counts for open short
+    positions (marginRequirement) is taken out. Verified 2026-10-13: across a
+    day of new trades the ledger moved exactly with the feed and the only
+    drift was that margin; what's left is a constant (-$150 then), i.e. a
+    one-off cash item the activity feed doesn't show - shown, not hidden."""
     if reported is None:
         return None
     pm = [r for r in rows if r["venue"] == POLY]
     trading = sum(r["proceeds"] + r["payout"] - r["cost"] - r["fees"] for r in pm)
     implied = cash_summary([c for c in cash if c["venue"] == POLY])["net_in"] + trading
-    return {"implied": implied, "reported": reported, "gap": reported - implied}
+    cash_only = reported - (margin or 0)
+    return {"implied": implied, "reported": reported, "margin": margin or 0.0,
+            "gap": cash_only - implied}
 
 
 def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = None,
@@ -684,6 +698,10 @@ def api_data(days: int | None = None, origin: str | None = None,
     cash = db.list_acct_cash()
     state = {s["venue"]: s for s in db.list_acct_sync_state()}
     pm_bal = (state.get(POLY) or {}).get("balance")
+    try:
+        pm_margin = json.loads((state.get(POLY) or {}).get("note") or "{}").get("margin_requirement")
+    except ValueError:
+        pm_margin = None
     open_rows = sorted((r for r in all_rows if r["status"] == "open"),
                        key=lambda r: r["at_risk"], reverse=True)
     finished = sorted(done, key=lambda r: r["pnl"])
@@ -711,7 +729,7 @@ def api_data(days: int | None = None, origin: str | None = None,
         "open": open_rows,
         "open_at_risk": sum(r["at_risk"] for r in open_rows),
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
-        "reconcile_polymarket": reconcile_polymarket(all_rows, cash, pm_bal),
+        "reconcile_polymarket": reconcile_polymarket(all_rows, cash, pm_bal, pm_margin),
         "sports": sorted({r["sport"] for r in all_rows}),
         # every filtered bet, so the page can drill into a day/sport/bucket
         # without another request (Pikkit-style click-through)

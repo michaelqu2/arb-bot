@@ -108,3 +108,48 @@ def test_jwt_claim_reads_client_id():
     payload = base64.urlsafe_b64encode(json.dumps({"azp": "abc"}).encode()).decode().rstrip("=")
     assert login.jwt_claim(f"h.{payload}.sig", "azp") == "abc"
     assert login.jwt_claim("garbage", "azp") is None
+
+
+def test_open_entry_missing_from_both_lists_becomes_cancelled(monkeypatch):
+    from bot import db
+    db.init_db()
+    d = _data()
+    stale = u.normalize_slip(d["entry_slips"][0], u._index(d), "active")
+    stale["entry_id"] = "old-open"
+    db.upsert_ud_entries([stale])
+    monkeypatch.setattr(u, "_session", lambda: {"headers": {}, "params": {}})
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    monkeypatch.setattr(u, "_get", lambda path, params, s: {"data": {"entry_slips": []}, "meta": {"next": None}})
+    assert u.sync_underdog()["cancelled"] == 1
+    [e] = db.list_ud_entries()
+    assert e["state"] == "cancelled"
+    assert u.ledger_rows(db.list_ud_entries()) == []
+
+
+def test_a_second_process_reuses_a_just_renewed_token(monkeypatch, tmp_path):
+    # Process A renewed while B waited on the lock: B must NOT spend the
+    # (already rotated) refresh token again.
+    monkeypatch.setattr(login, "HOME", tmp_path)
+    monkeypatch.setattr(login, "SESSION_FILE", tmp_path / "session.json")
+    login.save_session({"authorization": "Bearer stale"},
+                       {"refresh_token": "r1", "client_id": "cid", "access_expires_ts": 0})
+    loads = iter([None])
+    real_load = login.load_session
+
+    def load_then_renewed():
+        s = real_load()
+        if next(loads, "done") is None:      # first read: expired
+            return s
+        return {**s, "headers": {"authorization": "Bearer fresh"}, "access_expires_ts": time.time() + 600}
+
+    monkeypatch.setattr(login, "load_session", load_then_renewed)
+    monkeypatch.setattr(u.requests, "post", lambda *a, **k: pytest.fail("refresh token spent twice"))
+    assert u._session()["headers"]["authorization"] == "Bearer fresh"
+
+
+def test_refresh_lock_is_released(monkeypatch, tmp_path):
+    import os
+    monkeypatch.setattr(login, "HOME", tmp_path)
+    with u._RefreshLock() as lock:
+        assert os.path.exists(lock.path)
+    assert not os.path.exists(lock.path)

@@ -117,10 +117,44 @@ def _connect(method: str, body: dict) -> dict:
     return r.json()
 
 
-def pm_kickoff(event_slug: str) -> float | None:
+MIN_GAME_S = 45 * 60   # nothing we bet on finishes this soon after it starts
+
+
+def pm_kickoff(event_slug: str, market_slug: str | None = None) -> float | None:
+    """The event's real start. Polymarket's listed startTime is usually right
+    but sometimes it's really the END (an event "finishing" 19 min after its
+    listed start, price already decided - see detect_onset). When the event
+    ends within MIN_GAME_S of the listed start, the start is re-derived from
+    where the market began swinging; if that can't be found, None (no CLV
+    rather than a wrong one)."""
     data = _connect("gateway.events.v1.EventsService/GetEventBySlug", {"slug": event_slug})
     ev = data.get("event", data)
-    return acct._iso_ts(ev.get("startTime") or ev.get("gameStartTime"))
+    listed = acct._iso_ts(ev.get("startTime") or ev.get("gameStartTime"))
+    if listed is None:
+        return None
+    # Evidence the listed start is really the END - about THIS game only.
+    # (Not "any market in the event ended early": every event has markets
+    # that close early by design - 1st quarter, 1st half, first goal.)
+    finished = acct._iso_ts(ev.get("finishedTimestamp"))
+    suspect = finished is not None and listed - 3600 < finished < listed + MIN_GAME_S
+    if not suspect and market_slug:
+        m = next((m for m in ev.get("markets") or [] if m.get("slug") == market_slug), None)
+        m_end = acct._iso_ts((m or {}).get("endDate"))
+        if m_end is not None and listed - 3600 < m_end < listed + MIN_GAME_S:
+            # the bet's own market closed right after the "start" - only
+            # suspicious if its price was already decided by then
+            at, before = pm_price_at(market_slug, listed), pm_price_at(market_slug, listed - 6 * 3600)
+            decided = at is not None and not (0.08 < at["a_fair"] < 0.92)
+            was_open = before is not None and 0.15 < before["a_fair"] < 0.85
+            suspect = decided and was_open
+    if not suspect:
+        return listed
+    slug = market_slug or next((m.get("slug") for m in ev.get("markets") or [] if m.get("slug")), None)
+    if not slug:
+        return None
+    onset = detect_onset(_pm_points(slug, listed - 8 * 3600, listed))
+    log.info("Polymarket %s: listed start looks like its end; real start %s", event_slug, onset)
+    return onset
 
 
 # --- prices -------------------------------------------------------------------
@@ -231,7 +265,7 @@ def update_clv(max_seconds: float = 240.0) -> dict:
                     ko = kalshi_kickoff(event)
                     time.sleep(_KALSHI_PAUSE)
                 else:
-                    ko = pm_kickoff(event)
+                    ko = pm_kickoff(event, market)
                     time.sleep(_PM_PAUSE)
                 kickoffs[(venue, event)] = ko
                 db.store_acct_kickoff(venue, event, ko)
@@ -440,3 +474,86 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                     "ev": {"novig": qty * r["close_fair"] - stake, "book": qty * r["close_ask"] - stake}})
     out.sort(key=lambda x: x["placed_ts"], reverse=True)
     return out
+
+
+# --- real start detection -------------------------------------------------------
+# Found 2026-10-13 checking CLV (Michael: "make sure the clv is correct because
+# it doesnt look right"): Polymarket's listed event start is sometimes WRONG -
+# e.g. Rice vs East Carolina listed 20:00 UTC "start", 20:18 finish, while
+# its total markets were already swinging 15-50 pts from ~17:00; a UFC fight's
+# listed start was when its result came in. Then the "kickoff line" was an
+# in-game or post-result price (one bet showed +53% CLV). 14 of 333 Polymarket
+# pregame bets (4%, mostly tennis/soccer/CFB) had >10-pt swings in the 2h
+# before their listed start; 0 of 60 Kalshi bets (milestone times are right).
+# A game in play moves CONSTANTLY; a pregame line sits still apart from the
+# odd one-off news jump. So: the real start is the first point where the
+# price starts swinging and KEEPS swinging; the kickoff line is the last
+# price before that.
+
+ONSET_SWING = 0.08      # a 15-min price range this big counts as a swing
+ONSET_REPEAT = 3        # ...and at least this many of the next 6 windows must swing
+_WIN = 15 * 60
+
+
+def detect_onset(points: list[tuple[float, float]]) -> float | None:
+    """First time the price starts swinging AND keeps swinging (in-game), or
+    None if it never does. points = [(ts, price)] sorted, ~1 per minute. Pure."""
+    if len(points) < 10:
+        return None
+    ts = [p[0] for p in points]
+    px = [p[1] for p in points]
+
+    def swing(t0):
+        vals = [p for t, p in zip(ts, px) if t0 <= t < t0 + _WIN]
+        return (max(vals) - min(vals)) if len(vals) >= 2 else 0.0
+
+    t = ts[0]
+    while t < ts[-1] - _WIN:
+        if swing(t) > ONSET_SWING:
+            later = [swing(t + k * _WIN) for k in range(1, 7) if t + k * _WIN < ts[-1]]
+            if sum(s > ONSET_SWING / 2 for s in later) >= min(ONSET_REPEAT, len(later)) and later:
+                # back up to the first minute of this window that left the prior level
+                start_px = [p for tt, p in zip(ts, px) if tt <= t]
+                base = start_px[-1] if start_px else px[0]
+                for tt, p in zip(ts, px):
+                    if tt >= t and abs(p - base) > 0.02:
+                        return tt
+                return t
+        t += 60
+    return None
+
+
+def _pm_points(slug: str, start: float, end: float) -> list[tuple[float, float]]:
+    data = _connect("gateway.price_history.v1.PriceHistoryService/GetPriceHistory",
+                    {"symbol": slug, "fidelity": 1,
+                     "timestamp": {"startTimestamp": str(int(start)), "endTimestamp": str(int(end))}})
+    return [(p["timestamp"], p["longPrice"]) for p in data.get("history") or [] if p.get("longPrice") is not None]
+
+
+def recheck_polymarket_kickoffs(max_seconds: float = 900.0) -> dict:
+    """One-off repair: re-derive every stored Polymarket event start with the
+    end-too-soon check, and re-queue the CLV of any event whose start moved."""
+    started = time.time()
+    fills = db.list_acct_fills()
+    market_of = {}
+    for f in fills:
+        if f["venue"] == acct.POLY and f.get("event"):
+            market_of.setdefault(f["event"], f["market"])
+    changed, checked = [], 0
+    for k in db.list_acct_kickoffs():
+        if k["venue"] != acct.POLY or time.time() - started > max_seconds:
+            continue
+        try:
+            ko = pm_kickoff(k["event"], market_of.get(k["event"]))
+        except Exception as e:  # noqa: BLE001
+            log.warning("recheck failed for %s: %s", k["event"], e)
+            continue
+        checked += 1
+        time.sleep(_PM_PAUSE)
+        if (ko is None) != (k["kickoff_ts"] is None) or (ko and abs(ko - k["kickoff_ts"]) > 60):
+            db.store_acct_kickoff(acct.POLY, k["event"], ko)
+            changed.append((k["event"], k["kickoff_ts"], ko))
+    redo = {e for e, _, _ in changed}
+    markets = {f["market"] for f in fills if f["venue"] == acct.POLY and f.get("event") in redo}
+    db.delete_acct_clv(acct.POLY, markets)
+    return {"checked": checked, "changed": changed, "clv_requeued": len(markets)}

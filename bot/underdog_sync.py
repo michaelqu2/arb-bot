@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import time
 
 import requests
@@ -88,12 +89,54 @@ def _refresh(session: dict) -> dict:
     return login.load_session()
 
 
+class _RefreshLock:
+    """Cross-process lock around a token refresh. Underdog's refresh token is
+    single-use (rotated): two processes refreshing at once (the dashboard's
+    background sync and a hand-run `python -m bot.account_sync`) would both
+    spend the same token, which can get the whole login revoked. A lock file
+    created with O_EXCL is atomic on Windows and POSIX; a stale one (a
+    crashed process) is ignored after 60s."""
+
+    def __init__(self, timeout: float = 30.0):
+        self.path = str(login.HOME / "refresh.lock")
+        self.timeout = timeout
+        self.fd = None
+
+    def __enter__(self):
+        login.HOME.mkdir(parents=True, exist_ok=True)
+        deadline = time.time() + self.timeout
+        while True:
+            try:
+                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(self.path) > 60:
+                        os.remove(self.path)
+                        continue
+                except OSError:
+                    pass
+                if time.time() > deadline:
+                    raise UnderdogAuthError("another process is renewing the Underdog login - try again")
+                time.sleep(0.2)
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+
 def _session() -> dict:
     s = login.load_session()
     if not s or not (s.get("headers") or {}).get("authorization"):
         raise UnderdogAuthError("not logged in - run `python -m bot.underdog_login`")
     if time.time() > (s.get("access_expires_ts") or 0) - 60:
-        s = _refresh(s)
+        with _RefreshLock():
+            s = login.load_session()  # another process may have just renewed it
+            if time.time() > (s.get("access_expires_ts") or 0) - 60:
+                s = _refresh(s)
     return s
 
 
@@ -208,9 +251,16 @@ def sync_underdog(max_pages: int = 40) -> dict:
     data = _get("/v10/user/active_entry_slips", params, session)
     ix = _index(data.get("data") or {})
     active = [normalize_slip(s, ix, "active") for s in (data.get("data") or {}).get("entry_slips") or []]
-    db.upsert_ud_entries(rows + active)
+    # An entry we stored as open that's now in NEITHER list was cancelled or
+    # edited before lock (editing creates a new entry id) - it's no longer a
+    # bet, so it must stop counting as open money at risk.
+    seen = {r["entry_id"] for r in rows + active}
+    gone = [e for e in db.list_ud_entries() if e["state"] == "active" and e["entry_id"] not in seen]
+    for e in gone:
+        e["state"] = "cancelled"
+    db.upsert_ud_entries(rows + active + gone)
     db.record_acct_sync(UNDERDOG, None, f"{len(rows)} settled, {len(active)} active")
-    return {"settled": len(rows), "active": len(active)}
+    return {"settled": len(rows), "active": len(active), "cancelled": len(gone)}
 
 
 # --- ledger rows ------------------------------------------------------------------
@@ -220,6 +270,8 @@ def ledger_rows(entries: list[dict]) -> list[dict]:
     so every report/table/filter treats them like any other bet."""
     out = []
     for e in entries:
+        if e["state"] == "cancelled":
+            continue
         legs = json.loads(e["legs_json"] or "[]")
         sports = {leg["sport"] for leg in legs}
         settled = e["state"] == "settled"

@@ -121,3 +121,55 @@ def test_pikkit_rows_skip_live_bets_and_give_slips_one_clv():
     assert s["clv"]["novig"] == pytest.approx(0.55 * 0.5 - 0.25)
     assert s["ev"]["novig"] == pytest.approx(10 * (3.5 * 0.275 - 1))
     assert s["clv"]["book"] == pytest.approx((1 / 1.75) * (1 / 1.9) - (1 / 1.9) ** 2)
+
+
+def _flat_then_swinging(start, onset, end, step=60):
+    pts, t, i = [], start, 0
+    while t <= end:
+        if t < onset:
+            p = 0.50
+        else:
+            i += 1
+            p = 0.5 + (0.2 if i % 4 < 2 else -0.2) * min(1, i / 5)
+        pts.append((t, p))
+        t += step
+    return pts
+
+
+def test_detect_onset_finds_where_play_starts():
+    pts = _flat_then_swinging(0, 3 * 3600, 6 * 3600)
+    on = c.detect_onset(pts)
+    assert on is not None and abs(on - 3 * 3600) <= 5 * 60
+
+
+def test_detect_onset_ignores_a_single_pregame_news_jump():
+    pts = [(t, 0.50 if t < 2 * 3600 else 0.62) for t in range(0, 6 * 3600, 60)]
+    assert c.detect_onset(pts) is None
+
+
+def _event(listed, finished=None, markets=()):
+    return {"event": {"startTime": listed, "finishedTimestamp": finished, "markets": list(markets)}}
+
+
+def test_pm_kickoff_keeps_a_normal_listed_start(monkeypatch):
+    # markets that end early BY DESIGN (1st quarter) must not trigger the check
+    ev = _event("2026-10-11T17:00:00Z", "2026-10-11T20:15:00Z",
+                [{"slug": "q1", "endDate": "2026-10-11T17:35:00Z"}])
+    monkeypatch.setattr(c, "_connect", lambda m, b: ev)
+    assert c.pm_kickoff("e") == c.acct._iso_ts("2026-10-11T17:00:00Z")
+
+
+def test_pm_kickoff_rederives_a_start_that_was_really_the_end(monkeypatch):
+    listed = c.acct._iso_ts("2026-10-10T20:00:00Z")
+    ev = _event("2026-10-10T20:00:00Z", "2026-10-10T20:18:39Z", [{"slug": "tot", "endDate": "2026-10-10T20:21:00Z"}])
+    monkeypatch.setattr(c, "_connect", lambda m, b: ev)
+    monkeypatch.setattr(c, "_pm_points", lambda slug, s, e: _flat_then_swinging(listed - 8 * 3600, listed - 3 * 3600, listed))
+    ko = c.pm_kickoff("e", "tot")
+    assert ko is not None and abs(ko - (listed - 3 * 3600)) <= 5 * 60
+
+
+def test_pm_kickoff_gives_up_rather_than_guessing(monkeypatch):
+    ev = _event("2026-09-08T09:05:00Z", "2026-09-08T08:59:00Z")
+    monkeypatch.setattr(c, "_connect", lambda m, b: ev)
+    monkeypatch.setattr(c, "_pm_points", lambda slug, s, e: [(s + i * 60, 0.5) for i in range(400)])
+    assert c.pm_kickoff("e", "m") is None

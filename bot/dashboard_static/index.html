@@ -63,6 +63,7 @@
   .hero-card .hero-sub { font-size: 11.5px; color: var(--muted-2); margin-top: 4px; }
 
   .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
+  .two-col > * { min-width: 0; }  /* a wide table must scroll inside its column, not widen the page */
   @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
 
   .pos { color: var(--green); } .neg { color: var(--red); } .muted { color: var(--muted); }
@@ -1331,8 +1332,10 @@ function renderAccounts(d) {
       <div class="row"><span class="label">Bonuses</span><span>${money(cash.bonuses)}</span></div>
       <div class="row"><span class="label">Transfers</span><span>${money(cash.transfers)}</span></div>
       <div class="row"><span class="label">Net money in</span><span>${money(cash.net_in)}</span></div></div></div>` +
-    (rec ? `<div class="note">Check: money in + every trade = ${money(rec.implied)}; Polymarket reports ${money(rec.reported)}
-      (gap ${money(rec.gap, true)} — bookkeeping its activity feed doesn't show, e.g. margin or bonus holds).</div>` : '');
+    (rec ? `<div class="note">Check: money in + every trade = ${money(rec.implied)}. Polymarket reports ${money(rec.reported)}, which includes
+      ${money(rec.margin)} held as collateral for open short positions, so its cash is ${money(rec.reported - rec.margin)}.
+      Difference: ${money(rec.gap, true)} — a fixed amount that doesn't change as you trade (it was −$150 on Oct 13, matching
+      one of your two $150 deposits on Jul 5 / Jul 7), so it's a one-off cash item Polymarket's activity feed doesn't show, not a trade.</div>` : '');
 }
 
 const PAGE_API_VERSION = 6;

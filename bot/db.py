@@ -2949,3 +2949,10 @@ def store_ud_line_snaps(rows) -> None:
 
 def list_ud_line_snaps() -> list[dict]:
     return _acct_select("SELECT * FROM ud_line_snaps ORDER BY ts")
+
+
+def delete_acct_clv(venue: str, markets) -> None:
+    """Forget stored closes so the next CLV update looks them up again."""
+    with get_conn() as conn:
+        conn.executemany("DELETE FROM acct_clv WHERE venue = ? AND market = ?",
+                         [(venue, m) for m in markets])
