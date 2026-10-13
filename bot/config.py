@@ -376,6 +376,13 @@ ARB_LEG_MODE = os.environ.get("ARB_LEG_MODE", "parallel")
 # times (at the best price keeping the pair >= ARB_RETRY_MIN_EDGE) before
 # selling the filled leg back. -0.01: a pair at -1c beats a 1-2c sell-back.
 ARB_LEG_RETRIES = int(os.environ.get("ARB_LEG_RETRIES", "3"))
+# "ab": pick one of ARB_AB_MODES at random per attempt (logged as `mode`).
+ARB_AB_MODES = os.environ.get("ARB_AB_MODES", "parallel,pm_first,pm_rest")
+# "pm_rest": the Polymarket leg rests this long (good-till-date) instead of IOC.
+PM_REST_SECONDS = float(os.environ.get("PM_REST_SECONDS", "2.0"))
+# Polymarket create(synchronousExecution=True): the final order state comes
+# back in the create response (no 0.3-1s retrieve polling).
+PM_SYNC_EXECUTION = os.environ.get("PM_SYNC_EXECUTION", "1") == "1"
 ARB_RETRY_MIN_EDGE = float(os.environ.get("ARB_RETRY_MIN_EDGE", "-0.01"))
 # Per-leg slippage budgets (2026-10-12; default = ARB_MAX_SLIPPAGE_CENTS):
 # Polymarket's is spent first because its cheap quote is the one that goes.

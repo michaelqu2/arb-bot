@@ -92,6 +92,8 @@ _PAPER_MAKER = None
 _LEADLAG = None
 # Polymarket-side maker paper test (config.PM_MAKER_PAPER) - see bot/pm_maker.py.
 _PM_MAKER = None
+# Latest Polymarket game-state poller (bot/game_state.py), for event logging.
+_GAME_STATE = None
 
 log = logging.getLogger("live_detector")
 
@@ -209,6 +211,15 @@ def _write_event(out, kind: str, game, combo: dict | None,
         "leg_2_price": combo.get("leg_2_price") if combo else None,
         "kalshi_ask_size": combo.get("kalshi_ask_size") if combo else None,
     }
+    # Game period when the event happened (2026-10-12): data to check
+    # whether gaps cluster around breaks / scoring moments.
+    if _GAME_STATE is not None:
+        try:
+            st = _GAME_STATE.state(getattr(game, "pm_slug", None))
+            if st is not None:
+                rec["period"] = st[0]
+        except Exception:  # noqa: BLE001 - never break logging
+            pass
     if duration is not None:
         rec["duration_s"] = round(duration, 1)
         rec["peak_edge"] = game.window_peak
@@ -3584,7 +3595,7 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     out_path = out_path or time.strftime("data/live_windows_%Y%m%d.jsonl")
     out = open(out_path, "a", buffering=1)
 
-    global _MAKER, _PAPER_MAKER, _LEADLAG, _PM_MAKER
+    global _MAKER, _PAPER_MAKER, _LEADLAG, _PM_MAKER, _GAME_STATE
     if config.PM_MAKER_PAPER:
         from . import pm_maker as _pmm
         _PM_MAKER = _pmm.PMMakerPaper(time.strftime("data/pm_maker_paper_%Y%m%d.jsonl"))
@@ -3602,6 +3613,7 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     if config.MAKER_PAPER or config.MAKER_MODE:
         from . import game_state as _gs
         gstate = _gs.GameStatePoller(time.strftime("data/game_periods_%Y%m%d.jsonl"))
+        _GAME_STATE = gstate
 
         async def _poll_game_state(g=gstate):
             loop = asyncio.get_running_loop()

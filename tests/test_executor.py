@@ -1696,3 +1696,93 @@ def test_retry_cap_never_goes_below_the_floor():
     assert cap is not None and 1 - 0.40 - cap - fee(0.40, cap) >= -0.01 - 1e-9
     assert 1 - 0.40 - (cap + 0.005) - fee(0.40, cap + 0.005) < -0.01
     assert executor._retry_cap(0.40, fee, floor=0.5, kalshi_leg=False, step=0.005, start=0.5) is None
+
+
+def _order(state, cum, avg="0.0000", intent="ORDER_INTENT_BUY_LONG"):
+    return {"id": "o1", "state": state, "cumQuantity": cum, "leavesQuantity": 0 if state != "ORDER_STATE_NEW" else 1,
+            "avgPx": {"value": avg}, "intent": intent}
+
+
+def test_sync_final_result_reads_the_last_execution():
+    # live shape 2026-10-12: NEW then EXPIRED, each carrying the order record
+    resp = {"id": "o1", "executions": [{"type": "EXECUTION_TYPE_NEW", "order": _order("ORDER_STATE_NEW", 0)},
+                                       {"type": "EXECUTION_TYPE_EXPIRED", "order": _order("ORDER_STATE_EXPIRED", 0)}]}
+    r = executor._sync_final_result(resp, 1)
+    assert r["status"] == "unfilled" and r["final"] is True
+    filled = {"executions": [{"order": _order("ORDER_STATE_FILLED", 1, "0.7700", "ORDER_INTENT_BUY_SHORT")}]}
+    r = executor._sync_final_result(filled, 1)
+    assert r["status"] == "filled" and r["fill_price"] == 0.23        # short reported in long terms
+    assert executor._sync_final_result({"executions": [{"order": _order("ORDER_STATE_NEW", 0)}]}, 1) is None
+    assert executor._sync_final_result({"executions": []}, 1) is None
+
+
+class _RestClient:
+    def __init__(self, states):
+        self.states, self.cancelled, self.created = list(states), [], []
+        self.orders = self
+    def create(self, body):
+        self.created.append(body)
+        return {"id": "o1", "executions": [{"order": _order("ORDER_STATE_NEW", 0)}]}
+    def retrieve(self, oid):
+        st = self.states.pop(0) if self.states else "ORDER_STATE_NEW"
+        return {"order": _order(st, 1 if st == "ORDER_STATE_FILLED" else 0, "0.4500")}
+    def cancel(self, oid, params):
+        self.cancelled.append(oid)
+    def close(self):
+        pass
+
+
+def test_resting_order_fill_is_caught(monkeypatch):
+    c = _RestClient(["ORDER_STATE_NEW", "ORDER_STATE_FILLED"])
+    monkeypatch.setattr(executor, "_polymarket_client", lambda: c)
+    monkeypatch.setattr(executor.time, "sleep", lambda s: None)
+    r = executor._place_polymarket_resting("S", "long", 0.45, 1, 2.0)
+    assert r["status"] == "filled" and r["fill_count"] == 1
+    assert c.created[0]["tif"] == "TIME_IN_FORCE_GOOD_TILL_DATE" and c.created[0]["goodTillTime"].endswith("Z")
+
+
+def test_resting_order_expiry_is_a_clean_miss(monkeypatch):
+    c = _RestClient(["ORDER_STATE_NEW", "ORDER_STATE_EXPIRED"])
+    monkeypatch.setattr(executor, "_polymarket_client", lambda: c)
+    monkeypatch.setattr(executor.time, "sleep", lambda s: None)
+    r = executor._place_polymarket_resting("S", "long", 0.45, 1, 2.0)
+    assert r["status"] == "unfilled" and not c.cancelled
+
+
+def test_resting_order_that_never_resolves_is_cancelled_then_unknown(monkeypatch):
+    c = _RestClient([])                        # stays NEW forever
+    monkeypatch.setattr(executor, "_polymarket_client", lambda: c)
+    clock = [1000.0]
+    monkeypatch.setattr(executor.time, "time", lambda: clock[0])
+    monkeypatch.setattr(executor.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    r = executor._place_polymarket_resting("S", "long", 0.45, 1, 2.0)
+    assert c.cancelled == ["o1"] and r["status"] == "unknown"
+
+
+def test_ab_mode_picks_one_of_the_configured_orders(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    seen = set()
+    for _ in range(20):
+        sent, unwinds = _seq_orders(monkeypatch, [1], [1])
+        monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "ab")
+        monkeypatch.setattr(executor.config, "ARB_AB_MODES", "parallel,pm_first")
+        r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                                 RiskManager(), 10.0)
+        assert r["status"] == "complete"
+        seen.add(tuple(v for v, *_ in sent))
+    assert {("polymarket_us", "kalshi")} <= seen       # pm_first order seen
+    assert len(seen) >= 1
+
+
+def test_pm_rest_mode_uses_the_resting_order_then_kalshi(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [1], [])
+    monkeypatch.setattr(executor.config, "ARB_LEG_MODE", "pm_rest")
+    rested = []
+    monkeypatch.setattr(executor, "_place_polymarket_resting",
+                        lambda slug, side, price, count, secs: rested.append(secs) or
+                        {"status": "filled", "fill_count": 1.0, "fill_price": price})
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
+                                             RiskManager(), 10.0)
+    assert r["status"] == "complete" and rested == [executor.config.PM_REST_SECONDS]
+    assert [v for v, *_ in sent] == ["kalshi"]

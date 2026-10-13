@@ -517,18 +517,91 @@ def _place_polymarket_order(market_slug: str, side: str, price: float, size: flo
     layer - a real gap, not an oversight; noted rather than papered over.
     """
     body = _build_polymarket_order_request(market_slug, side, price, size, count=count)
+    if config.PM_SYNC_EXECUTION:
+        body["synchronousExecution"] = True
 
     client = _polymarket_client()
     try:
         resp = client.orders.create(body)
-        result = _parse_polymarket_fill(resp, body["quantity"], body["intent"])
-        if result["status"] != "filled":
+        result = _sync_final_result(resp, body["quantity"])
+        if result is None:
+            result = _parse_polymarket_fill(resp, body["quantity"], body["intent"])
+        if result["status"] != "filled" and not result.get("final"):
             # The create() response's `executions` can be empty for an order
             # that filled (live 2026-10-11) - confirm from the order record.
             result = _confirm_polymarket_fill(client, resp.get("id"), body["quantity"], result)
     finally:
         _pm_release(client)
     return result
+
+
+def _place_polymarket_resting(market_slug: str, side: str, price: float, count: int,
+                              seconds: float) -> dict:
+    """
+    A Polymarket order that RESTS for `seconds` instead of IOC (2026-10-12,
+    ARB_LEG_MODE "pm_rest"): Polymarket's cheap quote is usually gone by
+    the time an IOC lands, but prices often flicker back within a second or
+    two. Sent good-till-date (Polymarket itself expires it - verified live:
+    an order with goodTillTime +4s read EXPIRED ~6s later - so it can't be
+    left behind by a crash), then watched until it is terminal. Past the
+    deadline it is canceled and re-read; if its state still can't be
+    confirmed the result is "unknown" (the caller alerts, never guesses).
+    """
+    import datetime
+    body = _build_polymarket_order_request(market_slug, side, price, price, count=count)
+    gtt = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)
+    body.update(tif="TIME_IN_FORCE_GOOD_TILL_DATE",
+                goodTillTime=gtt.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), synchronousExecution=True)
+    client = _polymarket_client()
+    try:
+        resp = client.orders.create(body)
+        oid = resp.get("id")
+        rec = _sync_final_result(resp, count)
+        if rec is not None:
+            return rec
+        deadline = time.time() + seconds + 1.5
+        while time.time() < deadline:
+            time.sleep(0.15)
+            try:
+                rec = _polymarket_fill_from_order(client.orders.retrieve(oid)["order"], count)
+            except Exception:  # noqa: BLE001 - a fresh order can 404 briefly
+                rec = None
+            if rec is not None:
+                return rec
+        try:
+            client.orders.cancel(oid, {"marketSlug": market_slug})
+        except Exception as e:  # noqa: BLE001
+            log.warning("cancel of resting Polymarket order %s failed: %s", oid, e)
+        for _ in range(8):
+            time.sleep(0.25)
+            try:
+                rec = _polymarket_fill_from_order(client.orders.retrieve(oid)["order"], count)
+            except Exception:  # noqa: BLE001
+                rec = None
+            if rec is not None:
+                return rec
+        return {"status": "unknown", "fill_count": None, "fill_price": None, "order_id": oid}
+    finally:
+        _pm_release(client)
+
+
+def _sync_final_result(resp: dict, quantity: int) -> dict | None:
+    """With synchronousExecution (config.PM_SYNC_EXECUTION, 2026-10-12),
+    create() returns the order's executions including the final one (live:
+    EXECUTION_TYPE_NEW then EXECUTION_TYPE_EXPIRED, each carrying the order
+    record). If the LAST execution's order is in a terminal state, that is
+    the authoritative result - no retrieve() polling needed (which took
+    0.3-1s because a fresh order 404s on retrieve). Otherwise None."""
+    execs = resp.get("executions") or []
+    if not execs:
+        return None
+    order = execs[-1].get("order") or {}
+    if order.get("state") not in _PM_TERMINAL_STATES:
+        return None
+    rec = _polymarket_fill_from_order(order, quantity)
+    if rec is not None:
+        rec["final"] = True
+    return rec
 
 
 def _confirm_polymarket_fill(client, order_id, quantity: int, fallback: dict) -> dict:
@@ -1130,6 +1203,12 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
             return None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
+    def _p_rest(limit):
+        r = _place_polymarket_resting(poly_ref, poly_side, limit, 1, config.PM_REST_SECONDS)
+        if r.get("status") == "unknown":
+            return None
+        return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
+
     def _safe(fn, *a, venue=""):
         try:
             return fn(*a)
@@ -1154,16 +1233,20 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
         raise LegFailure(f"leg state unknown for {pair}")
 
     mode = config.ARB_LEG_MODE
+    if mode == "ab":   # A/B test: pick a leg order at random per attempt
+        import random
+        mode = random.choice([m.strip() for m in config.ARB_AB_MODES.split(",") if m.strip()])
     liq = liquidity or {}
     log.info("Sending %s for %s: kalshi %s @ <=%.2f (ask %s, %s available) and polymarket_us "
              "%s @ <=%.3f (ask %s, %s available), x1",
-             "POLYMARKET FIRST" if mode == "pm_first" else "BOTH legs at once", pair,
+             {"pm_first": "POLYMARKET FIRST", "pm_rest": "POLYMARKET RESTING FIRST"}.get(
+                 mode, "BOTH legs at once"), pair,
              kalshi_side, kalshi_limit, liq.get("kalshi_ask"), liq.get("kalshi_size"),
              poly_side, poly_limit, liq.get("poly_ask"), liq.get("poly_size"))
     t_sent = time.time()
     retries = {"kalshi": 0, "polymarket": 0}
-    if mode == "pm_first":
-        ps = _safe(_p, poly_limit, venue="Polymarket")
+    if mode in ("pm_first", "pm_rest"):
+        ps = _safe(_p_rest if mode == "pm_rest" else _p, poly_limit, venue="Polymarket")
         if ps is None:
             unknown(None, ps)
         ks = (0, None) if ps[0] < 1 else _safe(_k, kalshi_limit, venue="Kalshi")
@@ -1195,7 +1278,7 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
             if p_got >= 1:
                 poly_limit = cap
                 break
-    elif p_got >= 1 and k_got < 1 and mode == "pm_first":
+    elif p_got >= 1 and k_got < 1 and mode in ("pm_first", "pm_rest"):
         p_px = p_px or poly_limit
         cap = _retry_cap(p_px, fee_of, floor=floor, kalshi_leg=True, step=0.01,
                          start=kalshi_limit)

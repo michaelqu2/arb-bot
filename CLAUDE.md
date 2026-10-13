@@ -4560,3 +4560,26 @@ ARB_RETRY_MIN_EDGE (-1c; beats a 1-2c sell-back) before the filled leg is
 sold back. Attempt log now carries mode + retries. If Polymarket still
 can't be caught first, the next step is a server near the exchanges.
 1,676 tests.
+"Outside the box" round, 2026-10-12 ~17:55 (Michael: "do all of these"):
+  1. **A/B leg order**: `ARB_LEG_MODE=ab` (.env) picks one of
+     `ARB_AB_MODES` ("parallel,pm_first,pm_rest") at random per attempt;
+     the attempt log records `mode` + `retries`.
+  2. **pm_rest**: `executor._place_polymarket_resting()` - the Polymarket
+     leg rests PM_REST_SECONDS (2s) good-till-date (Polymarket expires it
+     itself - verified live), then Kalshi; past the deadline it is
+     canceled and re-read, unresolvable -> "unknown" alert.
+  3. **Lead-lag fires on the Kalshi move itself**: LEADLAG_CONFIRM_S=0.
+  4. **Gap-duration analysis** (post-ghost-fix): only ~6% of gaps last
+     >= 1s; best families NFL 1H spread (7/29 >= 1s), ATP Challenger match
+     (17/187), NFL team totals.
+  5. **Game period logged on every window event** (`period`, from
+     `bot/game_state.py`) - data to test whether gaps cluster at breaks.
+  6. **Faster server**: docs/fast-server.md. Both exchanges sit behind
+     CDN edges 2-29ms from the PC (Kalshi: CloudFront lax53, Polymarket:
+     Cloudflare), so the ~100-150ms order time is edge -> origin; an AWS
+     us-east-1 VM should cut it. Needs Michael's account.
+  Also: `PM_SYNC_EXECUTION` (default on) - Polymarket create() with
+  synchronousExecution returns the final order state in the response
+  (`executor._sync_final_result`), replacing 0.3-1s of retrieve polling;
+  verified live on a real 1-contract fill (0.41s total, -$0.01 round
+  trip). 1,682 tests.

@@ -31,6 +31,7 @@ def _code_defaults_not_live_env(monkeypatch):
         "ARB_MAX_CONTRACTS": 0,
         "ARB_PARALLEL_LEGS": False,
         "ARB_LEG_MODE": "parallel",
+        "PM_SYNC_EXECUTION": False,
         "ARB_LEG_RETRIES": 0,
         "KEEP_ALIVE_CONNECTIONS": False,
         "ARB_KALSHI_SLIPPAGE_CENTS": None,
