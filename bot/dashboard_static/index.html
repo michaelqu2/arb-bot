@@ -173,6 +173,7 @@
 
 <div class="tabs">
   <button class="tab active" data-tab="all" onclick="showTab('all')">All bets</button>
+  <button class="tab" data-tab="arb" onclick="showTab('arb')">Arb bot</button>
   <button class="tab" data-tab="ev" onclick="showTab('ev')">+EV bot</button>
 </div>
 
@@ -257,24 +258,16 @@
       <div style="flex:1;min-width:300px"><h2>Cash vs. bonus-funded</h2><div class="table-wrap" id="udFunding"></div></div>
       <div style="flex:1;min-width:300px"><h2>By payout multiplier</h2><div class="table-wrap" id="udMult"></div></div>
     </div>
+    <div class="flex-gap" style="margin-top:14px">
+      <div style="flex:1.4;min-width:320px"><h2>Legs by stat</h2><div class="table-wrap" id="udLegStat"></div></div>
+      <div style="flex:1;min-width:260px"><h2>Higher vs. lower</h2><div class="table-wrap" id="udLegSide"></div></div>
+    </div>
+    <h2 style="margin-top:14px">Every leg <span class="muted" style="text-transform:none;font-weight:400">(click one for its entry)</span></h2>
+    <div class="table-wrap" id="udLegs" style="max-height:560px;overflow-y:auto"></div>
     <div class="note">Leg CLV compares each pick with the Kalshi player-prop market's fair price for the same line when the
       game started, versus the chance Underdog's own price implied. Only legs Kalshi lists can be priced (no NBA preseason,
       college football, esports, NHL shots, or fantasy points — Kalshi scores those differently). "EV vs. Underdog odds" only
       reflects the payout table, since Underdog prices almost every leg at −112. Click any row or entry for its legs.</div>
-  </div>
-
-  <div class="panel section" id="arbPanel" hidden>
-    <h2>🤖 Arb bot</h2>
-    <div class="sub" id="arbSync" style="margin-bottom:12px"></div>
-    <div class="hero-grid" id="arbHero" style="margin-bottom:14px"></div>
-    <div class="flex-gap">
-      <div style="flex:1.3;min-width:320px"><h2>Fill rate by leg order</h2><div class="table-wrap" id="arbModes"></div>
-        <div class="note">Each attempt is a 1-contract arb. "Leg order" is which exchange the bot sends first; a leg that
-          fills while the other misses gets sold back at a small loss.</div></div>
-      <div style="flex:1;min-width:280px"><h2>How trades ended</h2><div id="arbOutcomes"></div></div>
-    </div>
-    <h2 style="margin-top:18px">Trades <span class="muted" style="text-transform:none;font-weight:400">(click one for both legs)</span></h2>
-    <div class="table-wrap" id="arbTrades"></div>
   </div>
 
   <div class="panel section">
@@ -309,6 +302,29 @@
     <h2>🏦 Polymarket US money in / out</h2>
     <div id="accCash"></div>
   </div>
+</div>
+
+<div id="tab-arb" hidden>
+  <div id="arbErrors"></div>
+  <div class="panel section" id="arbPanel">
+    <h2>🤖 Arb bot — Kalshi ↔ Polymarket hedged pairs</h2>
+    <div class="sub" id="arbSync" style="margin-bottom:12px"></div>
+    <div class="hero-grid" id="arbHero" style="margin-bottom:14px"></div>
+    <div class="flex-gap">
+      <div style="flex:1.3;min-width:320px"><h2>Fill rate by leg order</h2><div class="table-wrap" id="arbModes"></div>
+        <div class="note">Each attempt is a 1-contract arb. "Leg order" is which exchange the bot sends first; a leg that
+          fills while the other misses gets sold back at a small loss.</div></div>
+      <div style="flex:1;min-width:280px"><h2>How trades ended</h2><div id="arbOutcomes"></div></div>
+    </div>
+    <div class="flex-gap" style="margin-top:18px">
+      <div style="flex:1;min-width:320px"><h2>By day</h2><div class="table-wrap" id="arbByDay"></div></div>
+      <div style="flex:1;min-width:280px"><h2>By sport</h2><div class="table-wrap" id="arbBySport"></div></div>
+    </div>
+    <h2 style="margin-top:18px">Trades <span class="muted" style="text-transform:none;font-weight:400">(click one for both legs)</span></h2>
+    <div class="table-wrap" id="arbTrades"></div>
+  </div>
+
+  <div class="empty" id="arbEmpty" hidden>No arb-bot trades synced yet — the sync reads them from the AWS server.</div>
 </div>
 
 <div id="tab-ev" hidden>
@@ -1042,6 +1058,25 @@ function renderAccounts(d) {
     $('udBreakeven').textContent = 'To break even, each leg must win: ' +
       ue.breakeven.map(b => `${pctPlain(b.per_leg, 1)} (${b.legs} legs @ ${b.multiplier}x)`).join(', ') +
       ` — your legs won ${ue.leg_win_rate == null ? '—' : pctPlain(ue.leg_win_rate, 0)}.`;
+    const legGroup = (rows, first) => rows.length ? `<table><thead><tr><th>${first}</th><th class="num">Legs</th><th class="num">Won-Lost</th>
+        <th class="num">Hit rate</th><th class="num">Median margin</th></tr></thead><tbody>` + rows.map(g => `<tr><td>${esc(g.group)}</td>
+        <td class="num">${g.legs}</td><td class="num">${g.won}-${g.lost}</td><td class="num ${g.win_rate >= 0.535 ? 'pos' : g.win_rate < 0.5 ? 'neg' : ''}">${pctPlain(g.win_rate, 0)}</td>
+        <td class="num ${g.median_margin == null ? 'muted' : cls(g.median_margin)}">${g.median_margin == null ? '—' : (g.median_margin > 0 ? '+' : '') + g.median_margin.toFixed(1)}</td></tr>`).join('') +
+        '</tbody></table>' : '<div class="empty">No graded legs</div>';
+    $('udLegStat').innerHTML = legGroup(u.legs_by_stat, 'Stat');
+    $('udLegSide').innerHTML = legGroup(u.legs_by_side, 'Side');
+    $('udLegs').innerHTML = `<table><thead><tr><th>Game day</th><th>Pick</th><th class="num">Actual</th><th class="num">Margin</th><th>Result</th>
+        <th class="num">UD odds</th><th class="num">UD chance</th><th class="num">Market</th><th class="num">Leg CLV</th><th>Entry</th></tr></thead><tbody>` +
+      u.legs.map(l => `<tr class="click" data-bet-venue="underdog" data-bet-market="${esc(l.entry_id)}">
+        <td>${dayStr(l.scheduled_ts)}</td><td class="wrap">${esc(l.label)} <span class="muted">· ${esc(l.sport)}</span></td>
+        <td class="num">${dash(l.actual)}</td>
+        <td class="num ${l.margin == null ? 'muted' : cls(l.margin)}">${l.margin == null ? '—' : (l.margin > 0 ? '+' : '') + (+l.margin).toFixed(1)}</td>
+        <td>${l.result === 'won' ? '<span class="pos">won</span>' : l.result === 'lost' ? '<span class="neg">lost</span>' : esc(l.result || '')}</td>
+        <td class="num">${esc(dash(l.american_price))}</td><td class="num">${l.ud_p == null ? '—' : pctPlain(l.ud_p, 0)}</td>
+        <td class="num" title="${esc(l.market_status || '')}">${l.market_p == null ? '<span class="muted">—</span>' : pctPlain(l.market_p, 1)}</td>
+        <td class="num">${l.leg_clv == null ? '—' : pts(l.leg_clv)}</td>
+        <td>${l.multiplier}x${l.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : ''} <span class="muted">${esc(l.entry_result || 'open')}</span></td></tr>`).join('') +
+      '</tbody></table>';
     $('udFunding').innerHTML = groupTable(u.by_funding, 'Funding', 'funding');
     $('udMult').innerHTML = groupTable(u.by_multiplier, 'Multiplier', 'multiplier');
   }
@@ -1069,7 +1104,7 @@ function renderAccounts(d) {
       (gap ${money(rec.gap, true)} — bookkeeping its activity feed doesn't show, e.g. margin or bonus holds).</div>` : '');
 }
 
-const PAGE_API_VERSION = 3;
+const PAGE_API_VERSION = 4;
 
 async function refreshAccounts() {
   try {
@@ -1105,12 +1140,11 @@ let currentTab = 'all';
 function showTab(t) {
   currentTab = t;
   for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b.dataset.tab === t);
-  document.getElementById('tab-all').hidden = t !== 'all';
-  document.getElementById('tab-ev').hidden = t !== 'ev';
+  for (const name of ['all', 'arb', 'ev']) document.getElementById('tab-' + name).hidden = t !== name;
   document.getElementById('resolveBtn').hidden = t !== 'ev';
-  document.getElementById('syncBtn').hidden = t !== 'all';
-  history.replaceState(null, '', t === 'all' ? location.pathname : '#ev');
-  (t === 'all' ? refreshAccounts : refresh)();
+  document.getElementById('syncBtn').hidden = t === 'ev';
+  history.replaceState(null, '', t === 'all' ? location.pathname : '#' + t);
+  (t === 'ev' ? refresh : refreshAccounts)();
 }
 for (const id of ['fDays', 'fOrigin', 'fVenue', 'fSport']) document.getElementById(id).addEventListener('change', refreshAccounts);
 
@@ -1295,8 +1329,10 @@ function openArbTrade(id) {
 
 function renderArb(a) {
   const $ = id => document.getElementById(id);
-  if (!a || !a.trades.length) { $('arbPanel').hidden = true; return; }
-  $('arbPanel').hidden = false;
+  const none = !a || !a.trades.length;
+  $('arbPanel').hidden = none;
+  $('arbEmpty').hidden = !none;
+  if (none) return;
   $('arbHero').innerHTML =
     heroCard('Arb trade P&L', money(a.trade_pnl, true), cls(a.trade_pnl), `${a.trades.length} trades since ${new Date(a.first_ts * 1000).toLocaleDateString()}`) +
     heroCard('Both legs filled', String(a.both_filled), 'muted', 'locked arbs') +
@@ -1313,7 +1349,24 @@ function renderArb(a) {
       <div>${esc(o.outcome)}</div>
       <div class="bucket-bar-bg"><div class="bucket-bar ${o.outcome.startsWith('both') ? 'pos' : o.outcome.startsWith('only') ? 'neg' : 'implied'}" style="width:${o.trades / max * 100}%"></div></div>
       <div>${o.trades}</div></div>`).join('');
-  $('arbTrades').innerHTML = arbTradeRows(a.trades.slice(0, 60));
+  $('arbTrades').innerHTML = arbTradeRows(a.trades.slice(0, 100));
+  const group = key => {
+    const g = {};
+    for (const t of a.trades) {
+      const k = key(t), x = g[k] || (g[k] = {n: 0, both: 0, one: 0, none: 0, pnl: 0});
+      x.n++; x.pnl += t.pnl || 0;
+      if (t.status === 'complete') x.both++;
+      else if ((t.status || '').startsWith('naked')) x.one++;
+      else if (['unfilled', 'both_missed', 'pm_missed'].includes(t.status)) x.none++;
+    }
+    return Object.entries(g);
+  };
+  const gTable = (rows, first) => `<table><thead><tr><th>${first}</th><th class="num">Trades</th><th class="num">Both filled</th>
+      <th class="num">One leg</th><th class="num">Nothing</th><th class="num">P&amp;L</th></tr></thead><tbody>` +
+    rows.map(([k, x]) => `<tr><td>${esc(k)}</td><td class="num">${x.n}</td><td class="num">${x.both}</td><td class="num">${x.one}</td>
+      <td class="num">${x.none}</td><td class="num ${cls(x.pnl)}">${money(x.pnl, true)}</td></tr>`).join('') + '</tbody></table>';
+  $('arbByDay').innerHTML = gTable(group(t => localDay(t.ts)).sort((x, y) => y[0].localeCompare(x[0])), 'Day');
+  $('arbBySport').innerHTML = gTable(group(t => t.sport).sort((x, y) => y[1].n - x[1].n), 'Sport');
   const s = a.last_sync;
   $('arbSync').textContent = s ? `Synced from the AWS server ${new Date(s.last_sync_ts * 1000).toLocaleString()} — ${s.note}` : '';
 }
@@ -1342,10 +1395,10 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-showTab(location.hash === '#ev' ? 'ev' : 'all');
+showTab({'#ev': 'ev', '#arb': 'arb'}[location.hash] || 'all');
 // The +EV tab used to refresh every 15s; account data changes only when a
 // sync lands, so the active tab refreshes once a minute.
-setInterval(() => (currentTab === 'all' ? refreshAccounts : refresh)(), 60000);
+setInterval(() => (currentTab === 'ev' ? refresh : refreshAccounts)(), 60000);
 
 </script>
 </body>

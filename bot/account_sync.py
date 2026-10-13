@@ -61,7 +61,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 3
+API_VERSION = 4
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -718,6 +718,9 @@ def api_data(days: int | None = None, origin: str | None = None,
             "summary": summarize(ud_rows),
             "ev": ud.ev_summary(ud_rows),
             "market": underdog_clv.leg_summary(ud_rows),
+            "legs": ud.leg_rows(ud_rows),
+            "legs_by_stat": ud.leg_groups(ud.leg_rows(ud_rows), lambda x: f"{x['sport']} · {(x['stat'] or '').replace('_', ' ')}"),
+            "legs_by_side": ud.leg_groups(ud.leg_rows(ud_rows), lambda x: x["choice"] or "?"),
             "by_funding": group_by(ud_rows, lambda r: r["funding"]),
             "by_multiplier": group_by(ud_rows, lambda r: f"{r['multiplier']}x"),
             "by_sport": group_by(ud_rows, lambda r: r["sport"]),

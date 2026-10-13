@@ -247,3 +247,43 @@ def ev_summary(rows: list[dict]) -> dict:
                       for n, m in sorted({(len(r["legs"]), r["multiplier"]) for r in have
                                           if r["multiplier"] and r["legs"]})],
     }
+
+
+def leg_rows(rows: list[dict]) -> list[dict]:
+    """Every leg of every Underdog entry, flattened, with how far the result
+    landed from the line in the picked direction (positive = cleared it)."""
+    out = []
+    for r in rows:
+        if r.get("venue") != UNDERDOG:
+            continue
+        for i, leg in enumerate(r.get("legs") or []):
+            margin = None
+            try:
+                actual, line = float(leg.get("actual")), leg.get("line")
+                if line is not None and leg.get("choice") in ("higher", "lower"):
+                    margin = actual - line if leg["choice"] == "higher" else line - actual
+            except (TypeError, ValueError):
+                pass
+            out.append({**{k: leg.get(k) for k in (
+                "label", "sport", "stat", "choice", "line", "actual", "result", "american_price", "ud_p",
+                "market_p", "market_method", "market_status", "leg_clv", "scheduled_ts", "game", "player")},
+                "margin": margin, "entry_id": r["market"], "entry_result": r["result"],
+                "entry_status": r["status"], "multiplier": r.get("multiplier"), "funding": r.get("funding")})
+    out.sort(key=lambda x: x.get("scheduled_ts") or 0, reverse=True)
+    return out
+
+
+def leg_groups(legs: list[dict], key) -> list[dict]:
+    groups = {}
+    for leg in legs:
+        if leg.get("result") in ("won", "lost"):
+            groups.setdefault(key(leg), []).append(leg)
+    out = []
+    for g, xs in groups.items():
+        won = sum(x["result"] == "won" for x in xs)
+        margins = sorted(x["margin"] for x in xs if x["margin"] is not None)
+        out.append({"group": g, "legs": len(xs), "won": won, "lost": len(xs) - won,
+                    "win_rate": won / len(xs),
+                    "median_margin": margins[len(margins) // 2] if margins else None})
+    out.sort(key=lambda o: o["legs"], reverse=True)
+    return out
