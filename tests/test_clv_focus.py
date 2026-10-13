@@ -91,3 +91,33 @@ def test_combine_prefers_kalshi_and_builds_slip_ev():
     assert [l["clv_source"] for l in r["legs"]] == ["kalshi", "underdog"]
     assert r["ev_at_close"] == pytest.approx(3.5 * 0.55 * 0.56 - 1)
     assert r["ev_at_pick"] == pytest.approx(3.5 * 0.53 * 0.53 - 1)
+
+
+def test_pikkit_rows_straight_bet_matches_pikkits_example():
+    # Pikkit's own example: a -110 bet (52.4%) vs a 54.1% kickoff line = +1.7%.
+    r = {"venue": "kalshi", "market": "M", "label": "x", "sport": "NFL", "type": "spread", "origin": "manual",
+         "status": "settled", "result": "win", "first_ts": 1.0, "pnl": 9.0, "clv_kind": "pregame",
+         "clv_pts": 0.017, "clv_entry": 0.524, "clv_stake": 52.4, "clv_fees": 1.0,
+         "close_fair": 0.541, "close_ask": 0.55, "kickoff_ts": 100.0}
+    [row] = c.pikkit_rows([r])
+    assert row["clv"]["novig"] == pytest.approx(0.017)
+    assert row["clv"]["book"] == pytest.approx(0.026)
+    assert row["ev"]["novig"] == pytest.approx(100 * 0.541 - 52.4)   # 100 contracts at 0.524
+
+
+def test_pikkit_rows_skip_live_bets_and_give_slips_one_clv():
+    live = {"venue": "kalshi", "market": "L", "label": "x", "sport": "NFL", "type": "t", "origin": "manual",
+            "status": "settled", "result": "win", "first_ts": 1.0, "pnl": 1.0, "clv_kind": "live", "clv_pts": 0.1}
+    slip = {"venue": "underdog", "market": "S", "label": "x", "sport": "NBA", "type": "pick'em", "origin": "manual",
+            "status": "settled", "result": "loss", "first_ts": 2.0, "pnl": -10.0, "cost": 10.0,
+            "multiplier": 2.5, "eff_multiplier": 3.5,
+            "legs": [{"p_pick_best": 0.5, "p_close_best": 0.55, "decimal_price": 1.9, "close_dec": 1.75,
+                      "clv_source": "underdog", "scheduled_ts": 5},
+                     {"p_pick_best": 0.5, "p_close_best": 0.5, "decimal_price": 1.9, "close_dec": 1.9,
+                      "clv_source": "underdog", "scheduled_ts": 6}]}
+    rows = c.pikkit_rows([live, slip])
+    assert [r["market"] for r in rows] == ["S"]
+    s = rows[0]
+    assert s["clv"]["novig"] == pytest.approx(0.55 * 0.5 - 0.25)
+    assert s["ev"]["novig"] == pytest.approx(10 * (3.5 * 0.275 - 1))
+    assert s["clv"]["book"] == pytest.approx((1 / 1.75) * (1 / 1.9) - (1 / 1.9) ** 2)

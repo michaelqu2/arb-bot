@@ -288,6 +288,7 @@ def attach_clv(rows: list[dict], fills: list[dict], clv_rows: list[dict]) -> Non
         side_is_a = r["side"] in ("yes", "long")
         r.update(clv_for_bet(ref, side_is_a, {"a_ask": c["a_ask"], "b_ask": c["b_ask"],
                                                "a_fair": c["a_fair"], "b_fair": c["b_fair"]}))
+        r["kickoff_ts"] = c["kickoff_ts"]
 
 
 def clv_summary(rows: list[dict]) -> dict:
@@ -374,3 +375,68 @@ def clv_verdict(rows: list[dict]) -> dict:
         "gross_dollars": sum(r["clv_gross"] for r in have),
         "fees": sum(r["clv_fees"] for r in have),
     }
+
+
+# --- Pikkit-style CLV rows ------------------------------------------------------
+# Michael (2026-10-13): "make it as close to the pikkit app as possible".
+# Pikkit (pikkit.com/closing-line-value): the benchmark is "the final line
+# before the game starts"; per-bet CLV = the kickoff line's implied
+# probability minus your odds' implied probability (a -110 bet at 52.4% vs a
+# 54.1% kickoff line = +1.7%); methods "No-Vig Fair Odds" (margin removed) and
+# "Respective Sportsbook" (the book you bet at, with its margin); parlays get
+# ONE overall CLV; headline stats are % of bets beating CLV and expected value.
+# Live bets have no pregame line to beat, so they're left out (as Pikkit
+# does for markets without a pre-start line).
+
+def _prod(xs):
+    out = 1.0
+    for x in xs:
+        out *= x
+    return out
+
+
+def pikkit_rows(rows: list[dict]) -> list[dict]:
+    """One CLV row per bet - Kalshi/Polymarket bets and Underdog slips alike -
+    with both methods. Expected profit = what the bet was worth at the
+    kickoff line (fees shown separately: sportsbooks have none, the
+    exchanges do)."""
+    out = []
+    for r in rows:
+        base = {"venue": r["venue"], "market": r["market"], "label": r["label"], "sport": r["sport"],
+                "type": r["type"], "origin": r["origin"], "status": r["status"], "result": r.get("result"),
+                "placed_ts": r["first_ts"], "pnl": r.get("pnl")}
+        if r["venue"] == "underdog":
+            legs = r.get("legs") or []
+            if not legs or any(l.get("p_close_best") is None for l in legs):
+                continue
+            mult = r.get("eff_multiplier") or r.get("multiplier")
+            pick_nv = [l.get("p_pick_best") for l in legs]
+            pick_bk = [1 / l["decimal_price"] if l.get("decimal_price") else None for l in legs]
+            # Same-book kickoff price: Underdog's own price at kickoff when
+            # that's the source, else the Kalshi fair price (no Underdog price).
+            kick_bk = [1 / l["close_dec"] if l.get("clv_source") == "underdog" and l.get("close_dec")
+                       else l["p_close_best"] for l in legs]
+            kick_nv = [l["p_close_best"] for l in legs]
+            if None in pick_nv or None in pick_bk:
+                continue
+            stake = r["cost"]
+            out.append({**base, "kind": "parlay", "legs": len(legs), "stake": stake, "fees": 0.0,
+                        "kickoff_ts": max(l.get("scheduled_ts") or 0 for l in legs),
+                        "your_prob": {"novig": _prod(pick_nv), "book": _prod(pick_bk)},
+                        "kick_prob": {"novig": _prod(kick_nv), "book": _prod(kick_bk)},
+                        "clv": {"novig": _prod(kick_nv) - _prod(pick_nv), "book": _prod(kick_bk) - _prod(pick_bk)},
+                        "ev": {"novig": stake * (mult * _prod(kick_nv) - 1), "book": stake * (mult * _prod(kick_bk) - 1)},
+                        "multiplier": mult})
+            continue
+        if r.get("clv_kind") != "pregame" or r.get("clv_pts") is None:
+            continue
+        entry, stake = r["clv_entry"], r["clv_stake"]
+        qty = stake / entry if entry else 0
+        out.append({**base, "kind": "straight", "legs": 1, "stake": stake, "fees": r["clv_fees"],
+                    "kickoff_ts": r.get("kickoff_ts"),
+                    "your_prob": {"novig": entry, "book": entry},
+                    "kick_prob": {"novig": r["close_fair"], "book": r["close_ask"]},
+                    "clv": {"novig": r["close_fair"] - entry, "book": r["close_ask"] - entry},
+                    "ev": {"novig": qty * r["close_fair"] - stake, "book": qty * r["close_ask"] - stake}})
+    out.sort(key=lambda x: x["placed_ts"], reverse=True)
+    return out

@@ -4766,3 +4766,18 @@ as regular x2.5 -> x3.5)").
   (`underdog_sync.BONUS_AS_REGULAR`) for EV/break-even only. Legs settled
   before 2026-10-13 have no Underdog close (only Kalshi where listed).
   NEEDS THE DASHBOARD RUNNING near game times to capture closes.
+
+**Pikkit-style CLV — 2026-10-13** (Michael: "dont do close do it right before
+kick off or something make it as close to the pikkit app as possible").
+Wording is now "kickoff line" (= the last price before the game starts,
+which is what the "close" always was). The All-bets tab's CLV section mirrors
+pikkit.com/closing-line-value: method switch No-vig fair odds / Same book
+("Respective Sportsbook"), period Day/Week/Month/Year/All, % of bets beating
+CLV with Pikkit's 60%-over-200-bets benchmark, average CLV (kickoff implied
+prob - your implied prob), expected profit vs actual over time, % beating CLV
+by sportsbook/league/bet type, every bet with your odds / kickoff line / CLV /
+check-mark. Underdog slips get ONE CLV like Pikkit's parlays (legs
+multiplied; bonus 2.5x valued as 3.5x). Live bets are excluded (no pregame
+line). Rows from `account_clv.pikkit_rows()`; expected profit excludes
+exchange fees, shown alongside. First read (Michael's pregame bets): no-vig
+51.6% beating, +0.7%, +$146 expected; same book 59.8%, +1.5%, +$381; fees $419.

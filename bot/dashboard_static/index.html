@@ -170,6 +170,13 @@
   .range .zero { position: absolute; top: -3px; width: 1px; height: 14px; background: var(--muted); }
   .range .bar { position: absolute; height: 8px; border-radius: 4px; }
   .range .dot { position: absolute; top: -2px; width: 12px; height: 12px; border-radius: 6px; margin-left: -6px; background: var(--text); }
+  .seg { display: inline-flex; background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 3px; gap: 2px; }
+  .seg button { background: none; box-shadow: none; color: var(--muted); padding: 6px 12px; border-radius: 7px; font-weight: 600; font-size: 12.5px; }
+  .seg button.on { background: var(--accent-dim); color: var(--text); }
+  .bench { height: 10px; background: #1a1e28; border-radius: 5px; position: relative; overflow: hidden; }
+  .bench i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 5px; }
+  .bench b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
+  .beat-yes { color: var(--green); font-weight: 700; } .beat-no { color: var(--red); font-weight: 700; }
 </style>
 </head>
 <body>
@@ -207,27 +214,45 @@
   </div>
 
   <div class="panel section" id="clvFocus">
-    <h2>📈 Are your bets beating the closing line?</h2>
-    <div class="sub" style="margin-bottom:14px">Closing-line value (CLV) is the best early test of whether betting is actually profitable:
-      if the price keeps moving your way after you bet, you're getting better prices than the final, best-informed market.
-      It settles far faster than wins and losses. Each card shows the average CLV per $1 staked with a 95% confidence range;
-      the call is only made when the whole range is on one side of zero.</div>
-    <div class="verdict-grid" id="clvVerdicts"></div>
-    <h2 style="margin-top:18px">Your pregame CLV by month</h2>
-    <div class="table-wrap" id="clvMonths"></div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+      <h2>📈 CLV — did you beat the line right before kickoff?</h2>
+      <div class="seg" id="clvMethod">
+        <button data-m="novig" class="on" title="Remove the market's margin from the kickoff line (fair odds)">No-vig fair odds</button>
+        <button data-m="book" title="Compare with the kickoff price at the book you bet at, margin included">Same book</button>
+      </div>
+    </div>
+    <div class="seg" id="clvPeriod" style="margin:6px 0 14px">
+      <button data-p="1">Day</button><button data-p="7">Week</button><button data-p="30">Month</button>
+      <button data-p="365">Year</button><button data-p="0" class="on">All time</button>
+    </div>
+    <div class="hero-grid" id="pkHero"></div>
+    <div id="pkBenchmark" style="margin:-6px 0 16px"></div>
+    <div class="two-col" style="margin-bottom:16px">
+      <div><h2>Expected vs. actual profit</h2><div id="pkChart"></div>
+        <div class="chart-legend">
+          <span><span class="swatch" style="background:var(--gold)"></span>Expected profit (from CLV)</span>
+          <span><span class="swatch" style="background:var(--accent)"></span>Actual profit</span>
+        </div></div>
+      <div><h2>% of bets beating CLV</h2><div class="seg" id="pkGroupBy" style="margin-bottom:8px">
+          <button data-g="venue" class="on">Sportsbook</button><button data-g="sport">League</button><button data-g="type">Bet type</button>
+        </div><div class="table-wrap" id="pkGroups"></div></div>
+    </div>
+    <h2>Bets <span class="muted" style="text-transform:none;font-weight:400">(click one for details)</span></h2>
+    <div class="table-wrap" id="pkBets" style="max-height:560px;overflow-y:auto"></div>
+    <div class="note" id="pkNote"></div>
   </div>
 
   <div class="section"><div class="hero-grid" id="accHero"></div></div>
 
   <div class="section two-col">
     <div class="panel">
-      <h2>💰 Bankroll — realized vs. closing-line value</h2>
+      <h2>💰 Bankroll — actual vs. kickoff-line value</h2>
       <div id="accChart"></div>
       <div class="chart-legend">
         <span><span class="swatch" style="background:var(--accent)"></span>Realized</span>
-        <span><span class="swatch" style="background:var(--gold);border-bottom:2px dashed var(--gold)"></span>If the closing line was right</span>
+        <span><span class="swatch" style="background:var(--gold);border-bottom:2px dashed var(--gold)"></span>At kickoff-line prices</span>
       </div>
-      <div class="note">The gold line values every bet at the market's closing price (after fees) instead of its result.
+      <div class="note">The gold line values every bet at the kickoff line (the last price before the game, after fees) instead of its result.
         Over time, real skill shows up in the gold line; the gap between the two lines is luck.</div>
     </div>
     <div class="panel">
@@ -1019,7 +1044,7 @@ const heroClick = (key, html) => html.replace('<div class="hero-card"', `<div cl
 // --- CLV focus ------------------------------------------------------------
 
 function legClvCell(l) {
-  if (l.clv != null) return `${pts(l.clv)} <span class="muted">${l.clv_source === 'kalshi' ? 'Kalshi' : 'UD close'}</span>`;
+  if (l.clv != null) return `${pts(l.clv)} <span class="muted">${l.clv_source === 'kalshi' ? 'Kalshi' : 'Underdog'}</span>`;
   if (l.ud_status === 'line_moved' && l.line_move != null)
     return `<span class="${cls(l.line_move)}">line ${l.line_move > 0 ? '+' : ''}${l.line_move}</span>`;
   if (l.clv_so_far != null) return `<span class="muted" title="game not started - movement so far">${(l.clv_so_far > 0 ? '+' : '') + (l.clv_so_far * 100).toFixed(1)} so far</span>`;
@@ -1069,27 +1094,134 @@ function underdogVerdict(u) {
   </div>`;
 }
 
-function renderClvFocus(f) {
-  const $ = id => document.getElementById(id);
-  $('clvVerdicts').innerHTML =
-    verdictCard('Your pregame bets — Kalshi + Polymarket', f.mine_pregame, 'Compared with the fair (mid) price at kickoff — the standard closing line.') +
-    verdictCard('Your live bets', f.mine_live, 'No true close for in-game bets: compared with the price 5 minutes after you bought. Noisier.') +
-    underdogVerdict(f.underdog) +
-    verdictCard('Bot trades', f.bot, 'Mostly one-leg arb fills and sell-backs, which are hedges by design — not a skill read.');
-  const months = f.by_month || [];
-  $('clvMonths').innerHTML = months.length ? `<table><thead><tr><th>Month</th><th class="num">Bets</th><th class="num">Beat close</th>
-      <th class="num">CLV before fees</th><th class="num">CLV after fees</th><th class="num">95% range after fees</th><th class="num">Worth after fees</th></tr></thead><tbody>` +
-    months.map(m => `<tr><td>${esc(m.month)}</td><td class="num">${m.bets || 0}</td><td class="num">${m.bets ? pctPlain(m.beat_rate, 0) : '—'}</td>
-      <td class="num ${cls(m.avg_return_before_fees)}">${m.bets ? pct(m.avg_return_before_fees) : '—'}</td>
-      <td class="num ${cls(m.avg_return_after_fees)}">${m.bets ? pct(m.avg_return_after_fees) : '—'}</td>
-      <td class="num muted">${m.ci_low == null ? '—' : pct(m.ci_low) + ' to ' + pct(m.ci_high)}</td>
-      <td class="num ${cls(m.ev_dollars)}">${m.bets ? money(m.ev_dollars, true) : '—'}</td></tr>`).join('') + '</tbody></table>'
-    : '<div class="empty">No pregame bets with CLV in this filter</div>';
+
+
+// --- Pikkit-style CLV ---------------------------------------------------------
+// Mirrors pikkit.com/closing-line-value: the benchmark is the final line
+// before the game starts; CLV = kickoff-line implied probability minus your
+// odds' implied probability; methods No-vig fair / Same book; headline =
+// % of bets beating CLV (Pikkit's bar: 60%+ over 200+ bets) and expected profit.
+
+const PK = {method: 'novig', days: 0, groupBy: 'venue'};
+
+function american(p) {
+  if (p == null || p <= 0 || p >= 1) return '—';
+  return p >= 0.5 ? `${Math.round(-100 * p / (1 - p))}` : `+${Math.round(100 * (1 - p) / p)}`;
 }
+const clvPct = x => x == null ? '—' : `<span class="${cls(x)}">${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%</span>`;
+
+function pkSelected() {
+  const rows = (ACC && ACC.pikkit_clv) || [];
+  if (!PK.days) return rows;
+  const cut = Date.now() / 1000 - PK.days * 86400;
+  return rows.filter(r => r.placed_ts >= cut);
+}
+
+function pkStats(rows) {
+  const m = PK.method, n = rows.length;
+  const beat = rows.filter(r => r.clv[m] > 0).length;
+  const done = rows.filter(r => r.pnl != null);
+  const vals = rows.map(r => r.clv[m]);
+  const mean = n ? vals.reduce((a, b) => a + b, 0) / n : null;
+  const sd = n > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : null;
+  return {n, beat, beatRate: n ? beat / n : null, avg: mean, se: sd == null ? null : sd / Math.sqrt(n),
+          ev: rows.reduce((a, r) => a + r.ev[m], 0), fees: rows.reduce((a, r) => a + (r.fees || 0), 0),
+          actual: done.reduce((a, r) => a + r.pnl, 0), staked: rows.reduce((a, r) => a + r.stake, 0)};
+}
+
+function pkChart(rows) {
+  const el = document.getElementById('pkChart');
+  const byDay = {};
+  for (const r of rows) {
+    const d = localDay(r.placed_ts), x = byDay[d] || (byDay[d] = {ev: 0, pnl: 0});
+    x.ev += r.ev[PK.method]; x.pnl += r.pnl || 0;
+  }
+  const days = Object.keys(byDay).sort();
+  if (days.length < 2) { el.innerHTML = '<div class="empty">Not enough days in this period.</div>'; return; }
+  let ce = 0, cp = 0;
+  const series = days.map(d => (ce += byDay[d].ev, cp += byDay[d].pnl, {date: d, ev: ce, pnl: cp}));
+  const W = 640, H = 230, pad = {t: 14, r: 12, b: 24, l: 60}, w = W - pad.l - pad.r, h = H - pad.t - pad.b;
+  const all = series.flatMap(x => [x.ev, x.pnl]).concat([0]);
+  const lo = Math.min(...all), hi = Math.max(...all), span = (hi - lo) || 1;
+  const X = i => pad.l + i / (series.length - 1) * w, Y = v => pad.t + h - (v - lo) / span * h;
+  const path = k => series.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(x[k]).toFixed(1)}`).join(' ');
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="chart-svg">
+    <line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(0)}" y2="${Y(0)}" class="chart-zero-line"/>
+    <text x="${pad.l - 6}" y="${pad.t + 4}" class="axis-label" text-anchor="end">${moneyShort(hi, true)}</text>
+    <text x="${pad.l - 6}" y="${pad.t + h}" class="axis-label" text-anchor="end">${moneyShort(lo, true)}</text>
+    <path d="${path('ev')}" fill="none" stroke="var(--gold)" stroke-width="2"/>
+    <path d="${path('pnl')}" fill="none" stroke="var(--accent)" stroke-width="2"/>
+    ${series.map((x, i) => `<circle cx="${X(i)}" cy="${Y(x.ev)}" r="3" fill="var(--gold)" class="click" data-day="${x.date}"><title>${x.date}: expected ${money(x.ev, true)} · actual ${money(x.pnl, true)}</title></circle>`).join('')}
+    <text x="${pad.l}" y="${H - 6}" class="axis-label">${esc(days[0].slice(5))}</text>
+    <text x="${W - pad.r}" y="${H - 6}" class="axis-label" text-anchor="end">${esc(days[days.length - 1].slice(5))}</text>
+  </svg>`;
+}
+
+function pkGroups(rows) {
+  const g = {};
+  for (const r of rows) (g[r[PK.groupBy]] = g[r[PK.groupBy]] || []).push(r);
+  const out = Object.entries(g).map(([k, rs]) => ({k, ...pkStats(rs)})).sort((a, b) => b.beatRate - a.beatRate);
+  document.getElementById('pkGroups').innerHTML = out.length ? `<table><thead><tr><th></th><th class="num">Bets</th>
+      <th class="num">Beat CLV</th><th class="num">Avg CLV</th><th class="num">Expected</th><th class="num">Actual</th></tr></thead><tbody>` +
+    out.map(o => `<tr class="click" data-field="${PK.groupBy}" data-value="${esc(o.k)}"><td>${esc(groupName(o.k))}</td><td class="num">${o.n}</td>
+      <td class="num"><div class="bench" style="width:70px;display:inline-block;vertical-align:middle;margin-right:6px">
+        <i style="width:${(o.beatRate * 100).toFixed(0)}%;background:${o.beatRate >= 0.6 ? 'var(--green)' : o.beatRate >= 0.5 ? 'var(--gold)' : 'var(--red)'}"></i></div>${pctPlain(o.beatRate, 0)}</td>
+      <td class="num">${clvPct(o.avg)}</td><td class="num ${cls(o.ev)}">${money(o.ev, true)}</td>
+      <td class="num ${cls(o.actual)}">${money(o.actual, true)}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No bets with CLV in this period</div>';
+}
+
+function renderPikkit() {
+  if (!ACC) return;
+  const m = PK.method, rows = pkSelected(), st = pkStats(rows), $ = id => document.getElementById(id);
+  for (const b of document.querySelectorAll('#clvMethod button')) b.classList.toggle('on', b.dataset.m === m);
+  for (const b of document.querySelectorAll('#clvPeriod button')) b.classList.toggle('on', +b.dataset.p === PK.days);
+  for (const b of document.querySelectorAll('#pkGroupBy button')) b.classList.toggle('on', b.dataset.g === PK.groupBy);
+  $('pkHero').innerHTML =
+    heroCard('Bets beating CLV', st.beatRate == null ? '—' : pctPlain(st.beatRate, 1), st.beatRate == null ? 'muted' : st.beatRate >= 0.6 ? 'pos' : st.beatRate >= 0.5 ? '' : 'neg', `${st.beat} of ${st.n} bets`) +
+    heroCard('Average CLV', st.avg == null ? '—' : clvPct(st.avg), '', 'kickoff line vs. your odds') +
+    heroCard('Expected profit', money(st.ev, true), cls(st.ev), `on ${money(st.staked)} staked`) +
+    heroCard('Exchange fees', money(st.fees), 'muted', `expected after fees ${money(st.ev - st.fees, true)}`) +
+    heroCard('Actual profit', money(st.actual, true), cls(st.actual), 'settled bets in this set');
+  const pctBeat = st.beatRate == null ? 0 : st.beatRate * 100;
+  $('pkBenchmark').innerHTML = st.n ? `<div class="sub" style="margin-bottom:5px">Pikkit's benchmark: beating CLV on <b>60%+</b> of bets over
+      <b>200+</b> bets means you're consistently beating the market — you're at ${pctBeat.toFixed(1)}% over ${st.n} bets.</div>
+    <div class="bench"><i style="width:${pctBeat}%;background:${pctBeat >= 60 ? 'var(--green)' : pctBeat >= 50 ? 'var(--gold)' : 'var(--red)'}"></i><b style="left:60%"></b></div>` : '';
+  pkChart(rows);
+  pkGroups(rows);
+  $('pkBets').innerHTML = rows.length ? `<table><thead><tr><th>Placed</th><th>Book</th><th>By</th><th>Bet</th>
+      <th class="num">Your odds</th><th class="num">Kickoff line</th><th class="num">CLV</th><th></th><th class="num">Expected</th><th class="num">Result</th></tr></thead><tbody>` +
+    rows.slice(0, 400).map(r => `<tr class="click" data-bet-venue="${esc(r.venue)}" data-bet-market="${esc(r.market)}">
+      <td>${dayStr(r.placed_ts)}</td><td>${venueName(r.venue)}</td><td>${pill(r.origin)}</td>
+      <td class="wrap">${esc(r.label)} <span class="muted">· ${esc(r.sport)}${r.kind === 'parlay' ? ` · ${r.legs}-leg slip` : ''}</span></td>
+      <td class="num">${american(r.your_prob[m])} <span class="muted">${pctPlain(r.your_prob[m], 1)}</span></td>
+      <td class="num">${american(r.kick_prob[m])} <span class="muted">${pctPlain(r.kick_prob[m], 1)}</span></td>
+      <td class="num">${clvPct(r.clv[m])}</td><td>${r.clv[m] > 0 ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
+      <td class="num ${cls(r.ev[m])}">${money(r.ev[m], true)}</td>
+      <td class="num ${r.pnl == null ? 'muted' : cls(r.pnl)}">${r.pnl == null ? 'open' : money(r.pnl, true)}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No bets with a kickoff line in this period.</div>';
+  const ci = st.se == null ? '' : ` Statistically, the average CLV is ${clvPct(st.avg)} ± ${(1.96 * st.se * 100).toFixed(1)}% (95% range) — ` +
+    (st.n < 30 ? 'too few bets to call.' : st.avg - 1.96 * st.se > 0 ? 'clearly above zero.' : st.avg + 1.96 * st.se < 0 ? 'clearly below zero.' : 'not yet clearly different from zero.');
+  const ud = ACC.clv_focus && ACC.clv_focus.underdog;
+  $('pkNote').innerHTML = `Kickoff line = the last price before the game started (Kalshi 1-minute prices, Polymarket's price history,
+    Underdog's board snapshotted every few minutes before each start). ${PK.method === 'novig' ? 'No-vig: the margin is removed from the kickoff line.' : 'Same book: the kickoff price at the book you bet at, margin included.'}
+    Underdog slips get one overall CLV (all legs multiplied, like Pikkit's parlays), counting bonus 2.5x entries as 3.5x.
+    ${ACC.clv_excluded_live ? `${ACC.clv_excluded_live} live (in-game) bets are left out — there's no pregame line to beat.` : ''}
+    ${ud ? `Underdog: ${ud.open_legs_tracked} open legs are being tracked toward kickoff (${ud.so_far_beating} moving your way so far).` : ''}${ci}`;
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('#clvMethod button, #clvPeriod button, #pkGroupBy button');
+  if (!b) return;
+  if (b.dataset.m) PK.method = b.dataset.m;
+  if (b.dataset.p !== undefined) PK.days = +b.dataset.p;
+  if (b.dataset.g) PK.groupBy = b.dataset.g;
+  renderPikkit();
+});
 
 function renderAccounts(d) {
   ACC = d;
-  renderClvFocus(d.clv_focus);
+  renderPikkit();
   const s = d.summary, c = d.clv.summary, st = d.streaks || {};
   const days = d.daily, last = days.length ? days[days.length - 1] : null;
   const $ = id => document.getElementById(id);
@@ -1106,10 +1238,10 @@ function renderAccounts(d) {
 
   $('accHero').innerHTML =
     heroClick('finished', heroCard('Realized PnL', money(s.pnl, true), cls(s.pnl), `${s.bets} finished bets`)) +
-    heroCard('At closing prices', last ? money(last.cumulative_clv_implied, true) : '—', last ? cls(last.cumulative_clv_implied) : 'muted', 'what the bets were worth at the close') +
+    heroCard('At kickoff prices', last ? money(last.cumulative_clv_implied, true) : '—', last ? cls(last.cumulative_clv_implied) : 'muted', 'what the bets were worth at the kickoff line') +
     heroCard('ROI', pct(s.roi), s.roi == null ? 'muted' : cls(s.roi), `${money(s.staked)} staked · ${money(s.fees)} fees`) +
     heroCard('Win rate', s.win_rate == null ? '—' : pctPlain(s.win_rate, 1), 'muted', `${s.wins}-${s.losses}-${s.pushes}`) +
-    heroClick('beat', heroCard('Beat the close', c.beat_rate == null ? '—' : pctPlain(c.beat_rate, 0), 'muted', `${c.bets} bets with CLV`)) +
+    heroClick('beat', heroCard('Beat CLV', c.beat_rate == null ? '—' : pctPlain(c.beat_rate, 0), 'muted', `${c.bets} bets with a kickoff line`)) +
     heroClick('open', heroCard('Open', money(d.open_at_risk), 'muted', `${d.open.length} positions at risk`)) +
     heroCard('Max drawdown', money(d.max_drawdown, true), cls(d.max_drawdown), `streak now: ${esc(st.current || '—')}`);
 
@@ -1164,7 +1296,7 @@ function renderAccounts(d) {
     $('udLegStat').innerHTML = legGroup(u.legs_by_stat, 'Stat');
     $('udLegSide').innerHTML = legGroup(u.legs_by_side, 'Side');
     $('udLegs').innerHTML = `<table><thead><tr><th>Game day</th><th>Pick</th><th class="num">Actual</th><th class="num">Margin</th><th>Result</th>
-        <th class="num">Your odds</th><th class="num">Fair at pick</th><th class="num">Fair at close</th><th class="num">CLV</th><th>Entry</th></tr></thead><tbody>` +
+        <th class="num">Your odds</th><th class="num">Fair at pick</th><th class="num">Fair at kickoff</th><th class="num">CLV</th><th>Entry</th></tr></thead><tbody>` +
       u.legs.map(l => `<tr class="click" data-bet-venue="underdog" data-bet-market="${esc(l.entry_id)}">
         <td>${dayStr(l.scheduled_ts)}</td><td class="wrap">${esc(l.label)} <span class="muted">· ${esc(l.sport)}</span></td>
         <td class="num">${dash(l.actual)}</td>
@@ -1203,7 +1335,7 @@ function renderAccounts(d) {
       (gap ${money(rec.gap, true)} — bookkeeping its activity feed doesn't show, e.g. margin or bonus holds).</div>` : '');
 }
 
-const PAGE_API_VERSION = 5;
+const PAGE_API_VERSION = 6;
 
 async function refreshAccounts() {
   try {
@@ -1330,13 +1462,13 @@ function clvBlock(b, close) {
                  not_checked: 'not looked up yet'}[b.clv_status] || b.clv_status;
     return `<div class="card"><h3>Closing line</h3><div class="empty">No CLV — ${esc(why)}.</div></div>`;
   }
-  return `<div class="card"><h3>Closing line (${b.clv_kind === 'live' ? 'live bet: price 5 min after buying' : 'pregame: price at kickoff'})</h3>
+  return `<div class="card"><h3>CLV (${b.clv_kind === 'live' ? 'live bet: price 5 min after buying' : 'kickoff line: last price before the game'})</h3>
     ${fact('Kickoff', close ? when(close.kickoff_ts) : '—')}
     ${fact('You paid (avg)', b.clv_entry.toFixed(3))}
-    ${fact('Fair price at close (mid)', b.close_fair.toFixed(3))}
-    ${fact('Cost to buy at close', b.close_ask.toFixed(3))}
+    ${fact('Kickoff line, no-vig (mid)', b.close_fair.toFixed(3))}
+    ${fact('Kickoff line, same book', b.close_ask.toFixed(3))}
     ${fact('CLV', `${pts(b.clv_pts)} pts · ${pct(b.clv_pct)}`)}
-    ${fact('Worth at close (after fees)', `<span class="${cls(b.clv_ev)}">${money(b.clv_ev, true)}</span>`)}
+    ${fact('Expected profit at kickoff line (after fees)', `<span class="${cls(b.clv_ev)}">${money(b.clv_ev, true)}</span>`)}
   </div>`;
 }
 

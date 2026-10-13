@@ -61,7 +61,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 5
+API_VERSION = 6
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -732,6 +732,8 @@ def api_data(days: int | None = None, origin: str | None = None,
         },
         # The headline (Michael 2026-10-13: "the most important i am looking at
         # is only the clv"): one verdict per kind of bet, with confidence.
+        "pikkit_clv": clv.pikkit_rows(rows),
+        "clv_excluded_live": sum(1 for r in rows if r.get("clv_kind") == "live"),
         "clv_focus": {
             "mine_pregame": clv.clv_verdict([r for r in rows if r["origin"] == "manual" and r.get("clv_kind") == "pregame"]),
             "mine_live": clv.clv_verdict([r for r in rows if r["origin"] == "manual" and r.get("clv_kind") == "live"]),
