@@ -12,7 +12,7 @@ cloud service, no external hosting.
 
     python -m bot.dashboard [--port 8765]
 
-Then open http://127.0.0.1:8765 in a browser. /accounts is the whole-
+Then open http://127.0.0.1:8765 in a browser. the "All bets" tab is the whole-
 account bet tracker (bot/account_sync.py - every Kalshi and Polymarket US
 trade, bot or hand-placed), re-synced in the background every
 config.ACCOUNT_SYNC_INTERVAL_S. The page auto-refreshes
@@ -86,7 +86,10 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path in ("/", "/index.html"):
             self._send_file("index.html", "text/html")
         elif url.path in ("/accounts", "/accounts.html"):
-            self._send_file("accounts.html", "text/html")
+            # The separate accounts page was folded into the main tracker.
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.end_headers()
         elif url.path == "/api/accounts":
             try:
                 data = account_sync.api_data(**_account_filters(url.query))
@@ -146,7 +149,7 @@ def main():
         threading.Thread(target=_sync_loop, args=(config.ACCOUNT_SYNC_INTERVAL_S,),
                          daemon=True, name="account-sync").start()
         print(f"Syncing Kalshi + Polymarket account history every "
-              f"{config.ACCOUNT_SYNC_INTERVAL_S / 60:.0f} min (Accounts page: /accounts)")
+              f"{config.ACCOUNT_SYNC_INTERVAL_S / 60:.0f} min (All bets tab)")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), _Handler)
     print(f"Dashboard running at http://127.0.0.1:{args.port} (Ctrl+C to stop)")
     print("Real trading data - stays on this machine, nothing is uploaded anywhere.")

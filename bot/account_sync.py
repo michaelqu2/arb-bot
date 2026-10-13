@@ -542,11 +542,28 @@ def daily(rows: list[dict]) -> list[dict]:
     for r in rows:
         if r["status"] != "open" and r["close_ts"]:
             by_day[_local_day(r["close_ts"])].append(r)
-    out, cum = [], 0.0
+    out, cum, cum_clv = [], 0.0, 0.0
     for day in sorted(by_day):
-        s = summarize(by_day[day])
+        rs = by_day[day]
+        s = summarize(rs)
         cum += s["pnl"]
-        out.append({"date": day, **s, "cumulative": cum})
+        # "If the closing line was right": each bet's value at closing prices
+        # (Kalshi/Polymarket CLV after fees, Underdog EV at close), falling
+        # back to its actual result when it has no closing price - so the two
+        # curves are directly comparable. The gap between them is luck.
+        clv_day, clv_n = 0.0, 0
+        for r in rs:
+            v = r.get("clv_ev")
+            if v is None:
+                v = r.get("close_ev_dollars")
+            if v is None:
+                v = r["pnl"]
+            else:
+                clv_n += 1
+            clv_day += v
+        cum_clv += clv_day
+        out.append({"date": day, **s, "cumulative": cum, "clv_implied": clv_day,
+                    "clv_n": clv_n, "cumulative_clv_implied": cum_clv})
     return out
 
 

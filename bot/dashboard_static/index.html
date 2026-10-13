@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>+EV Bet Analysis</title>
+<title>Bet Tracker</title>
 <style>
   :root {
     --bg: #0b0d12; --bg-alt: #12151c; --panel: #171a22; --panel-2: #1c202a;
@@ -119,21 +119,172 @@
   .cal-cell.cal-flat { background: var(--muted-2); color: #0b0d12; border-color: transparent; }
   .cal-legend { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11px; color: var(--muted); }
   .cal-legend .cal-cell { width: 14px; height: 14px; border-radius: 3px; }
+
+  /* Tabs + filters (added 2026-10-13 with the all-accounts tracker) */
+  .tabs { display: flex; gap: 6px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+  .tab { background: none; box-shadow: none; color: var(--muted); border-radius: 8px 8px 0 0; padding: 10px 16px;
+         border: 1px solid transparent; border-bottom: none; margin-bottom: -1px; font-weight: 600; }
+  .tab.active { color: var(--text); background: var(--panel); border-color: var(--border); }
+  .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
+  .filters label { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  select { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); padding: 7px 10px;
+           border-radius: 8px; font-size: 13px; }
+  .pill { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .pill.bot { color: var(--accent); border-color: rgba(91,157,255,0.45); }
+  .pill.manual { color: var(--gold); border-color: rgba(244,193,92,0.45); }
+  .pill.bonus { color: var(--gold); }
+  td.wrap { white-space: normal; min-width: 240px; }
+  .num { text-align: right; }
+  .pair-bars { display: grid; gap: 3px; }
+  .pair-bars .bucket-bar-bg { height: 9px; }
+  .bucket-bar.implied { background: #3a4152; }
+  .bucket-bar.actual { background: linear-gradient(90deg, var(--accent-dim), var(--accent)); }
+  .chart-line-clvacc { stroke: var(--gold); stroke-width: 1.75; stroke-dasharray: 5,4; }
+  .chart-dot-clvacc { fill: var(--gold); }
+  .note { color: var(--muted-2); font-size: 11.5px; margin-top: 10px; line-height: 1.5; }
+  .err { background: rgba(245,101,122,0.1); color: var(--red); border: 1px solid rgba(245,101,122,0.28);
+         padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; font-size: 13px; }
+  @media (max-width: 600px) { body { padding: 16px; } .bucket-row { grid-template-columns: 90px 1fr 80px; } }
 </style>
 </head>
 <body>
 
 <div class="topbar">
   <div>
-    <h1>📊 +EV Bet Analysis</h1>
+    <h1>📊 Bet Tracker</h1>
     <div class="sub" id="lastUpdated">loading…</div>
   </div>
   <div>
-    <a href="/accounts"><button class="ghost">📒 All account bets →</button></a>
-    <button class="ghost" id="resolveBtn" onclick="resolveNow()">Resolve pending fills</button>
+    <button class="ghost" id="syncBtn" onclick="syncNow()">⟳ Sync Kalshi · Polymarket · Underdog</button>
+    <button class="ghost" id="resolveBtn" onclick="resolveNow()" hidden>Resolve pending fills</button>
   </div>
 </div>
 
+<div class="tabs">
+  <button class="tab active" data-tab="all" onclick="showTab('all')">All bets</button>
+  <button class="tab" data-tab="ev" onclick="showTab('ev')">+EV bot</button>
+</div>
+
+<div id="tab-all">
+  <div id="accErrors"></div>
+  <div class="filters">
+    <label>Period <select id="fDays">
+      <option value="">All time</option><option value="7">Last 7 days</option>
+      <option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+    <label>Placed by <select id="fOrigin">
+      <option value="">Everyone</option><option value="manual">Me</option><option value="bot">Bot</option></select></label>
+    <label>Venue <select id="fVenue">
+      <option value="">All</option><option value="kalshi">Kalshi</option>
+      <option value="polymarket_us">Polymarket US</option><option value="underdog">Underdog</option></select></label>
+    <label>Sport <select id="fSport"><option value="">All</option></select></label>
+    <span class="sub" id="syncInfo"></span>
+  </div>
+
+  <div class="section"><div class="hero-grid" id="accHero"></div></div>
+
+  <div class="section two-col">
+    <div class="panel">
+      <h2>💰 Bankroll — realized vs. closing-line value</h2>
+      <div id="accChart"></div>
+      <div class="chart-legend">
+        <span><span class="swatch" style="background:var(--accent)"></span>Realized</span>
+        <span><span class="swatch" style="background:var(--gold);border-bottom:2px dashed var(--gold)"></span>If the closing line was right</span>
+      </div>
+      <div class="note">The gold line values every bet at the market's closing price (after fees) instead of its result.
+        Over time, real skill shows up in the gold line; the gap between the two lines is luck.</div>
+    </div>
+    <div class="panel">
+      <h2>📅 Calendar</h2>
+      <div id="accCalendar"></div>
+      <div class="cal-legend">
+        <span class="cal-cell cal-neg"></span><span>loss day</span>
+        <span class="cal-cell cal-flat"></span><span>flat</span>
+        <span class="cal-cell cal-pos"></span><span>profit day</span>
+        <span class="cal-cell cal-nodata"></span><span>no bets</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 style="margin-bottom:10px">Results breakdown</h2>
+    <div class="cards" id="accCards"></div>
+  </div>
+
+  <div class="panel section">
+    <h2>📈 Closing line value — did the price move your way after you bet?</h2>
+    <div class="hero-grid" id="clvHero" style="margin-bottom:12px"></div>
+    <div class="sub" id="clvCoverage"></div>
+    <div class="note">Pregame bets are compared with the fair (mid) price at kickoff, live bets with the price 5 minutes after
+      you bought. Beating the close consistently is the best early sign of a real edge — much less noisy than wins and
+      losses. Underdog Pick'em uses "EV at close" instead (see below), since Underdog keeps no pick-time price.</div>
+  </div>
+
+  <div class="section flex-gap">
+    <div class="panel"><h2>CLV by sport</h2><div class="table-wrap" id="clvSport"></div></div>
+    <div class="panel"><h2>CLV by bet type</h2><div class="table-wrap" id="clvType"></div></div>
+  </div>
+  <div class="section flex-gap">
+    <div class="panel"><h2>CLV by who placed it</h2><div class="table-wrap" id="clvOrigin"></div></div>
+    <div class="panel"><h2>CLV: pregame vs. live</h2><div class="table-wrap" id="clvKind"></div></div>
+  </div>
+
+  <div class="section flex-gap">
+    <div class="panel">
+      <h2>Price paid vs. how often it won</h2>
+      <div id="priceBuckets"></div>
+      <div class="note">Straight bets held to settlement. Grey = the win rate the price implied, blue = how often they
+        actually won. You only profit where blue beats grey by more than fees.</div>
+    </div>
+    <div class="panel"><h2>ROI by sport</h2><div id="sportBars"></div></div>
+  </div>
+
+  <div class="panel section" id="udPanel">
+    <h2>🐶 Underdog Pick'em</h2>
+    <div class="hero-grid" id="udHero" style="margin-bottom:12px"></div>
+    <div class="sub" id="udBreakeven"></div>
+    <div class="flex-gap" style="margin-top:14px">
+      <div style="flex:1;min-width:300px"><h2>Cash vs. bonus-funded</h2><div class="table-wrap" id="udFunding"></div></div>
+      <div style="flex:1;min-width:300px"><h2>By payout multiplier</h2><div class="table-wrap" id="udMult"></div></div>
+    </div>
+    <div class="note">"EV at close" values each slip at its legs' last prices before lock with Underdog's margin removed
+      (estimated from its standard −112/−112 line). Negative = the slip was worth less than the entry fee.</div>
+  </div>
+
+  <div class="panel section">
+    <h2>🎯 Open positions</h2>
+    <div class="sub" id="accOpenInfo" style="margin-bottom:10px"></div>
+    <div class="table-wrap" id="accOpen"></div>
+  </div>
+
+  <div class="panel section">
+    <h2>🏆 Results by sport and bet type</h2>
+    <div class="flex-gap">
+      <div style="flex:1;min-width:320px" class="table-wrap" id="accBySport"></div>
+      <div style="flex:1;min-width:320px" class="table-wrap" id="accByType"></div>
+    </div>
+  </div>
+
+  <div class="section flex-gap">
+    <div class="panel"><h2>Best prices vs. the close</h2><div class="table-wrap" id="clvBest"></div></div>
+    <div class="panel"><h2>Worst prices vs. the close</h2><div class="table-wrap" id="clvWorst"></div></div>
+  </div>
+  <div class="section flex-gap">
+    <div class="panel"><h2>Biggest wins</h2><div class="table-wrap" id="accWins"></div></div>
+    <div class="panel"><h2>Biggest losses</h2><div class="table-wrap" id="accLosses"></div></div>
+  </div>
+
+  <div class="panel section">
+    <h2>🕘 Recent bets</h2>
+    <div class="table-wrap" id="accRecent"></div>
+  </div>
+
+  <div class="panel section">
+    <h2>🏦 Polymarket US money in / out</h2>
+    <div id="accCash"></div>
+  </div>
+</div>
+
+<div id="tab-ev" hidden>
 <div id="healthBanner" class="banner ok">checking trading health…</div>
 
 <div class="section">
@@ -222,6 +373,7 @@
   <div class="table-wrap"><table id="recentTable"><thead>
     <tr><th>Match</th><th>Outcome</th><th>Fam</th><th>Src</th><th>Size</th><th>Ask</th><th>Fair</th><th>Odds</th><th>Edge</th><th>Result</th><th>PnL</th><th>CLV / Drift</th></tr>
   </thead><tbody></tbody></table></div>
+</div>
 </div>
 
 <script>
@@ -604,8 +756,314 @@ async function resolveNow() {
   }
 }
 
-refresh();
-setInterval(refresh, REFRESH_MS);
+// --- All-accounts tracker (bot/account_sync.py via /api/accounts) ---------
+// Added 2026-10-13: the old +EV page became the one bet tracker; this tab
+// shows every Kalshi / Polymarket US / Underdog bet, reusing the page's
+// existing pieces (heroCard, the Pikkit-style calendar look, bucket bars).
+
+const VENUES = {kalshi: 'Kalshi', polymarket_us: 'Polymarket', underdog: 'Underdog'};
+const venueName = v => VENUES[v] || v;
+const groupName = g => g === 'manual' ? 'Me' : g === 'bot' ? 'Bot' : VENUES[g] || (g == null ? '—' : g);
+const pill = o => `<span class="pill ${esc(o)}">${o === 'manual' ? 'me' : esc(o)}</span>`;
+const bonusPill = r => r.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : '';
+const dayStr = ts => ts ? new Date(ts * 1000).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) : '';
+const pts = x => (x === null || x === undefined) ? '—' : `<span class="${cls(x)}">${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}</span>`;
+
+function clvCell(r) {
+  if (r.close_ev !== null && r.close_ev !== undefined)
+    return `<span class="${cls(r.close_ev)}" title="Underdog slip EV at closing odds (estimate)">EV ${pct(r.close_ev)}</span>`;
+  if (r.clv_pts === null || r.clv_pts === undefined) return `<span class="muted" title="${esc(r.clv_status)}">—</span>`;
+  return pts(r.clv_pts) + (r.clv_kind === 'live' ? ' <span class="muted">live</span>' : '');
+}
+
+function accQuery() {
+  const p = new URLSearchParams();
+  for (const [k, id] of [['days', 'fDays'], ['origin', 'fOrigin'], ['venue', 'fVenue'], ['sport', 'fSport']]) {
+    const v = document.getElementById(id).value;
+    if (v) p.set(k, v);
+  }
+  return p.toString();
+}
+
+function groupTable(rows, firstCol) {
+  if (!rows.length) return '<div class="empty">No finished bets</div>';
+  return `<table><thead><tr><th>${firstCol || ''}</th><th class="num">Bets</th><th class="num">W-L</th><th class="num">Win%</th>
+    <th class="num">Staked</th><th class="num">P&amp;L</th><th class="num">ROI</th></tr></thead><tbody>` +
+    rows.map(g => `<tr><td>${esc(groupName(g.group))}</td><td class="num">${g.bets}</td><td class="num">${g.wins}-${g.losses}</td>
+      <td class="num">${g.win_rate == null ? '—' : pctPlain(g.win_rate, 0)}</td><td class="num">${money(g.staked)}</td>
+      <td class="num ${cls(g.pnl)}">${money(g.pnl, true)}</td>
+      <td class="num ${g.roi == null ? 'muted' : cls(g.roi)}">${pct(g.roi)}</td></tr>`).join('') +
+    '</tbody></table>';
+}
+
+function clvTable(rows) {
+  if (!rows.length) return '<div class="empty">No bets with CLV yet</div>';
+  return `<table><thead><tr><th></th><th class="num">Bets</th><th class="num">Beat close</th><th class="num">Avg pts</th>
+    <th class="num">Price edge</th><th class="num">After fees</th><th class="num">Actual</th></tr></thead><tbody>` +
+    rows.map(g => `<tr><td>${esc(groupName(g.group))}</td><td class="num">${g.bets}</td>
+      <td class="num">${g.beat_rate == null ? '—' : pctPlain(g.beat_rate, 0)}</td><td class="num">${pts(g.avg_clv_pts)}</td>
+      <td class="num ${cls(g.clv_gross)}">${money(g.clv_gross, true)}</td>
+      <td class="num ${cls(g.clv_ev)}">${money(g.clv_ev, true)}</td>
+      <td class="num ${cls(g.actual_pnl)}">${money(g.actual_pnl, true)}</td></tr>`).join('') + '</tbody></table>';
+}
+
+function betTable(rows, mode) {
+  if (!rows.length) return '<div class="empty">None</div>';
+  const desc = r => `${esc(r.label)} <span class="muted">· ${esc(r.sport)} ${esc(r.type)}</span>`;
+  if (mode === 'open') {
+    return `<table><thead><tr><th>Since</th><th>Venue</th><th>By</th><th>Bet</th><th class="num">Qty</th>
+      <th class="num">Avg price</th><th class="num">At risk</th><th class="num">CLV</th></tr></thead><tbody>` +
+      rows.map(r => `<tr><td>${dayStr(r.first_ts)}</td><td>${venueName(r.venue)}</td><td>${pill(r.origin)}${bonusPill(r)}</td>
+        <td class="wrap">${desc(r)}</td><td class="num">${r.open_qty.toFixed(2)}</td>
+        <td class="num">${r.avg_price == null ? '—' : r.avg_price.toFixed(2)}</td>
+        <td class="num">${money(r.at_risk)}</td><td class="num">${clvCell(r)}</td></tr>`).join('') + '</tbody></table>';
+  }
+  if (mode === 'clv') {
+    return `<table><thead><tr><th>Date</th><th>By</th><th>Bet</th><th class="num">Paid</th><th class="num">Close</th>
+      <th class="num">CLV pts</th><th class="num">P&amp;L</th></tr></thead><tbody>` +
+      rows.map(r => `<tr><td>${dayStr(r.first_ts)}</td><td>${pill(r.origin)}</td>
+        <td class="wrap">${esc(r.label)} <span class="muted">· ${venueName(r.venue)} ${esc(r.sport)}${r.clv_kind === 'live' ? ' · live' : ''}</span></td>
+        <td class="num">${r.clv_entry.toFixed(3)}</td><td class="num">${r.close_fair.toFixed(3)}</td><td class="num">${pts(r.clv_pts)}</td>
+        <td class="num ${r.pnl == null ? 'muted' : cls(r.pnl)}">${r.pnl == null ? 'open' : money(r.pnl, true)}</td></tr>`).join('') +
+      '</tbody></table>';
+  }
+  return `<table><thead><tr><th>Date</th><th>Venue</th><th>By</th><th>Bet</th><th class="num">Staked</th>
+    <th class="num">Avg price</th><th class="num">CLV</th><th class="num">P&amp;L</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td>${dayStr(r.close_ts || r.first_ts)}</td><td>${venueName(r.venue)}</td>
+      <td>${pill(r.origin)}${bonusPill(r)}</td><td class="wrap">${desc(r)}</td>
+      <td class="num">${money(r.cost)}</td><td class="num">${r.avg_price == null ? '—' : r.avg_price.toFixed(2)}</td>
+      <td class="num">${clvCell(r)}</td><td class="num ${cls(r.pnl)}">${money(r.pnl, true)}</td></tr>`).join('') + '</tbody></table>';
+}
+
+function accChart(series) {
+  const el = document.getElementById('accChart');
+  if (series.length < 2) { el.innerHTML = '<div class="empty">Not enough days yet.</div>'; return; }
+  const width = 640, height = 260, pad = {top: 18, right: 16, bottom: 26, left: 64};
+  const w = width - pad.left - pad.right, h = height - pad.top - pad.bottom;
+  const real = series.map(d => d.cumulative), clv = series.map(d => d.cumulative_clv_implied);
+  const all = real.concat(clv).concat([0]);
+  const minV = Math.min(...all), maxV = Math.max(...all), range = (maxV - minV) || 1;
+  const x = i => pad.left + (i / (series.length - 1)) * w;
+  const y = v => pad.top + h - ((v - minV) / range) * h;
+  const path = vals => vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const dots = (vals, klass, dayField) => vals.map((v, i) =>
+    `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" class="${klass}"><title>${esc(series[i].date)}: ${money(v, true)} (day ${money(series[i][dayField], true)})</title></circle>`).join('');
+  const idx = [...new Set([0, Math.floor((series.length - 1) / 2), series.length - 1])];
+  el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" class="chart-svg">
+    <line x1="${pad.left}" y1="${y(0).toFixed(1)}" x2="${width - pad.right}" y2="${y(0).toFixed(1)}" class="chart-zero-line"/>
+    <text x="${pad.left - 8}" y="${pad.top + 4}" class="axis-label" text-anchor="end">${moneyShort(maxV, true)}</text>
+    <text x="${pad.left - 8}" y="${pad.top + h}" class="axis-label" text-anchor="end">${moneyShort(minV, true)}</text>
+    <path d="${path(clv)}" class="chart-line-clvacc" fill="none"/>
+    <path d="${path(real)}" class="chart-line-realized" fill="none"/>
+    ${dots(clv, 'chart-dot-clvacc', 'clv_implied')}${dots(real, 'chart-dot-realized', 'pnl')}
+    ${idx.map(i => `<text x="${x(i).toFixed(1)}" y="${height - 6}" class="axis-label" text-anchor="middle">${esc(series[i].date.slice(5))}</text>`).join('')}
+  </svg>`;
+}
+
+function accCalendar(series) {
+  // Same Pikkit-style month grid as the +EV tab, fed account-wide days;
+  // the last 4 months, each with its own monthly total.
+  const el = document.getElementById('accCalendar');
+  if (!series.length) { el.innerHTML = '<div class="empty">No finished bets yet.</div>'; return; }
+  const byDate = {};
+  let maxAbs = 1;
+  for (const d of series) { byDate[d.date] = d; maxAbs = Math.max(maxAbs, Math.abs(d.pnl)); }
+  const first = new Date(series[0].date + 'T00:00:00'), now = new Date();
+  const start = new Date(Math.max(first, new Date(now.getFullYear(), now.getMonth() - 3, 1)));
+  const months = [];
+  for (let c = new Date(start.getFullYear(), start.getMonth(), 1); c <= now; c = new Date(c.getFullYear(), c.getMonth() + 1, 1)) months.push(c);
+  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  el.innerHTML = '<div class="calendar-months">' + months.map(m => {
+    const yr = m.getFullYear(), mo = m.getMonth();
+    let cells = '', monthPnl = 0;
+    for (let i = 0; i < new Date(yr, mo, 1).getDay(); i++) cells += '<div class="cal-cell empty-cell"></div>';
+    for (let day = 1; day <= new Date(yr, mo + 1, 0).getDate(); day++) {
+      const ds = `${yr}-${String(mo + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const d = byDate[ds];
+      if (d) {
+        monthPnl += d.pnl;
+        const op = (0.35 + Math.min(1, Math.abs(d.pnl) / maxAbs) * 0.65).toFixed(2);
+        const kind = d.pnl > 0.004 ? 'cal-pos' : d.pnl < -0.004 ? 'cal-neg' : 'cal-flat';
+        const tip = `${ds}\n${money(d.pnl, true)} (${d.bets} bets, ${d.wins}-${d.losses})\nat closing prices: ${money(d.clv_implied, true)}`;
+        cells += `<div class="cal-cell ${kind}" style="opacity:${op}" title="${esc(tip)}">${day}</div>`;
+      } else {
+        cells += `<div class="cal-cell cal-nodata">${day}</div>`;
+      }
+    }
+    return `<div class="cal-month"><div class="cal-month-label">${monthNames[mo]} ${yr}
+        <span class="${cls(monthPnl)}" style="margin-left:6px">${money(monthPnl, true)}</span></div>
+      <div class="cal-weekday-header">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
+      <div class="cal-grid">${cells}</div></div>`;
+  }).join('') + '</div>';
+}
+
+function accSummaryCard(title, g) {
+  if (!g || !g.bets) return `<div class="card"><h3>${esc(title)}</h3><div class="empty">No finished bets</div></div>`;
+  return `<div class="card"><h3>${esc(title)}</h3>
+    <div class="row"><span class="label">Record</span><span>${g.wins}-${g.losses}-${g.pushes} (${g.win_rate == null ? '—' : pctPlain(g.win_rate, 1)})</span></div>
+    <div class="row"><span class="label">P&amp;L</span><span class="${cls(g.pnl)}">${money(g.pnl, true)}</span></div>
+    <div class="row"><span class="label">Staked / ROI</span><span>${money(g.staked)} <span class="${g.roi == null ? 'muted' : cls(g.roi)}">(${pct(g.roi)})</span></span></div>
+    <div class="row"><span class="label">Fees</span><span>${money(g.fees)}</span></div>
+    <div class="row"><span class="label">Avg per bet</span><span class="${cls(g.avg_pnl)}">${money(g.avg_pnl, true)}</span></div>
+  </div>`;
+}
+
+function roiBars(elId, rows) {
+  const el = document.getElementById(elId);
+  if (!rows.length) { el.innerHTML = '<div class="empty">No finished bets</div>'; return; }
+  const max = Math.max(0.1, ...rows.map(r => Math.abs(r.roi || 0)));
+  el.innerHTML = rows.map(r => `<div class="bucket-row">
+      <div>${esc(groupName(r.group))}</div>
+      <div class="bucket-bar-bg"><div class="bucket-bar ${(r.roi || 0) >= 0 ? 'pos' : 'neg'}" style="width:${Math.min(100, Math.abs(r.roi || 0) / max * 100)}%"></div></div>
+      <div class="${cls(r.roi)}">${pct(r.roi, 0)} <span class="muted">(n=${r.bets})</span></div>
+    </div>`).join('');
+}
+
+function priceBucketBars(rows) {
+  const el = document.getElementById('priceBuckets');
+  if (!rows.length) { el.innerHTML = '<div class="empty">No settled straight bets</div>'; return; }
+  el.innerHTML = rows.map(b => `<div class="bucket-row">
+      <div>${esc(b.bucket)} <span class="muted">(n=${b.bets})</span></div>
+      <div class="pair-bars">
+        <div class="bucket-bar-bg" title="implied ${pctPlain(b.implied, 0)}"><div class="bucket-bar implied" style="width:${(b.implied * 100).toFixed(0)}%"></div></div>
+        <div class="bucket-bar-bg" title="won ${pctPlain(b.actual, 0)}"><div class="bucket-bar actual" style="width:${(b.actual * 100).toFixed(0)}%"></div></div>
+      </div>
+      <div class="${cls(b.roi)}">${pct(b.roi, 0)}</div>
+    </div>`).join('');
+}
+
+function renderAccounts(d) {
+  const s = d.summary, c = d.clv.summary, st = d.streaks || {};
+  const days = d.daily, last = days.length ? days[days.length - 1] : null;
+  const $ = id => document.getElementById(id);
+
+  $('syncInfo').textContent = 'Synced: ' + Object.entries(d.sync || {}).map(([v, x]) =>
+    `${venueName(v)} ${new Date(x.last_sync_ts * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}` +
+    (x.balance != null ? ` ($${x.balance.toFixed(0)} cash)` : '')).join(' · ');
+  const errs = Object.entries((d.last_sync_result || {}).result || {}).filter(([, r]) => r && r.error);
+  $('accErrors').innerHTML = errs.map(([v, r]) => `<div class="err">${esc(venueName(v))} sync failed: ${esc(r.error)}</div>`).join('');
+
+  const sel = $('fSport'), cur = sel.value;
+  sel.innerHTML = '<option value="">All</option>' + (d.sports || []).map(x => `<option>${esc(x)}</option>`).join('');
+  sel.value = cur;
+
+  $('accHero').innerHTML =
+    heroCard('Realized PnL', money(s.pnl, true), cls(s.pnl), `${s.bets} finished bets`) +
+    heroCard('At closing prices', last ? money(last.cumulative_clv_implied, true) : '—', last ? cls(last.cumulative_clv_implied) : 'muted', 'what the bets were worth at the close') +
+    heroCard('ROI', pct(s.roi), s.roi == null ? 'muted' : cls(s.roi), `${money(s.staked)} staked · ${money(s.fees)} fees`) +
+    heroCard('Win rate', s.win_rate == null ? '—' : pctPlain(s.win_rate, 1), 'muted', `${s.wins}-${s.losses}-${s.pushes}`) +
+    heroCard('Beat the close', c.beat_rate == null ? '—' : pctPlain(c.beat_rate, 0), 'muted', `${c.bets} bets with CLV`) +
+    heroCard('Open', money(d.open_at_risk), 'muted', `${d.open.length} positions at risk`) +
+    heroCard('Max drawdown', money(d.max_drawdown, true), cls(d.max_drawdown), `streak now: ${esc(st.current || '—')}`);
+
+  accChart(days);
+  accCalendar(days);
+
+  const byVenue = Object.fromEntries(d.by_venue.map(g => [g.group, g]));
+  const byOrigin = Object.fromEntries(d.by_origin.map(g => [g.group, g]));
+  $('accCards').innerHTML =
+    accSummaryCard('Kalshi', byVenue.kalshi) + accSummaryCard('Polymarket US', byVenue.polymarket_us) +
+    accSummaryCard('Underdog', byVenue.underdog) + accSummaryCard('Placed by me', byOrigin.manual) +
+    accSummaryCard('Placed by the bot', byOrigin.bot);
+
+  $('clvHero').innerHTML =
+    heroCard('Beat the close', c.beat_rate == null ? '—' : pctPlain(c.beat_rate, 0), 'muted', `${c.beat_close} of ${c.bets} bets`) +
+    heroCard('Avg CLV', c.avg_clv_pts == null ? '—' : pts(c.avg_clv_pts), '', c.avg_clv_pct == null ? 'points' : `points · ${pct(c.avg_clv_pct)} on price paid`) +
+    heroCard('Price edge', money(c.clv_gross, true), cls(c.clv_gross), 'value at closing prices, before fees') +
+    heroCard('After fees', money(c.clv_ev, true), cls(c.clv_ev), `${money(c.clv_fees)} fees`) +
+    heroCard('Finished: CLV vs. actual', money(c.finished_clv_ev, true), cls(c.finished_clv_ev), `actually ${money(c.actual_pnl, true)}`);
+  const labels = {ok: 'with CLV', no_kickoff: 'no game start time', no_price: 'no price history', pending: 'game not started',
+                  not_checked: 'not looked up yet', futures: 'futures', wide_spread: 'close too thin to trust',
+                  pickem: 'Underdog (EV at close, below)'};
+  $('clvCoverage').textContent = 'Coverage: ' + Object.entries(d.clv.coverage).map(([k, v]) => `${v} ${labels[k] || k}`).join(' · ');
+  $('clvSport').innerHTML = clvTable(d.clv.by_sport);
+  $('clvType').innerHTML = clvTable(d.clv.by_type);
+  $('clvOrigin').innerHTML = clvTable(d.clv.by_origin);
+  $('clvKind').innerHTML = clvTable(d.clv.by_kind);
+
+  priceBucketBars(d.price_buckets);
+  roiBars('sportBars', d.by_sport);
+
+  const u = d.underdog, us = u.summary, ue = u.ev;
+  const hasUd = us.bets || ue.entries;
+  $('udPanel').hidden = !hasUd;
+  if (hasUd) {
+    $('udHero').innerHTML =
+      heroCard('Underdog P&L', money(us.pnl, true), cls(us.pnl), `${us.bets} settled · ${money(us.staked)} in fees`) +
+      heroCard('Entries won', us.win_rate == null ? '—' : pctPlain(us.win_rate, 0), 'muted', `${us.wins}-${us.losses}-${us.pushes} W-L-refund`) +
+      heroCard('Legs won', ue.leg_win_rate == null ? '—' : pctPlain(ue.leg_win_rate, 0), 'muted', `${ue.legs_won} of ${ue.legs}`) +
+      heroCard('EV at close', pct(ue.avg_close_ev), ue.avg_close_ev == null ? 'muted' : cls(ue.avg_close_ev), `≈ ${money(ue.close_ev_dollars, true)} (estimate)`);
+    $('udBreakeven').textContent = 'To break even, each leg must win: ' +
+      ue.breakeven.map(b => `${pctPlain(b.per_leg, 1)} (${b.legs} legs @ ${b.multiplier}x)`).join(', ') +
+      ` — your legs won ${ue.leg_win_rate == null ? '—' : pctPlain(ue.leg_win_rate, 0)}.`;
+    $('udFunding').innerHTML = groupTable(u.by_funding, 'Funding');
+    $('udMult').innerHTML = groupTable(u.by_multiplier, 'Multiplier');
+  }
+
+  $('accOpenInfo').textContent = `${d.open.length} open · ${money(d.open_at_risk)} at risk (all venues; filters don't apply)`;
+  $('accOpen').innerHTML = betTable(d.open, 'open');
+  $('accBySport').innerHTML = groupTable(d.by_sport, 'Sport');
+  $('accByType').innerHTML = groupTable(d.by_type, 'Bet type');
+  $('clvBest').innerHTML = betTable(d.clv.best, 'clv');
+  $('clvWorst').innerHTML = betTable(d.clv.worst, 'clv');
+  $('accWins').innerHTML = betTable(d.biggest_wins);
+  $('accLosses').innerHTML = betTable(d.biggest_losses);
+  $('accRecent').innerHTML = betTable(d.recent);
+
+  const cash = d.cash, rec = d.reconcile_polymarket;
+  $('accCash').innerHTML = `<div class="cards"><div class="card">
+      <div class="row"><span class="label">Deposits</span><span>${money(cash.deposits)}</span></div>
+      <div class="row"><span class="label">Withdrawals</span><span>${money(cash.withdrawals)}</span></div>
+      <div class="row"><span class="label">Bonuses</span><span>${money(cash.bonuses)}</span></div>
+      <div class="row"><span class="label">Transfers</span><span>${money(cash.transfers)}</span></div>
+      <div class="row"><span class="label">Net money in</span><span>${money(cash.net_in)}</span></div></div></div>` +
+    (rec ? `<div class="note">Check: money in + every trade = ${money(rec.implied)}; Polymarket reports ${money(rec.reported)}
+      (gap ${money(rec.gap, true)} — bookkeeping its activity feed doesn't show, e.g. margin or bonus holds).</div>` : '');
+}
+
+async function refreshAccounts() {
+  try {
+    const res = await fetch('/api/accounts?' + accQuery());
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    renderAccounts(data);
+    document.getElementById('lastUpdated').textContent = 'Updated ' + new Date(data.generated_ts * 1000).toLocaleTimeString() +
+      ' · accounts re-sync every 15 min in the background';
+  } catch (e) {
+    document.getElementById('accErrors').innerHTML = `<div class="err">Couldn't load account data: ${esc(e.message)}</div>`;
+  }
+}
+
+async function syncNow() {
+  const btn = document.getElementById('syncBtn');
+  btn.disabled = true;
+  btn.textContent = 'Syncing…';
+  try { await fetch('/api/accounts/sync', {method: 'POST'}); }
+  finally {
+    btn.disabled = false;
+    btn.textContent = '⟳ Sync Kalshi · Polymarket · Underdog';
+    refreshAccounts();
+  }
+}
+
+let currentTab = 'all';
+function showTab(t) {
+  currentTab = t;
+  for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b.dataset.tab === t);
+  document.getElementById('tab-all').hidden = t !== 'all';
+  document.getElementById('tab-ev').hidden = t !== 'ev';
+  document.getElementById('resolveBtn').hidden = t !== 'ev';
+  document.getElementById('syncBtn').hidden = t !== 'all';
+  history.replaceState(null, '', t === 'all' ? location.pathname : '#ev');
+  (t === 'all' ? refreshAccounts : refresh)();
+}
+for (const id of ['fDays', 'fOrigin', 'fVenue', 'fSport']) document.getElementById(id).addEventListener('change', refreshAccounts);
+
+showTab(location.hash === '#ev' ? 'ev' : 'all');
+// The +EV tab used to refresh every 15s; account data changes only when a
+// sync lands, so the active tab refreshes once a minute.
+setInterval(() => (currentTab === 'all' ? refreshAccounts : refresh)(), 60000);
+
 </script>
 </body>
 </html>

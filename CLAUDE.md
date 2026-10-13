@@ -4697,3 +4697,17 @@ slip's EV at closing odds = multiplier x prod((1/dec)/1.0526) - 1 (margin
 estimated from the -112/-112 balanced line). First sync: 27 settled + 21
 active; -$463 on $1,120 fees, legs won 48%, EV at close about -26%/entry;
 every 2.5x entry was bonus-funded.
+
+**One tracker page — 2026-10-13** (Michael: "use the old site that track
+the bet. improve that old site with these new added features"). The
+separate /accounts page is gone (redirects to /). `bot/dashboard_static/
+index.html` now has two tabs: "All bets" (default - every Kalshi/
+Polymarket/Underdog bet from bot/account_sync.py: filters, hero cards,
+bankroll curve vs. "if the closing line was right" (daily
+`cumulative_clv_implied` - CLV after fees, Underdog EV at close, else the
+real result), Pikkit-style monthly calendar with month totals, per-venue/
+origin cards, CLV tables, price-paid vs win-rate bars, ROI by sport,
+Underdog section, open positions, best/worst vs close, biggest wins/losses,
+recent bets, Polymarket money in/out) and "+EV bot" (the original page,
+unchanged, `#ev`). Checked in headless Chrome: no page errors, no
+horizontal scroll at phone width.
