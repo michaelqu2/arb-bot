@@ -61,6 +61,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
+API_VERSION = 3
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -685,6 +686,9 @@ def api_data(days: int | None = None, origin: str | None = None,
     finished = sorted(done, key=lambda r: r["pnl"])
     return {
         "generated_ts": time.time(),
+        # Bumped whenever the page needs new fields; the page checks it so an
+        # already-running dashboard on old code says "restart" instead of breaking.
+        "api_version": API_VERSION,
         "filters": {"days": days, "origin": origin, "venue": venue, "sport": sport},
         "sync": state,
         "summary": summarize(rows),

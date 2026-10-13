@@ -1069,11 +1069,18 @@ function renderAccounts(d) {
       (gap ${money(rec.gap, true)} — bookkeeping its activity feed doesn't show, e.g. margin or bonus holds).</div>` : '');
 }
 
+const PAGE_API_VERSION = 3;
+
 async function refreshAccounts() {
   try {
     const res = await fetch('/api/accounts?' + accQuery());
     const data = await res.json();
     if (data.error) throw new Error(data.error);
+    if ((data.api_version || 0) < PAGE_API_VERSION) {
+      document.getElementById('accErrors').innerHTML = `<div class="err">The dashboard server is running older code than this page.
+        Stop it (Ctrl+C in its window) and start it again with <code>python -m bot.dashboard</code>, then refresh.</div>`;
+      return;
+    }
     renderAccounts(data);
     document.getElementById('lastUpdated').textContent = 'Updated ' + new Date(data.generated_ts * 1000).toLocaleTimeString() +
       ' · accounts re-sync every 15 min in the background';
