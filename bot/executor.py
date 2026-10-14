@@ -353,6 +353,38 @@ def _polymarket_position_state(market_slug: str) -> str:
     return "flat" if left is not None and left < 1e-9 else "open"
 
 
+# Polymarket slugs where the account holds a position right now, refreshed
+# every 60s (refresh_polymarket_holdings). 2026-10-13: a 1-contract bot buy
+# on Delaware@Middle Tennessee netted into Michael's own 45-contract short -
+# Polymarket keeps ONE net position per market, so the bot can't tell its
+# contract from his and can't sell it back. The bot now skips such markets.
+_PM_HELD: set = set()
+_PM_HELD_AT = 0.0
+
+
+def refresh_polymarket_holdings() -> int:
+    """Re-read every Polymarket position on the account. Returns the count."""
+    global _PM_HELD, _PM_HELD_AT
+    client = _polymarket_client()
+    try:
+        resp = client.portfolio.positions()
+    finally:
+        _pm_release(client)
+    held = set()
+    for slug, v in (resp.get("positions") or {}).items():
+        try:
+            if abs(float(v.get("netPosition") or 0)) > 1e-9 and not v.get("expired"):
+                held.add(slug)
+        except (TypeError, ValueError):
+            held.add(slug)
+    _PM_HELD, _PM_HELD_AT = held, time.time()
+    return len(held)
+
+
+def polymarket_slug_held(slug: str) -> bool:
+    return slug in _PM_HELD
+
+
 def release_settled_positions(risk_manager, counted_since: float) -> int:
     """
     Frees risk-manager position slots held by naked/unknown positions that
@@ -1540,6 +1572,10 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
         if kalshi_size is None or poly_size is None:
             log.info("Live book size unknown for %s - not sending blind.", pair)
             return None
+        if polymarket_slug_held(poly_ref):
+            log.info("Skipping %s: the account already holds a Polymarket position on %s "
+                     "(a bot leg would net into it).", pair, poly_ref)
+            return None
         if q.get("poly_state") not in (None, "MARKET_STATE_OPEN"):
             log.info("Polymarket market for %s is %s, not open - not sending.",
                      pair, q.get("poly_state"))
@@ -1812,6 +1848,9 @@ def execute_leadlag(sig: dict, risk_manager, fee_fn) -> dict:
     from concurrent.futures import ThreadPoolExecutor
     gk = sig["gk"]
     pair = f"LEADLAG {gk}"
+    if polymarket_slug_held(sig["p_ref"]):
+        log.info("%s skipped: the account already holds a Polymarket position there", pair)
+        return {"status": "skipped_held"}
     row = db.record_arb_fill_attempt(f"{gk}#ll{int(time.time() * 1000)}", "leadlag",
                                      sig["k_ref"], sig["p_ref"], sig["k_lim"], sig["p_lim"],
                                      round(sig["k_lim"] + sig["p_lim"], 2))

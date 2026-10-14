@@ -1862,3 +1862,28 @@ def test_fast_path_skips_a_polymarket_market_that_is_not_open(monkeypatch):
     r = executor.execute_matched_opportunity(_FakeMatchedGame(), _opportunity(0.40, 0.50),
                                              RiskManager(), 10.0, live_quotes=lambda: q)
     assert r is None and not sent
+
+
+def test_fast_path_skips_a_polymarket_market_the_account_already_holds(monkeypatch):
+    _stub_recheck(monkeypatch, kalshi_ask=0.40, poly_ask=0.50)
+    sent, unwinds = _seq_orders(monkeypatch, [], [])
+    opp = _opportunity(0.40, 0.50)
+    monkeypatch.setattr(executor, "_PM_HELD", {opp["leg_2_ref"]})
+    q = {"kalshi_ask": 0.40, "kalshi_size": 50, "poly_ask": 0.50, "poly_size": 50}
+    r = executor.execute_matched_opportunity(_FakeMatchedGame(), opp, RiskManager(), 10.0,
+                                             live_quotes=lambda: q)
+    assert r is None and not sent
+
+
+def test_refresh_polymarket_holdings_keeps_only_open_nonzero_positions(monkeypatch):
+    class C:
+        class portfolio:
+            @staticmethod
+            def positions(*a):
+                return {"positions": {"a": {"netPosition": "-44"}, "b": {"netPosition": "0"},
+                                      "c": {"netPosition": "3", "expired": True}}}
+    monkeypatch.setattr(executor, "_polymarket_client", lambda: C())
+    monkeypatch.setattr(executor, "_pm_release", lambda c: None)
+    assert executor.refresh_polymarket_holdings() == 1
+    assert executor.polymarket_slug_held("a") and not executor.polymarket_slug_held("b")
+    monkeypatch.setattr(executor, "_PM_HELD", set())
