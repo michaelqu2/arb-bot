@@ -4811,3 +4811,22 @@ good", then "make sure the clv is correct because it doesnt look right").
   old REJECTED deposits.
 - Corrected CLV, Michael's pregame bets: no-vig 51.7% beating, +0.67%,
   +$109 expected; same book 59.9%, +1.44%, +$343; fees $417.
+
+## Lead-lag real orders turned OFF — 2026-10-13 evening
+
+With the per-game cap lifted (LEADLAG_MAX_LIVE_PER_GAME=0), lead-lag fired
+on every Kalshi move during the live CFB + MLB slate: 113 real 1-contract
+trades between 5pm and 7pm PT, ZERO completed pairs (one leg every time),
+-$5.75 in sell-backs (~5c each, worst -24c). `LEADLAG_LIVE=0` on the server
+(and PC .env); the paper simulation keeps running. Same evening: the
+all-Kalshi scanner (scratchpad kalshi_internal.py, running on the server)
+found real Kalshi-only "moneyline YES + same-game spread NO" mispricings on
+CFB (Delaware@Middle Tennessee, +1.5 to +9.8c after fees, recurring over
+~2.5h). Its first version also paired MLB full-game moneyline with
+FIRST-5-INNINGS spreads (different bets - KXMLBGAME and KXMLBF5 share the
+event suffix) - a false positive, fixed by keying games by series; those
+rows are in data/kalshi_internal_scan_v1_buggy_mlbf5.jsonl. Also fixed:
+a worthless held Kalshi side (bid 0, other side >= 0.99) no longer holds a
+MAX_CONCURRENT_POSITIONS slot (c1fb4ab). Known gap: the bot can trade a
+Polymarket market where Michael holds his own position (seen live: its
+1-contract buy netted into his 45-contract short).
