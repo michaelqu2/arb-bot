@@ -317,7 +317,22 @@ def _kalshi_position_state(ticker: str) -> str:
                      params={"ticker": ticker}, timeout=10)
     r.raise_for_status()
     for p in r.json().get("market_positions") or []:
-        if p.get("ticker") == ticker and abs(float(p.get("position_fp") or 0)) > 1e-9:
+        pos = float(p.get("position_fp") or 0)
+        if p.get("ticker") == ticker and abs(pos) > 1e-9:
+            # 2026-10-13: a held side nobody will buy (its bid 0) while the
+            # other side bids >= 0.99 is already decided against us - worth
+            # $0, no further downside, so it must not hold a position slot
+            # until the game ends (seen live: two such 1-contract leftovers
+            # plus one other filled MAX_CONCURRENT_POSITIONS mid-evening).
+            def _bid(key):
+                try:
+                    return float(m.get(key) or 0)
+                except (TypeError, ValueError):
+                    return 0.0
+            own, other = (("no_bid_dollars", "yes_bid_dollars") if pos < 0
+                          else ("yes_bid_dollars", "no_bid_dollars"))
+            if _bid(own) <= 0 and _bid(other) >= 0.99:
+                return "worthless"
             return "open"
     return "flat"
 

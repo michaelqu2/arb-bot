@@ -64,3 +64,30 @@ def test_record_pnl_books_pnl_without_touching_the_open_count():
     rm.record_pnl(0.25)
     assert rm.open_position_count == 2
     assert rm.daily_loss == 0.25
+
+
+def _kalshi_http(monkeypatch, market, positions):
+    class R:
+        def __init__(self, body): self.body = body
+        def raise_for_status(self): pass
+        def json(self): return self.body
+    class S:
+        def get(self, url, **kw):
+            return R({"market": market}) if "/markets/" in url else R({"market_positions": positions})
+    monkeypatch.setattr(executor, "_http", lambda: S())
+    monkeypatch.setattr(executor.kalshi_auth, "auth_headers", lambda *a: {})
+
+
+def test_a_held_side_nobody_will_buy_counts_as_worthless(monkeypatch):
+    _kalshi_http(monkeypatch, {"status": "active", "yes_bid_dollars": "0.99", "no_bid_dollars": "0"},
+                 [{"ticker": "T", "position_fp": "-1.00"}])
+    assert executor._kalshi_position_state("T") == "worthless"
+
+
+def test_a_held_side_with_a_bid_stays_open(monkeypatch):
+    _kalshi_http(monkeypatch, {"status": "active", "yes_bid_dollars": "0.60", "no_bid_dollars": "0.38"},
+                 [{"ticker": "T", "position_fp": "-1.00"}])
+    assert executor._kalshi_position_state("T") == "open"
+    _kalshi_http(monkeypatch, {"status": "active", "yes_bid_dollars": "0", "no_bid_dollars": "0.99"},
+                 [{"ticker": "T", "position_fp": "-1.00"}])
+    assert executor._kalshi_position_state("T") == "open"     # we hold NO, NO is winning
