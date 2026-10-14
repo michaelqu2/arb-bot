@@ -681,6 +681,9 @@ LIVE_MAX_MEMORY_MB = int(os.environ.get("LIVE_MAX_MEMORY_MB", "0"))
 # bot/live_detector.py saves its RiskManager's running daily loss here so a
 # restart can't reset the MAX_DAILY_LOSS_DOLLARS kill switch.
 RISK_STATE_PATH = os.environ.get("RISK_STATE_PATH", "data/risk_state_live_detector.json")
+# Same two safeguards for bot/main.py (its own RiskManager and process).
+MAIN_RISK_STATE_PATH = os.environ.get("MAIN_RISK_STATE_PATH", "data/risk_state_main.json")
+MAIN_MAX_MEMORY_MB = int(os.environ.get("MAIN_MAX_MEMORY_MB", "0"))
 MEMDIAG_EVERY = int(os.environ.get("MEMDIAG_EVERY", "3"))   # x 5-minute summaries
 MAX_CONCURRENT_POSITIONS = 3         # open (unresolved) arb positions at once
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill

@@ -1757,7 +1757,7 @@ def _process_matched_tennis_set_winner(matched, cycle_ts):
 
 def main():
     db.init_db()
-    risk_manager = RiskManager()
+    risk_manager = RiskManager(state_path=config.MAIN_RISK_STATE_PATH)
     # 2026-10-10 (Michael: "use the websocket to find price"): this REST loop
     # no longer fetches Polymarket prices one market at a time. That volume
     # (thousands of bbo() calls per cycle once every family matched again)
@@ -1783,7 +1783,28 @@ def main():
         )
     while True:
         poll_once(risk_manager)
+        # 2026-10-13: this process's memory also creeps up on the 2 GB
+        # server. Between cycles nothing is in flight, so exiting here lets
+        # systemd (Restart=always) start a fresh process.
+        mb = _process_memory_mb()
+        if config.MAIN_MAX_MEMORY_MB > 0 and mb is not None and mb >= config.MAIN_MAX_MEMORY_MB:
+            log.warning("Memory %.0f MB is over %d MB - exiting between cycles for a clean "
+                        "restart", mb, config.MAIN_MAX_MEMORY_MB)
+            return
         time.sleep(config.POLL_INTERVAL_SECONDS)
+
+
+def _process_memory_mb():
+    """Resident + swapped memory of this process in MB (Linux /proc), or None."""
+    try:
+        kb = 0
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith(("VmRSS:", "VmSwap:")):
+                    kb += int(line.split()[1])
+        return kb / 1024
+    except (OSError, ValueError):
+        return None
 
 
 if __name__ == "__main__":
