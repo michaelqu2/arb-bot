@@ -672,6 +672,9 @@ MAX_DAILY_LOSS_DOLLARS = 30.0         # kill switch trips at this cumulative los
 # mispriced level showed up as "+10-18c" edges that nobody could fill even 1
 # contract of (seen live on Kalshi CFB spread ladders, size 0.01).
 MIN_QUOTE_QTY = float(os.environ.get("MIN_QUOTE_QTY", "1"))
+# Memory diagnostic in bot/live_detector.py (_memdiag): off unless MEMDIAG=1.
+MEMDIAG = os.environ.get("MEMDIAG", "0") == "1"
+MEMDIAG_EVERY = int(os.environ.get("MEMDIAG_EVERY", "3"))   # x 5-minute summaries
 MAX_CONCURRENT_POSITIONS = 3         # open (unresolved) arb positions at once
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill
                                       # before treating it as a leg failure

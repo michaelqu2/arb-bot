@@ -2432,6 +2432,42 @@ def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
         executor.release_market(gk)
 
 
+_MEMDIAG_PREV: dict = {}
+_MEMDIAG_N = [0]
+
+
+def _memdiag() -> None:
+    """Diagnostic (config.MEMDIAG, 2026-10-13): the live bot's memory floor
+    rose ~0.5 GB/hour on a busy evening. Every MEMDIAG_EVERY summaries, log
+    the sizes of the long-lived containers and the object types that grew
+    most since the last report. gc.get_objects() takes a second or two."""
+    _MEMDIAG_N[0] += 1
+    if _MEMDIAG_N[0] % max(1, config.MEMDIAG_EVERY):
+        return
+    import collections
+    import gc
+    sizes = {"asyncio_tasks": len(asyncio.all_tasks())}
+    for name, obj in (("paper_maker", _PAPER_MAKER), ("leadlag", _LEADLAG), ("pm_maker", _PM_MAKER)):
+        if obj is None:
+            continue
+        for attr in ("records", "hist", "pending", "live_results", "state", "cool", "pts"):
+            v = getattr(obj, attr, None)
+            if v is not None and hasattr(v, "__len__"):
+                sizes[f"{name}.{attr}"] = len(v)
+        tr = getattr(obj, "tracker", None)
+        if tr is not None:
+            sizes[f"{name}.tracker.hist"] = len(tr.hist)
+            sizes[f"{name}.tracker.points"] = sum(len(h) for h in tr.hist.values())
+    counts = collections.Counter(type(o).__name__ for o in gc.get_objects())
+    grew = sorted(((n, c - _MEMDIAG_PREV.get(n, 0)) for n, c in counts.items()),
+                  key=lambda x: -x[1])[:12]
+    _MEMDIAG_PREV.clear()
+    _MEMDIAG_PREV.update(counts)
+    log.warning("MEMDIAG sizes %s", sizes)
+    log.warning("MEMDIAG top types %s", counts.most_common(12))
+    log.warning("MEMDIAG grew %s", grew)
+
+
 def _close_window(live, out, now: float) -> None:
     duration = now - live.window_open_since
     log.warning("WINDOW CLOSE %s  peak %+.3f  duration %.1fs",
@@ -3655,6 +3691,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                     log.warning("LEADLAG PAPER %s", _LEADLAG.summary())
                 if _PM_MAKER is not None:
                     log.warning("PM MAKER PAPER %s", _PM_MAKER.summary())
+                if config.MEMDIAG:
+                    _memdiag()
         paper_task = asyncio.ensure_future(_paper_summary())
     fill_stream = fill_task = backstop_task = release_task = warm_task = None
     if risk_manager is not None:
