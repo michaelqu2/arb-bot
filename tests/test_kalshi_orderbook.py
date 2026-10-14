@@ -166,3 +166,11 @@ def test_record_trade_also_stores_the_traded_price():
     b.record_trade(12345.0, 0.24)
     assert b.last_trade_ts == 12345.0
     assert b.last_trade_price == 0.24
+
+
+def test_dust_at_the_top_is_skipped_for_the_best_ask():
+    # 0.01 of a contract left at a stale 70c NO bid must not make YES look 30c
+    b = OrderBook("m")
+    b.apply_snapshot(_snap([[40, 100], [45, 0.01]], [[70, 0.01], [58, 30]]), seq=1)
+    assert b.yes_ask() == (42, 30)
+    assert b.no_ask() == (60, 100)

@@ -667,6 +667,11 @@ DRY_RUN = False
 # --- Risk limits (all hard caps, enforced in risk_manager.py) ---
 MAX_TRADE_SIZE_DOLLARS = 10.0         # per individual arb trade (both legs combined) - shrunk from 25.0 for the first live cutover
 MAX_DAILY_LOSS_DOLLARS = 30.0         # kill switch trips at this cumulative loss - shrunk from 100.0 for the first live cutover
+# Best-price reads on both venues skip levels with fewer contracts than this
+# (2026-10-13): both exchanges allow 0.01-contract orders, and stale dust at a
+# mispriced level showed up as "+10-18c" edges that nobody could fill even 1
+# contract of (seen live on Kalshi CFB spread ladders, size 0.01).
+MIN_QUOTE_QTY = float(os.environ.get("MIN_QUOTE_QTY", "1"))
 MAX_CONCURRENT_POSITIONS = 3         # open (unresolved) arb positions at once
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill
                                       # before treating it as a leg failure

@@ -133,3 +133,11 @@ def test_only_bids_present_leaves_offers_empty():
     assert b.long_bid() == (0.46, 100196.88)
     assert b.long_ask() is None
     assert b.short_ask() == (0.54, 100196.88)  # derived from the bid we have
+
+
+def test_dust_at_the_top_is_skipped_for_the_best_ask():
+    b = OrderBook("m")
+    b.offers = [(0.30, 0.01), (0.45, 20.0)]
+    b.bids = [(0.60, 0.5), (0.40, 50.0)]
+    assert b.long_ask() == (0.45, 20.0)
+    assert b.short_ask() == (0.6, 50.0)

@@ -39,6 +39,22 @@ class SequenceGap(Exception):
     """A delta's seq was not last_seq + 1 — the local book has desynced."""
 
 
+def _min_qty() -> float:
+    try:
+        from . import config
+        return config.MIN_QUOTE_QTY
+    except Exception:  # noqa: BLE001 - standalone use
+        return 0.0
+
+
+def _best(levels: dict) -> int | None:
+    """Highest bid price with at least MIN_QUOTE_QTY contracts behind it -
+    dust (e.g. 0.01 of a contract left at a stale price) is skipped."""
+    m = _min_qty()
+    good = [p for p, q in levels.items() if q >= m - 1e-9]
+    return max(good) if good else None
+
+
 class OrderBook:
     def __init__(self, market_ticker: str):
         self.market_ticker = market_ticker
@@ -97,10 +113,10 @@ class OrderBook:
     # --- reads ----------------------------------------------------------
 
     def best_yes_bid_cents(self) -> int | None:
-        return max(self.yes) if self.yes else None
+        return _best(self.yes)
 
     def best_no_bid_cents(self) -> int | None:
-        return max(self.no) if self.no else None
+        return _best(self.no)
 
     def yes_ask_cents(self) -> int | None:
         """Cheapest price (cents) at which you can BUY YES right now."""

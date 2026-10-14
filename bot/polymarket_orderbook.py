@@ -57,6 +57,15 @@ def _parse_iso(value: str | None) -> float | None:
         return None
 
 
+def _first_real(levels):
+    try:
+        from . import config
+        m = config.MIN_QUOTE_QTY
+    except Exception:  # noqa: BLE001 - standalone use
+        m = 0.0
+    return next((lv for lv in levels if lv[1] >= m - 1e-9), None)
+
+
 class OrderBook:
     def __init__(self, market_slug: str):
         self.market_slug = market_slug
@@ -103,11 +112,12 @@ class OrderBook:
     # --- reads ------------------------------------------------------
 
     def long_ask(self) -> tuple[float, float] | None:
-        """(price, qty) to buy the AWAY team right now, or None."""
-        return self.offers[0] if self.offers else None
+        """(price, qty) to buy the AWAY team right now, or None. Levels with
+        fewer than MIN_QUOTE_QTY contracts (dust) are skipped."""
+        return _first_real(self.offers)
 
     def long_bid(self) -> tuple[float, float] | None:
-        return self.bids[0] if self.bids else None
+        return _first_real(self.bids)
 
     def short_ask(self) -> tuple[float, float] | None:
         """(price, qty) to buy the HOME team right now, or None."""
