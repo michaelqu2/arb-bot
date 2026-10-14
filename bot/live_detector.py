@@ -2432,6 +2432,40 @@ def _attempt_real_execution(live, combo: dict, risk_manager) -> None:
         executor.release_market(gk)
 
 
+def _process_memory_mb() -> float | None:
+    """This process's resident + swapped memory in MB (Linux /proc), or None."""
+    try:
+        kb = 0
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith(("VmRSS:", "VmSwap:")):
+                    kb += int(line.split()[1])
+        return kb / 1024
+    except (OSError, ValueError):
+        return None
+
+
+def _over_memory_limit() -> bool:
+    """2026-10-13: the live bot's memory floor creeps up (~0.5 GB/hour on a
+    busy evening) on a 2 GB server, and it was OOM-killed twice - at a random
+    moment, possibly mid-order. Checked only at a rescan boundary, when both
+    price streams are already torn down and no fast-path order can be in
+    flight; also requires that no lead-lag/maker trade holds a market claim.
+    Off unless config.LIVE_MAX_MEMORY_MB > 0."""
+    limit = config.LIVE_MAX_MEMORY_MB
+    if limit <= 0:
+        return False
+    mb = _process_memory_mb()
+    if mb is None or mb < limit:
+        return False
+    if executor._CLAIMS:
+        log.warning("Memory %.0f MB over %d MB but a trade is in flight - restart deferred", mb, limit)
+        return False
+    log.warning("Memory %.0f MB is over %d MB - exiting at this rescan boundary for a clean restart",
+                mb, limit)
+    return True
+
+
 _MEMDIAG_PREV: dict = {}
 _MEMDIAG_N = [0]
 
@@ -3885,6 +3919,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if _over_memory_limit():
+                return          # exit cleanly; systemd (Restart=always) starts a fresh process
     finally:
         if fill_stream is not None:
             fill_stream.stop()
@@ -3923,7 +3959,7 @@ if __name__ == "__main__":
     # shared rate-limit cooldown - see polymarket_client.disable_rest_prices().
     polymarket_client.disable_rest_prices()
     try:
-        asyncio.run(run(risk_manager=RiskManager()))
+        asyncio.run(run(risk_manager=RiskManager(state_path=config.RISK_STATE_PATH)))
     except KeyboardInterrupt:
         pass
     except (KalshiAuthError, PolymarketCredentialsError) as e:

@@ -674,6 +674,13 @@ MAX_DAILY_LOSS_DOLLARS = 30.0         # kill switch trips at this cumulative los
 MIN_QUOTE_QTY = float(os.environ.get("MIN_QUOTE_QTY", "1"))
 # Memory diagnostic in bot/live_detector.py (_memdiag): off unless MEMDIAG=1.
 MEMDIAG = os.environ.get("MEMDIAG", "0") == "1"
+# bot/live_detector.py exits cleanly at a rescan boundary (no order in
+# flight) once its memory passes this many MB, so systemd restarts it fresh
+# instead of the kernel OOM-killing it at a random moment. 0 = off.
+LIVE_MAX_MEMORY_MB = int(os.environ.get("LIVE_MAX_MEMORY_MB", "0"))
+# bot/live_detector.py saves its RiskManager's running daily loss here so a
+# restart can't reset the MAX_DAILY_LOSS_DOLLARS kill switch.
+RISK_STATE_PATH = os.environ.get("RISK_STATE_PATH", "data/risk_state_live_detector.json")
 MEMDIAG_EVERY = int(os.environ.get("MEMDIAG_EVERY", "3"))   # x 5-minute summaries
 MAX_CONCURRENT_POSITIONS = 3         # open (unresolved) arb positions at once
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill

@@ -196,3 +196,31 @@ def test_two_instances_with_different_overrides_do_not_share_state():
     assert arb_rm.daily_loss == 0.0
     assert arb_rm.max_trade_size_dollars == 25.0
     assert ev_rm.max_trade_size_dollars == 5.0
+
+
+def test_daily_loss_survives_a_restart(tmp_path):
+    path = str(tmp_path / "risk.json")
+    rm = RiskManager(max_daily_loss_dollars=30, state_path=path)
+    rm.record_pnl(-6.2)
+    rm2 = RiskManager(max_daily_loss_dollars=30, state_path=path)
+    assert abs(rm2.daily_loss + 6.2) < 1e-9
+
+
+def test_a_restart_after_the_cap_still_refuses_trades(tmp_path, monkeypatch):
+    from bot import risk_manager as rmod
+    monkeypatch.setattr(rmod.db, "log_snapshot", lambda *a, **k: None)
+    path = str(tmp_path / "risk.json")
+    rm = RiskManager(max_daily_loss_dollars=1, state_path=path)
+    try:
+        rm.record_pnl(-1.5)
+    except SystemExit:
+        pass
+    ok, why = RiskManager(max_daily_loss_dollars=1, state_path=path).can_trade(0.5)
+    assert not ok and "daily loss" in why
+
+
+def test_yesterdays_loss_is_not_carried_over(tmp_path):
+    import json
+    path = tmp_path / "risk.json"
+    path.write_text(json.dumps({"day_start": 0, "daily_loss": -20}))
+    assert RiskManager(state_path=str(path)).daily_loss == 0.0

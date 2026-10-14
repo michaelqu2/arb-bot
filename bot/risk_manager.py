@@ -4,13 +4,15 @@ Every limit here is a hard stop, not a suggestion — if you want to loosen
 one, edit config.py deliberately, don't bypass this module.
 """
 
+import json
+import os
 import time
 from . import config, db
 
 
 class RiskManager:
     def __init__(self, max_trade_size_dollars=None, max_daily_loss_dollars=None,
-                 max_concurrent_positions=None):
+                 max_concurrent_positions=None, state_path=None):
         # Optional per-instance overrides, added 2026-09-16 so bot/ev_main.py
         # can run its own RiskManager with +EV's own, smaller caps
         # (config.EV_TRADE_SIZE_DOLLARS/_MAX_DAILY_LOSS_DOLLARS/
@@ -30,6 +32,12 @@ class RiskManager:
         self.kill_switch_active = False
         self.daily_loss = 0.0
         self.daily_reset_ts = self._today_start()
+        # 2026-10-13: daily_loss lived only in memory, so every restart
+        # (deploys, OOM kills, systemd restarts) silently reset the
+        # MAX_DAILY_LOSS_DOLLARS kill switch to $0. With a state_path, the
+        # day's running loss is saved on every change and reloaded on start.
+        self.state_path = state_path
+        self._load_state()
         self.open_position_count = 0
         # Real gap found 2026-09-16 building order placement: bot/main.py's
         # poll_once() calls execute_matched_opportunity() again every
@@ -68,6 +76,29 @@ class RiskManager:
         if time.time() - self.daily_reset_ts > 86400:
             self.daily_loss = 0.0
             self.daily_reset_ts = self._today_start()
+            self._save_state()
+
+    def _load_state(self):
+        if not self.state_path:
+            return
+        try:
+            with open(self.state_path) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            return
+        if abs(float(st.get("day_start", 0)) - self.daily_reset_ts) < 1:
+            self.daily_loss = float(st.get("daily_loss", 0.0))
+
+    def _save_state(self):
+        if not self.state_path:
+            return
+        tmp = self.state_path + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                json.dump({"day_start": self.daily_reset_ts, "daily_loss": self.daily_loss}, f)
+            os.replace(tmp, self.state_path)
+        except OSError:
+            pass
 
     def kill(self, reason: str):
         self.kill_switch_active = True
@@ -108,6 +139,7 @@ class RiskManager:
         silently freed a slot held by a real naked position."""
         self._maybe_reset_daily()
         self.daily_loss += realized_pnl
+        self._save_state()
         if self.daily_loss <= -self.max_daily_loss_dollars:
             self.kill(
                 f"Daily loss cap hit: ${-self.daily_loss:.2f} >= "
@@ -117,6 +149,7 @@ class RiskManager:
     def record_fill_result(self, realized_pnl: float, position_closed: bool):
         self._maybe_reset_daily()
         self.daily_loss += realized_pnl
+        self._save_state()
         if position_closed:
             self.open_position_count = max(0, self.open_position_count - 1)
         else:
