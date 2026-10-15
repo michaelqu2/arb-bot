@@ -209,3 +209,18 @@ def test_pinnacle_is_the_first_choice_kickoff_line():
     assert leg["clv_kalshi"] == pytest.approx(0.50 - 1 / 3.5 ** 0.5)
     assert leg["clv_underdog"] == pytest.approx(0.52 - 1 / 3.5 ** 0.5)
     assert leg["beat"] is True and leg["beat_basis"] == "pinnacle"
+
+
+def test_dollar_test_entries_are_left_out_of_clv():
+    from bot import underdog_clv as u, underdog_sync as us
+    assert us.is_test_entry(1.0) and not us.is_test_entry(5.0)
+    leg = {"label": "L", "payout_odds": 1.87, "beat": False, "beat_basis": "line", "line_move": -10.0, "clv": None,
+           "p_close_best": None, "scheduled_ts": 5}
+    test = {"venue": "underdog", "market": "T", "label": "x", "sport": "CFB", "type": "pick'em", "origin": "manual",
+            "status": "settled", "result": "loss", "first_ts": 1.0, "pnl": -1.0, "cost": 1.0, "multiplier": 3.5,
+            "test_entry": True, "legs": [dict(leg)]}
+    real = {**test, "market": "R", "cost": 50.0, "test_entry": False, "legs": [dict(leg, beat=True, line_move=4.0)]}
+    rows = c.pikkit_rows([test, real])
+    assert [r["market"] for r in rows] == ["R"]
+    rep = u.clv_report([test, real])
+    assert rep["judged"] == 1 and rep["judged_beat"] == 1

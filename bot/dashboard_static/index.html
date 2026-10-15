@@ -1293,7 +1293,7 @@ function renderAccounts(d) {
           : l.clv_so_far != null ? `<span class="muted">${l.clv_so_far > 0 ? '✓' : '✗'} so far</span>`
           : l.pin_status === 'different_line' && l.pin_line_diff ? `<span class="muted">${l.pin_line_diff > 0 ? '✓' : '✗'} so far (Pinnacle)</span>`
           : l.ud_status === 'line_moved' && l.line_move ? `<span class="muted">${l.line_move > 0 ? '✓' : '✗'} so far</span>` : '<span class="muted">—</span>'}</td>
-        <td>${l.multiplier}x${l.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : ''} <span class="muted">${esc(l.entry_result || 'open')}</span></td></tr>`).join('') +
+        <td>${l.multiplier}x${l.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : ''}${l.test_entry ? ' <span class="pill" title="$1 test entry - left out of CLV">test</span>' : ''} <span class="muted">${esc(l.entry_result || 'open')}</span></td></tr>`).join('') +
       '</tbody></table>';
     $('udFunding').innerHTML = groupTable(u.by_funding, 'Funding', 'funding');
     $('udMult').innerHTML = groupTable(u.by_multiplier, 'Multiplier', 'multiplier');

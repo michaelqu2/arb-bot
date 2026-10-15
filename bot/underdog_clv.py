@@ -358,7 +358,7 @@ def compare_sources(legs: list[dict]) -> dict:
 
 def clv_report(rows: list[dict]) -> dict:
     """Underdog CLV summary - legs and slips."""
-    ud_rows = [r for r in rows if r.get("venue") == "underdog"]
+    ud_rows = [r for r in rows if r.get("venue") == "underdog" and not r.get("test_entry")]
     legs = [leg for r in ud_rows for leg in r.get("legs") or []]
     with_clv = [leg for leg in legs if leg.get("clv") is not None]
     moved = [leg for leg in legs if leg.get("ud_status") == "line_moved"]

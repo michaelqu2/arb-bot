@@ -439,6 +439,8 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
         base = {"venue": r["venue"], "market": r["market"], "label": r["label"], "sport": r["sport"],
                 "type": r["type"], "origin": r["origin"], "status": r["status"], "result": r.get("result"),
                 "placed_ts": r["first_ts"], "pnl": r.get("pnl")}
+        if r["venue"] == "underdog" and r.get("test_entry"):
+            continue    # $1 both-sides test entries: not real picks (underdog_sync.is_test_entry)
         if r["venue"] == "underdog":
             # Each leg is its own bet (Michael 2026-10-13): stake split evenly,
             # odds = its share of the payout (underdog_clv.leg_payout_odds),

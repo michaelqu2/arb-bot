@@ -265,6 +265,17 @@ def sync_underdog(max_pages: int = 40) -> dict:
 
 # --- ledger rows ------------------------------------------------------------------
 
+# Michael's $1 entries (2026-10-12) took BOTH sides of the same props to test
+# the sync - half their legs lose to the line by construction. Real money, so
+# they stay in P&L, but they're left out of every CLV figure (Michael,
+# 2026-10-15: yes, leave them out).
+TEST_ENTRY_MAX_FEE = 1.0
+
+
+def is_test_entry(fee) -> bool:
+    return fee is not None and fee <= TEST_ENTRY_MAX_FEE
+
+
 def ledger_rows(entries: list[dict]) -> list[dict]:
     """Underdog entries in the same row shape account_sync.build_ledger makes,
     so every report/table/filter treats them like any other bet."""
@@ -289,7 +300,7 @@ def ledger_rows(entries: list[dict]) -> list[dict]:
             "type": "pick'em", "origin": "manual", "status": "settled" if settled else "open",
             "first_ts": e["created_ts"], "close_ts": e["settled_ts"] if settled else None,
             "n_fills": len(legs), "side": None, "qty": 1.0, "avg_price": None, "single_side": False,
-            "cost": e["fee"], "proceeds": 0.0, "payout": e["payout"] if settled else 0.0,
+            "cost": e["fee"], "test_entry": is_test_entry(e["fee"]), "proceeds": 0.0, "payout": e["payout"] if settled else 0.0,
             "fees": 0.0, "pnl": pnl, "open_qty": 0.0 if settled else 1.0,
             "at_risk": 0.0 if settled else e["fee"], "result": result,
             "funding": "bonus" if e["bonus"] else "cash", "legs": legs,
@@ -342,6 +353,7 @@ def leg_rows(rows: list[dict]) -> list[dict]:
                 "ud_status", "close_min_before", "p_your", "p_close_underdog", "clv_kalshi", "clv_underdog",
                 "beat", "beat_basis", "close_final", "p_close_pinnacle", "clv_pinnacle", "pin_status",
                 "pin_line", "pin_line_diff", "pin_final")},
+                "test_entry": r.get("test_entry", False),
                 "margin": margin, "entry_id": r["market"], "entry_result": r["result"],
                 "entry_status": r["status"], "multiplier": r.get("multiplier"), "funding": r.get("funding")})
     out.sort(key=lambda x: x.get("scheduled_ts") or 0, reverse=True)
