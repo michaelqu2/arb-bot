@@ -313,6 +313,8 @@
       <div style="flex:1.4;min-width:320px"><h2>Legs by stat</h2><div class="table-wrap" id="udLegStat"></div></div>
       <div style="flex:1;min-width:260px"><h2>Higher vs. lower</h2><div class="table-wrap" id="udLegSide"></div></div>
     </div>
+    <h2 style="margin-top:14px">Kickoff line: Kalshi vs. Underdog's own board</h2>
+    <div class="table-wrap" id="udCompare"></div>
     <h2 style="margin-top:14px">Every leg <span class="muted" style="text-transform:none;font-weight:400">(click one for its entry)</span></h2>
     <div class="table-wrap" id="udLegs" style="max-height:560px;overflow-y:auto"></div>
     <div class="note">Leg CLV compares each pick with the Kalshi player-prop market's fair price for the same line when the
@@ -1118,15 +1120,20 @@ function pkSelected() {
   return rows.filter(r => r.placed_ts >= cut);
 }
 
+// Beat the kickoff line? A price CLV decides it; an Underdog leg whose line
+// NUMBER moved before the start is judged by the move's direction.
+const pkBeat = r => r.beat ? !!r.beat[PK.method] : r.clv[PK.method] > 0;
+const lineMove = x => `<span class="${cls(x)}">line ${x > 0 ? '+' : ''}${x}</span>`;
+
 function pkStats(rows) {
   const m = PK.method, n = rows.length;
-  const beat = rows.filter(r => r.clv[m] > 0).length;
+  const beat = rows.filter(r => pkBeat(r)).length;
   const done = rows.filter(r => r.pnl != null);
-  const vals = rows.map(r => r.clv[m]);
-  const mean = n ? vals.reduce((a, b) => a + b, 0) / n : null;
-  const sd = n > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : null;
-  return {n, beat, beatRate: n ? beat / n : null, avg: mean, se: sd == null ? null : sd / Math.sqrt(n),
-          ev: rows.reduce((a, r) => a + r.ev[m], 0), fees: rows.reduce((a, r) => a + (r.fees || 0), 0),
+  const vals = rows.map(r => r.clv[m]).filter(v => v != null), k = vals.length;
+  const mean = k ? vals.reduce((a, b) => a + b, 0) / k : null;
+  const sd = k > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (k - 1)) : null;
+  return {n, beat, beatRate: n ? beat / n : null, avg: mean, se: sd == null ? null : sd / Math.sqrt(k),
+          ev: rows.reduce((a, r) => a + (r.ev[m] || 0), 0), fees: rows.reduce((a, r) => a + (r.fees || 0), 0),
           actual: done.reduce((a, r) => a + r.pnl, 0), staked: rows.reduce((a, r) => a + r.stake, 0)};
 }
 
@@ -1135,7 +1142,7 @@ function pkChart(rows) {
   const byDay = {};
   for (const r of rows) {
     const d = localDay(r.placed_ts), x = byDay[d] || (byDay[d] = {ev: 0, pnl: 0});
-    x.ev += r.ev[PK.method]; x.pnl += r.pnl || 0;
+    x.ev += r.ev[PK.method] || 0; x.pnl += r.pnl || 0;
   }
   const days = Object.keys(byDay).sort();
   if (days.length < 2) { el.innerHTML = '<div class="empty">Not enough days in this period.</div>'; return; }
@@ -1196,9 +1203,10 @@ function renderPikkit() {
       <td>${dayStr(r.placed_ts)}</td><td>${venueName(r.venue)}</td><td>${pill(r.origin)}</td>
       <td class="wrap">${esc(r.label)} <span class="muted">· ${esc(r.sport)}${r.kind === 'parlay' ? ` · ${r.legs}-leg slip` : ''}</span></td>
       <td class="num">${american(r.your_prob[m])} <span class="muted">${pctPlain(r.your_prob[m], 1)}</span></td>
-      <td class="num">${american(r.kick_prob[m])} <span class="muted">${pctPlain(r.kick_prob[m], 1)}</span></td>
-      <td class="num">${clvPct(r.clv[m])}</td><td>${r.clv[m] > 0 ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
-      <td class="num ${cls(r.ev[m])}">${money(r.ev[m], true)}</td>
+      <td class="num">${r.kick_prob[m] == null ? (r.close_line != null ? `<span class="muted">moved to ${r.close_line}</span>` : '—')
+        : `${american(r.kick_prob[m])} <span class="muted">${pctPlain(r.kick_prob[m], 1)}</span>`}${r.source ? ` <span class="muted">${{kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || ''}</span>` : ''}</td>
+      <td class="num">${r.clv[m] == null && r.line_move != null ? lineMove(r.line_move) : clvPct(r.clv[m])}</td><td>${pkBeat(r) ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
+      <td class="num ${r.ev[m] == null ? 'muted' : cls(r.ev[m])}">${r.ev[m] == null ? '—' : money(r.ev[m], true)}</td>
       <td class="num ${r.pnl == null ? 'muted' : cls(r.pnl)}">${r.pnl == null ? 'open' : money(r.pnl, true)}</td></tr>`).join('') + '</tbody></table>'
     : '<div class="empty">No bets with a kickoff line in this period.</div>';
   const ci = st.se == null ? '' : ` Statistically, the average CLV is ${clvPct(st.avg)} ± ${(1.96 * st.se * 100).toFixed(1)}% (95% range) — ` +
@@ -1294,10 +1302,20 @@ function renderAccounts(d) {
         <td class="num">${g.legs}</td><td class="num">${g.won}-${g.lost}</td><td class="num ${g.win_rate >= 0.535 ? 'pos' : g.win_rate < 0.5 ? 'neg' : ''}">${pctPlain(g.win_rate, 0)}</td>
         <td class="num ${g.median_margin == null ? 'muted' : cls(g.median_margin)}">${g.median_margin == null ? '—' : (g.median_margin > 0 ? '+' : '') + g.median_margin.toFixed(1)}</td></tr>`).join('') +
         '</tbody></table>' : '<div class="empty">No graded legs</div>';
+    const cmp = ACC.clv_focus && ACC.clv_focus.underdog && ACC.clv_focus.underdog.compare;
+    $('udCompare').innerHTML = cmp ? `<table><thead><tr><th>Kickoff line</th><th class="num">Legs priced</th><th class="num">Beat it</th>
+        <th class="num">Avg CLV</th><th class="num">Graded (won)</th><th class="num" title="how well the kickoff line predicted results; lower = better">Brier</th><th class="num" title="same score using your own price">Your price's Brier</th></tr></thead><tbody>` +
+      [['Kalshi player props', cmp.kalshi], ["Underdog's own board", cmp.underdog]].map(([n, c]) => `<tr><td>${n}</td><td class="num">${c.legs}</td>
+        <td class="num">${c.legs ? `${c.beat} (${pctPlain(c.beat / c.legs, 0)})` : '—'}</td><td class="num">${clvPct(c.avg_clv)}</td>
+        <td class="num">${c.graded} (${c.won})</td><td class="num">${c.brier == null ? '—' : c.brier.toFixed(3)}</td>
+        <td class="num">${c.brier_your_price == null ? '—' : c.brier_your_price.toFixed(3)}</td></tr>`).join('') +
+      `<tr><td>Underdog moved the line number</td><td class="num">${cmp.line_moved.legs}</td><td class="num">${cmp.line_moved.legs ? `${cmp.line_moved.your_way} your way` : '—'}</td><td colspan="4" class="muted">no price at your number - judged by direction</td></tr>` +
+      `</tbody></table><div class="sub">Both lines exist on ${cmp.both.legs} leg(s)${cmp.both.avg_gap != null ? `, ${(cmp.both.avg_gap * 100).toFixed(1)} pts apart on average` : ''}.
+        When Kalshi lists the prop its price is used (an outside market); otherwise Underdog's own kickoff line.</div>` : '';
     $('udLegStat').innerHTML = legGroup(u.legs_by_stat, 'Stat');
     $('udLegSide').innerHTML = legGroup(u.legs_by_side, 'Side');
     $('udLegs').innerHTML = `<table><thead><tr><th>Game day</th><th>Pick</th><th class="num">Actual</th><th class="num">Margin</th><th>Result</th>
-        <th class="num">UD odds</th><th class="num" title="1 / this leg's share of the payout (3.5x two-pick = 1.871 each = 53.5%)">Your price</th><th class="num">Kickoff line</th><th class="num">CLV</th><th>Entry</th></tr></thead><tbody>` +
+        <th class="num">UD odds</th><th class="num" title="1 / this leg's share of the payout (3.5x two-pick = 1.871 each = 53.5%)">Your price</th><th class="num" title="Kalshi player-prop fair price at the start">Kalshi kickoff</th><th class="num" title="Underdog's own board, margin removed, last snapshot before the start">Underdog kickoff</th><th class="num">CLV</th><th>Beat?</th><th>Entry</th></tr></thead><tbody>` +
       u.legs.map(l => `<tr class="click" data-bet-venue="underdog" data-bet-market="${esc(l.entry_id)}">
         <td>${dayStr(l.scheduled_ts)}</td><td class="wrap">${esc(l.label)} <span class="muted">· ${esc(l.sport)}</span></td>
         <td class="num">${dash(l.actual)}</td>
@@ -1305,8 +1323,13 @@ function renderAccounts(d) {
         <td>${l.result === 'won' ? '<span class="pos">won</span>' : l.result === 'lost' ? '<span class="neg">lost</span>' : esc(l.result || '')}</td>
         <td class="num">${esc(dash(l.american_price))}</td>
         <td class="num">${l.p_pick_best == null ? '—' : pctPlain(l.p_pick_best, 1)}</td>
-        <td class="num">${l.p_close_best == null ? '<span class="muted">—</span>' : pctPlain(l.p_close_best, 1)}</td>
+        <td class="num">${l.market_p == null ? '<span class="muted">—</span>' : pctPlain(l.market_p, 1)}</td>
+        <td class="num">${l.p_close_underdog != null ? pctPlain(l.p_close_underdog, 1)
+          : l.ud_status === 'line_moved' && l.close_line != null ? `<span class="muted">line → ${l.close_line}</span>` : '<span class="muted">—</span>'}</td>
         <td class="num">${legClvCell(l)}</td>
+        <td>${l.beat === true ? '<span class="beat-yes">✓</span>' : l.beat === false ? '<span class="beat-no">✗</span>'
+          : l.clv_so_far != null ? `<span class="muted">${l.clv_so_far > 0 ? '✓' : '✗'} so far</span>`
+          : l.ud_status === 'line_moved' && l.line_move ? `<span class="muted">${l.line_move > 0 ? '✓' : '✗'} so far</span>` : '<span class="muted">—</span>'}</td>
         <td>${l.multiplier}x${l.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : ''} <span class="muted">${esc(l.entry_result || 'open')}</span></td></tr>`).join('') +
       '</tbody></table>';
     $('udFunding').innerHTML = groupTable(u.by_funding, 'Funding', 'funding');
@@ -1338,7 +1361,7 @@ function renderAccounts(d) {
       one of your two $150 deposits on Jul 5 / Jul 7), so it's a one-off cash item Polymarket's activity feed doesn't show, not a trade.</div>` : '');
 }
 
-const PAGE_API_VERSION = 6;
+const PAGE_API_VERSION = 7;
 
 async function refreshAccounts() {
   try {

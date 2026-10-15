@@ -243,6 +243,21 @@ def leg_payout_odds(mult: float | None, decs: list) -> list:
     return [d * k for d in decs]
 
 
+def leg_verdict(leg: dict) -> tuple[bool | None, str | None]:
+    """Did this leg beat its kickoff line? (True / False / None = can't tell.)
+    A price CLV decides it when there is one. When Underdog MOVED the line
+    itself before the start (e.g. 235.5 -> 252.5) there's no price at the
+    picked number, but the direction alone answers it: a line that moved your
+    way (higher pick, line went up; lower pick, line went down) means you got
+    the better number - Pikkit counts this the same way. Final only after the
+    game started. Pure."""
+    if leg.get("clv") is not None:
+        return leg["clv"] > 0, leg.get("clv_source")
+    if leg.get("ud_status") == "line_moved" and leg.get("close_final") and leg.get("line_move"):
+        return leg["line_move"] > 0, "line"
+    return None, None
+
+
 def combine(rows: list[dict]) -> None:
     """Per leg, ONE CLV figure. Your price for a leg = 1 / its share of the
     payout (leg_payout_odds); the kickoff line = the Kalshi market's fair
@@ -272,12 +287,49 @@ def combine(rows: list[dict]) -> None:
             leg["clv_so_far"] = (leg["p_close"] - leg["p_your"]
                                  if leg.get("p_close") is not None and not leg.get("close_final")
                                  and leg["p_your"] is not None else None)
+            # Both kickoff lines side by side (Michael 2026-10-15: "do you use
+            # sharpbook kickoff line or underdog. examine which one is better").
+            ud_final = leg.get("p_close") if leg.get("close_final") else None
+            leg["p_close_underdog"] = ud_final
+            leg["clv_kalshi"] = (leg["market_p"] - leg["p_your"]
+                                 if leg.get("market_p") is not None and leg["p_your"] is not None else None)
+            leg["clv_underdog"] = (ud_final - leg["p_your"]
+                                   if ud_final is not None and leg["p_your"] is not None else None)
+            leg["beat"], leg["beat_basis"] = leg_verdict(leg)
             closes.append(leg["p_close_best"])
         have_close = bool(closes) and all(p is not None for p in closes)
         r["ev_at_close"] = mult * _prod(closes) - 1 if mult and have_close else None
         r["ev_at_pick"] = 0.0 if mult and legs else None   # by construction the payout IS your price
         r["slip_clv"] = r["ev_at_close"]
         r["legs_with_clv"] = sum((leg.get("clv") is not None) for leg in legs)
+
+
+def compare_sources(legs: list[dict]) -> dict:
+    """Kalshi vs. Underdog's own kickoff line, side by side: how many legs
+    each covers, how often each says you beat it, the average CLV, and how
+    well each predicted the real results (Brier score, lower = better; the
+    'your price' Brier is the yardstick both have to beat). Pure."""
+    out = {}
+    for name, key in (("kalshi", "clv_kalshi"), ("underdog", "clv_underdog")):
+        have = [leg for leg in legs if leg.get(key) is not None]
+        prob = (lambda l: l["market_p"]) if name == "kalshi" else (lambda l: l["p_close_underdog"])
+        graded = [leg for leg in have if leg.get("result") in ("won", "lost")]
+        out[name] = {
+            "legs": len(have), "beat": sum(leg[key] > 0 for leg in have),
+            "avg_clv": sum(leg[key] for leg in have) / len(have) if have else None,
+            "graded": len(graded), "won": sum(leg["result"] == "won" for leg in graded),
+            "brier": (sum((prob(leg) - (leg["result"] == "won")) ** 2 for leg in graded) / len(graded)
+                      if graded else None),
+            "brier_your_price": (sum((leg["p_your"] - (leg["result"] == "won")) ** 2 for leg in graded) / len(graded)
+                                 if graded else None),
+        }
+    both = [leg for leg in legs if leg.get("clv_kalshi") is not None and leg.get("clv_underdog") is not None]
+    out["both"] = {"legs": len(both),
+                   "avg_gap": (sum(abs(leg["market_p"] - leg["p_close_underdog"]) for leg in both) / len(both)
+                               if both else None)}
+    moved = [leg for leg in legs if leg.get("beat_basis") == "line"]
+    out["line_moved"] = {"legs": len(moved), "your_way": sum(leg["beat"] for leg in moved)}
+    return out
 
 
 def clv_report(rows: list[dict]) -> dict:
@@ -300,6 +352,9 @@ def clv_report(rows: list[dict]) -> dict:
     return {
         "legs": len(legs), "legs_with_clv": len(with_clv),
         "by_source": {s: sum(leg.get("clv_source") == s for leg in with_clv) for s in ("kalshi", "underdog")},
+        "judged": sum(leg.get("beat") is not None for leg in legs),
+        "judged_beat": sum(leg.get("beat") is True for leg in legs),
+        "compare": compare_sources(legs),
         "avg_leg_clv": sum(leg["clv"] for leg in with_clv) / len(with_clv) if with_clv else None,
         "beat_close": sum(leg["clv"] > 0 for leg in with_clv),
         "lines_moved": len(moved),

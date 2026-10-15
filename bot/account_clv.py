@@ -446,22 +446,32 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
             legs = r.get("legs") or []
             n = len(legs)
             for i, leg in enumerate(legs):
-                if leg.get("clv") is None or not leg.get("payout_odds"):
+                if leg.get("beat") is None or not leg.get("payout_odds"):
                     continue
                 stake, o = r["cost"] / n, leg["payout_odds"]
-                kick_nv = leg["p_close_best"]
-                kick_bk = (1 / leg["close_dec"] if leg.get("clv_source") == "underdog" and leg.get("close_dec")
-                           else kick_nv)
                 your = 1 / o
+                kick_nv = leg.get("p_close_best")
+                if kick_nv is None:
+                    # Underdog moved the line number itself: no price at your
+                    # number, so no CLV %, only the beat/not verdict.
+                    kick_bk = None
+                else:
+                    kick_bk = (1 / leg["close_dec"] if leg.get("clv_source") == "underdog" and leg.get("close_dec")
+                               else kick_nv)
+                pct = lambda k: None if k is None else k - your
+                ev = lambda k: None if k is None else stake * (k * o - 1)
                 out.append({**base, "label": f'{leg["label"]} ({i + 1} of {n} · {r.get("eff_multiplier") or r.get("multiplier")}x slip)',
                             "sport": leg.get("sport") or r["sport"], "kind": "leg", "legs": 1, "stake": stake,
                             "fees": 0.0, "kickoff_ts": leg.get("scheduled_ts"), "leg_result": leg.get("result"),
                             "pnl": None if r.get("pnl") is None else r["pnl"] / n,
                             "your_prob": {"novig": your, "book": your},
                             "kick_prob": {"novig": kick_nv, "book": kick_bk},
-                            "clv": {"novig": kick_nv - your, "book": kick_bk - your},
-                            "ev": {"novig": stake * (kick_nv * o - 1), "book": stake * (kick_bk * o - 1)},
-                            "source": leg.get("clv_source")})
+                            "clv": {"novig": pct(kick_nv), "book": pct(kick_bk)},
+                            "beat": {"novig": leg["beat"], "book": leg["beat"] if kick_bk is None else kick_bk > your},
+                            "ev": {"novig": ev(kick_nv), "book": ev(kick_bk)},
+                            "source": leg.get("beat_basis"), "line_move": leg.get("line_move"),
+                            "close_line": leg.get("close_line"),
+                            "kalshi_prob": leg.get("market_p"), "underdog_prob": leg.get("p_close_underdog")})
             continue
         if r.get("clv_kind") != "pregame" or r.get("clv_pts") is None:
             continue
@@ -472,6 +482,7 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                     "your_prob": {"novig": entry, "book": entry},
                     "kick_prob": {"novig": r["close_fair"], "book": r["close_ask"]},
                     "clv": {"novig": r["close_fair"] - entry, "book": r["close_ask"] - entry},
+                    "beat": {"novig": r["close_fair"] > entry, "book": r["close_ask"] > entry},
                     "ev": {"novig": qty * r["close_fair"] - stake, "book": qty * r["close_ask"] - stake}})
     out.sort(key=lambda x: x["placed_ts"], reverse=True)
     return out

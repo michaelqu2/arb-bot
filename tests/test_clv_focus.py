@@ -122,8 +122,9 @@ def test_pikkit_rows_skip_live_bets_and_split_slips_into_legs():
             "status": "settled", "result": "loss", "first_ts": 2.0, "pnl": -10.0, "cost": 10.0,
             "multiplier": 2.5, "eff_multiplier": 3.5,
             "legs": [{"label": "A", "clv": 0.55 - 1 / o, "payout_odds": o, "p_close_best": 0.55, "close_dec": 1.75,
-                      "clv_source": "underdog", "scheduled_ts": 5, "sport": "NBA"},
-                     {"label": "B", "clv": None, "payout_odds": o, "p_close_best": None, "scheduled_ts": 6}]}
+                      "clv_source": "underdog", "scheduled_ts": 5, "sport": "NBA", "beat": True, "beat_basis": "underdog"},
+                     {"label": "B", "clv": None, "payout_odds": o, "p_close_best": None, "scheduled_ts": 6,
+                      "beat": None}]}
     rows = c.pikkit_rows([live, slip])
     assert [r["kind"] for r in rows] == ["leg"]          # live left out; leg B has no kickoff line yet
     leg = rows[0]
@@ -132,3 +133,41 @@ def test_pikkit_rows_skip_live_bets_and_split_slips_into_legs():
     assert leg["clv"]["novig"] == pytest.approx(0.55 - 1 / o)
     assert leg["ev"]["novig"] == pytest.approx(5 * (0.55 * o - 1))
     assert leg["kick_prob"]["book"] == pytest.approx(1 / 1.75)
+
+
+def test_leg_verdict_price_clv_then_line_direction():
+    from bot import underdog_clv as u
+    assert u.leg_verdict({"clv": 0.02, "clv_source": "kalshi"}) == (True, "kalshi")
+    assert u.leg_verdict({"clv": -0.03, "clv_source": "underdog"}) == (False, "underdog")
+    # Underdog moved the number itself: direction decides, only once the game started
+    assert u.leg_verdict({"clv": None, "ud_status": "line_moved", "line_move": 3.0, "close_final": True}) == (True, "line")
+    assert u.leg_verdict({"clv": None, "ud_status": "line_moved", "line_move": -1.0, "close_final": True}) == (False, "line")
+    assert u.leg_verdict({"clv": None, "ud_status": "line_moved", "line_move": 3.0, "close_final": False}) == (None, None)
+    assert u.leg_verdict({"clv": None, "ud_status": "no_snapshots"}) == (None, None)
+
+
+def test_pikkit_rows_keep_moved_line_legs_as_verdict_only():
+    slip = {"venue": "underdog", "market": "S", "label": "x", "sport": "CFB", "type": "pick'em", "origin": "manual",
+            "status": "settled", "result": "win", "first_ts": 2.0, "pnl": 25.0, "cost": 10.0, "multiplier": 3.5,
+            "legs": [{"label": "A", "clv": None, "payout_odds": 1.87, "p_close_best": None, "beat": True,
+                      "beat_basis": "line", "line_move": 7.0, "close_line": 70.5, "scheduled_ts": 5}]}
+    [row] = c.pikkit_rows([slip])
+    assert row["beat"] == {"novig": True, "book": True}
+    assert row["clv"] == {"novig": None, "book": None} and row["ev"]["novig"] is None
+    assert row["line_move"] == 7.0 and row["source"] == "line"
+
+
+def test_compare_sources_scores_each_kickoff_line_on_its_own_legs():
+    from bot import underdog_clv as u
+    legs = [
+        {"p_your": 0.535, "market_p": 0.60, "clv_kalshi": 0.065, "p_close_underdog": 0.55, "clv_underdog": 0.015, "result": "won"},
+        {"p_your": 0.535, "market_p": None, "clv_kalshi": None, "p_close_underdog": 0.50, "clv_underdog": -0.035, "result": "lost"},
+        {"p_your": 0.535, "beat": True, "beat_basis": "line"},
+    ]
+    out = u.compare_sources(legs)
+    assert out["kalshi"]["legs"] == 1 and out["kalshi"]["beat"] == 1
+    assert out["kalshi"]["brier"] == pytest.approx((0.60 - 1) ** 2)
+    assert out["underdog"]["legs"] == 2 and out["underdog"]["beat"] == 1
+    assert out["underdog"]["brier"] == pytest.approx(((0.55 - 1) ** 2 + 0.50 ** 2) / 2)
+    assert out["both"]["legs"] == 1 and out["both"]["avg_gap"] == pytest.approx(0.05)
+    assert out["line_moved"] == {"legs": 1, "your_way": 1}
