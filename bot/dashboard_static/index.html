@@ -222,6 +222,12 @@
         <button data-m="book" title="Compare with the kickoff price at the book you bet at, margin included">Same book</button>
       </div>
     </div>
+    <div id="clvRefWrap" style="margin-top:6px"><span class="sub">Kickoff line from:</span>
+      <div class="seg" id="clvRef" style="display:inline-flex;margin-left:6px;flex-wrap:wrap">
+        <button data-r="best" class="on" title="Each bet's usual kickoff line (its own venue; Underdog legs: Pinnacle, then Kalshi, then Underdog)">Best available</button>
+        <button data-r="pinnacle">Pinnacle</button><button data-r="kalshi">Kalshi</button>
+        <button data-r="polymarket_us">Polymarket</button><button data-r="underdog">Underdog</button>
+      </div></div>
     <div class="seg" id="clvPeriod" style="margin:6px 0 14px">
       <button data-p="1">Day</button><button data-p="7">Week</button><button data-p="30">Month</button>
       <button data-p="365">Year</button><button data-p="0" class="on">All time</button>
@@ -238,6 +244,8 @@
           <button data-g="venue" class="on">Sportsbook</button><button data-g="sport">League</button><button data-g="type">Bet type</button>
         </div><div class="table-wrap" id="pkGroups"></div></div>
     </div>
+    <h2>Every bet vs. every kickoff line <span class="muted" style="text-transform:none;font-weight:400">(no-vig)</span></h2>
+    <div class="table-wrap" id="pkMatrix" style="margin-bottom:16px"></div>
     <h2>Bets <span class="muted" style="text-transform:none;font-weight:400">(click one for details)</span></h2>
     <div class="table-wrap" id="pkBets" style="max-height:560px;overflow-y:auto"></div>
     <div class="note" id="pkNote"></div>
@@ -1079,7 +1087,7 @@ function underdogVerdict(u) {
 // odds' implied probability; methods No-vig fair / Same book; headline =
 // % of bets beating CLV (Pikkit's bar: 60%+ over 200+ bets) and expected profit.
 
-const PK = {method: 'novig', days: 0, groupBy: 'venue'};
+const PK = {method: 'novig', days: 0, groupBy: 'venue', ref: 'best'};
 
 function american(p) {
   if (p == null || p <= 0 || p >= 1) return '—';
@@ -1097,17 +1105,50 @@ function pkSelected() {
 // Beat the kickoff line? A price CLV decides it; an Underdog leg whose line
 // NUMBER moved before the start is judged by the move's direction.
 const pkBeat = r => r.beat ? !!r.beat[PK.method] : r.clv[PK.method] > 0;
+
+// Which kickoff line to judge against (No-vig only, Michael 2026-10-15): 'best'
+// = the usual choice per bet; or one source for everything - bets without a
+// line from that source are left out of every number.
+const REF_NAMES = {best: 'Best available', pinnacle: 'Pinnacle', kalshi: 'Kalshi', polymarket_us: 'Polymarket', underdog: 'Underdog'};
+function refView(r, ref, m) {
+  if (ref === 'best' || m !== 'novig') return {kick: r.kick_prob[m], clv: r.clv[m], ev: r.ev[m], beat: pkBeat(r)};
+  const p = r.refs && r.refs[ref];
+  if (p == null) return null;
+  const your = r.your_prob.novig;
+  return {kick: p, clv: p - your, ev: r.stake * (p / your - 1), beat: p > your};
+}
+function pkView(rows) {
+  const out = [];
+  for (const r of rows) { const v = refView(r, PK.ref, PK.method); if (v) out.push({...r, v}); }
+  return out;
+}
+
+// Every bet venue against every kickoff line, side by side (same period).
+function pkMatrix(rows) {
+  const groups = [['Kalshi bets', r => r.venue === 'kalshi'], ['Polymarket bets', r => r.venue === 'polymarket_us'],
+                  ['Underdog legs', r => r.venue === 'underdog']];
+  const refs = ['pinnacle', 'kalshi', 'polymarket_us', 'underdog'];
+  const cell = (rs, ref) => {
+    const v = rs.map(r => refView(r, ref, 'novig')).filter(Boolean);
+    if (!v.length) return '<td class="num muted">—</td>';
+    const beat = v.filter(x => x.beat).length / v.length, avg = v.reduce((a, x) => a + x.clv, 0) / v.length;
+    return `<td class="num"><b class="${beat >= 0.6 ? 'pos' : beat < 0.5 ? 'neg' : ''}">${pctPlain(beat, 0)}</b> beat · ${clvPct(avg)}<div class="muted" style="font-size:11px">${v.length} bets</div></td>`;
+  };
+  document.getElementById('pkMatrix').innerHTML = `<table><thead><tr><th>Your bets on</th>${refs.map(r => `<th class="num">vs. ${REF_NAMES[r]}</th>`).join('')}</tr></thead><tbody>` +
+    groups.map(([name, f]) => { const rs = rows.filter(f); return `<tr><td>${name} <span class="muted">(${rs.length})</span></td>${refs.map(ref => cell(rs, ref)).join('')}</tr>`; }).join('') +
+    `</tbody></table><div class="sub">Each cell: how often those bets beat that source's kickoff line (margin removed) and the average CLV. Your own venue's column is the bet judged against itself; the others are the same bet looked up on that venue. — = that source has no line for those bets yet.</div>`;
+}
 const lineMove = x => `<span class="${cls(x)}">line ${x > 0 ? '+' : ''}${x}</span>`;
 
 function pkStats(rows) {
   const m = PK.method, n = rows.length;
-  const beat = rows.filter(r => pkBeat(r)).length;
+  const beat = rows.filter(r => r.v.beat).length;
   const done = rows.filter(r => r.pnl != null);
-  const vals = rows.map(r => r.clv[m]).filter(v => v != null), k = vals.length;
+  const vals = rows.map(r => r.v.clv).filter(v => v != null), k = vals.length;
   const mean = k ? vals.reduce((a, b) => a + b, 0) / k : null;
   const sd = k > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (k - 1)) : null;
   return {n, beat, beatRate: n ? beat / n : null, avg: mean, se: sd == null ? null : sd / Math.sqrt(k),
-          ev: rows.reduce((a, r) => a + (r.ev[m] || 0), 0), fees: rows.reduce((a, r) => a + (r.fees || 0), 0),
+          ev: rows.reduce((a, r) => a + (r.v.ev || 0), 0), fees: rows.reduce((a, r) => a + (r.fees || 0), 0),
           actual: done.reduce((a, r) => a + r.pnl, 0), staked: rows.reduce((a, r) => a + r.stake, 0)};
 }
 
@@ -1116,7 +1157,7 @@ function pkChart(rows) {
   const byDay = {};
   for (const r of rows) {
     const d = localDay(r.placed_ts), x = byDay[d] || (byDay[d] = {ev: 0, pnl: 0});
-    x.ev += r.ev[PK.method] || 0; x.pnl += r.pnl || 0;
+    x.ev += r.v.ev || 0; x.pnl += r.pnl || 0;
   }
   const days = Object.keys(byDay).sort();
   if (days.length < 2) { el.innerHTML = '<div class="empty">Not enough days in this period.</div>'; return; }
@@ -1155,7 +1196,10 @@ function pkGroups(rows) {
 
 function renderPikkit() {
   if (!ACC) return;
-  const m = PK.method, rows = pkSelected(), st = pkStats(rows), $ = id => document.getElementById(id);
+  const m = PK.method, all = pkSelected(), rows = pkView(all), st = pkStats(rows), $ = id => document.getElementById(id);
+  for (const b of document.querySelectorAll('#clvRef button')) b.classList.toggle('on', b.dataset.r === PK.ref);
+  $('clvRefWrap').hidden = m !== 'novig';
+  pkMatrix(all);
   for (const b of document.querySelectorAll('#clvMethod button')) b.classList.toggle('on', b.dataset.m === m);
   for (const b of document.querySelectorAll('#clvPeriod button')) b.classList.toggle('on', +b.dataset.p === PK.days);
   for (const b of document.querySelectorAll('#pkGroupBy button')) b.classList.toggle('on', b.dataset.g === PK.groupBy);
@@ -1177,12 +1221,13 @@ function renderPikkit() {
       <td>${dayStr(r.placed_ts)}</td><td>${venueName(r.venue)}</td><td>${pill(r.origin)}</td>
       <td class="wrap">${esc(r.label)} <span class="muted">· ${esc(r.sport)}${r.kind === 'parlay' ? ` · ${r.legs}-leg slip` : ''}</span></td>
       <td class="num">${american(r.your_prob[m])} <span class="muted">${pctPlain(r.your_prob[m], 1)}</span></td>
-      <td class="num">${r.kick_prob[m] == null ? (r.close_line != null ? `<span class="muted">moved to ${r.close_line}</span>` : '—')
-        : `${american(r.kick_prob[m])} <span class="muted">${pctPlain(r.kick_prob[m], 1)}</span>`}${r.source ? ` <span class="muted">${{pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || ''}</span>` : ''}</td>
-      <td class="num">${r.clv[m] == null && r.line_move != null ? lineMove(r.line_move) : clvPct(r.clv[m])}</td><td>${pkBeat(r) ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
-      <td class="num ${r.ev[m] == null ? 'muted' : cls(r.ev[m])}">${r.ev[m] == null ? '—' : money(r.ev[m], true)}</td>
+      <td class="num">${r.v.kick == null ? (r.close_line != null ? `<span class="muted">moved to ${r.close_line}</span>` : '—')
+        : `${american(r.v.kick)} <span class="muted">${pctPlain(r.v.kick, 1)}</span>`} <span class="muted">${PK.ref !== 'best' && m === 'novig' ? REF_NAMES[PK.ref]
+          : r.source ? ({pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || '') : venueName(r.venue)}</span></td>
+      <td class="num">${r.v.clv == null && r.line_move != null ? lineMove(r.line_move) : clvPct(r.v.clv)}</td><td>${r.v.beat ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
+      <td class="num ${r.v.ev == null ? 'muted' : cls(r.v.ev)}">${r.v.ev == null ? '—' : money(r.v.ev, true)}</td>
       <td class="num ${r.pnl == null ? 'muted' : cls(r.pnl)}">${r.pnl == null ? 'open' : money(r.pnl, true)}</td></tr>`).join('') + '</tbody></table>'
-    : '<div class="empty">No bets with a kickoff line in this period.</div>';
+    : `<div class="empty">No bets with ${PK.ref === 'best' || m !== 'novig' ? 'a kickoff line' : `a ${REF_NAMES[PK.ref]} kickoff line`} in this period.</div>`;
   const ci = st.se == null ? '' : ` Statistically, the average CLV is ${clvPct(st.avg)} ± ${(1.96 * st.se * 100).toFixed(1)}% (95% range) — ` +
     (st.n < 30 ? 'too few bets to call.' : st.avg - 1.96 * st.se > 0 ? 'clearly above zero.' : st.avg + 1.96 * st.se < 0 ? 'clearly below zero.' : 'not yet clearly different from zero.');
   const ud = ACC.clv_focus && ACC.clv_focus.underdog;
@@ -1194,8 +1239,9 @@ function renderPikkit() {
 }
 
 document.addEventListener('click', e => {
-  const b = e.target.closest('#clvMethod button, #clvPeriod button, #pkGroupBy button');
+  const b = e.target.closest('#clvMethod button, #clvPeriod button, #pkGroupBy button, #clvRef button');
   if (!b) return;
+  if (b.dataset.r) PK.ref = b.dataset.r;
   if (b.dataset.m) PK.method = b.dataset.m;
   if (b.dataset.p !== undefined) PK.days = +b.dataset.p;
   if (b.dataset.g) PK.groupBy = b.dataset.g;
@@ -1320,7 +1366,7 @@ function renderAccounts(d) {
       one of your two $150 deposits on Jul 5 / Jul 7), so it's a one-off cash item Polymarket's activity feed doesn't show, not a trade.</div>` : '');
 }
 
-const PAGE_API_VERSION = 8;
+const PAGE_API_VERSION = 9;
 
 async function refreshAccounts() {
   try {

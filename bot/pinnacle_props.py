@@ -178,3 +178,125 @@ def attach(rows: list[dict]) -> None:
             continue
         for leg in r.get("legs") or []:
             leg.update(leg_close(leg, snaps))
+
+
+# --- game lines for Kalshi/Polymarket bets -------------------------------------
+# Added 2026-10-15 with bot/cross_venue_clv.py: each OPEN Kalshi/Polymarket
+# game-line bet gets a stored Pinnacle "target" (market type, period, side,
+# points); this snapshots those games' Pinnacle markets (main + alternate
+# lines) on the same schedule as the props, and the last snapshot at or
+# before kickoff is the Pinnacle kickoff line, devigged across its two sides.
+
+GAME_LEAGUES = {"mlb": 246, "nfl": 889, "cfb": 880}
+
+
+def _resolver(sport: str):
+    if sport == "mlb":
+        from .mlb_teams import resolve
+        return resolve
+    if sport == "nfl":
+        from .nfl_teams import resolve
+        return resolve
+    from .cfb_teams import normalize_team
+    return normalize_team
+
+
+def parse_games(sport: str, matchups: list[dict], markets: list[dict]) -> list[dict]:
+    """One row per Pinnacle game market, teams in the bot's own keys. Pure."""
+    res = _resolver(sport)
+    games = {}
+    for m in matchups:
+        if m.get("type") != "matchup" or m.get("units", "Regular") != "Regular":
+            continue
+        side = {p.get("alignment"): res(p.get("name") or "") for p in m.get("participants") or []}
+        if side.get("home") and side.get("away"):
+            start = (m.get("startTime") or "")
+            games[m["id"]] = (side["away"], side["home"], _iso(start))
+    out = []
+    for mk in markets:
+        g = games.get(mk.get("matchupId"))
+        prices = mk.get("prices") or []
+        if not g or len(prices) != 2 or mk.get("type") not in ("moneyline", "spread", "total", "team_total"):
+            continue
+        a, b = prices
+        out.append({"sport": sport, "away": g[0], "home": g[1], "start_ts": g[2], "mtype": mk["type"],
+                    "period": mk.get("period"), "tt_side": mk.get("side"),
+                    "d1": a.get("designation"), "p1": a.get("points"), "dec1": american_to_decimal(a.get("price")),
+                    "d2": b.get("designation"), "p2": b.get("points"), "dec2": american_to_decimal(b.get("price"))})
+    return out
+
+
+def snapshot_games() -> dict:
+    """Snapshot Pinnacle's lines for every game an open Kalshi/Polymarket bet is on."""
+    targets = [t for t in db.list_pin_targets() if t["mtype"]]
+    want = {}
+    for t in targets:
+        want.setdefault(t["sport"], set()).add((t["away"], t["home"]))
+    now, rows = time.time(), []
+    for sport, pairs in want.items():
+        lid = GAME_LEAGUES.get(sport)
+        if not lid:
+            continue
+        try:
+            got = parse_games(sport, _get(f"/leagues/{lid}/matchups"), _get(f"/leagues/{lid}/markets/straight"))
+        except Exception as e:  # noqa: BLE001
+            log.warning("Pinnacle %s games failed: %s", sport, str(e)[:200])
+            continue
+        rows += [{**g, "ts": now} for g in got
+                 if (g["away"], g["home"]) in pairs and g["start_ts"] and g["start_ts"] > now - 600]
+    if rows:
+        db.store_pin_game_snaps(rows)
+    return {"games": sum(len(p) for p in want.values()), "stored": len(rows)}
+
+
+def game_close(t: dict, snaps: list[dict], kickoff: float | None) -> float | None:
+    """Pinnacle's devigged chance of this target at kickoff, or None. Pure."""
+    if not t or not t.get("mtype"):
+        return None
+    mine = [s for s in snaps if s["away"] == t["away"] and s["home"] == t["home"] and s["mtype"] == t["mtype"]
+            and s["period"] == t["period"] and (t["mtype"] != "team_total" or s["tt_side"] == t["tt_side"])]
+    start = kickoff or (mine[0]["start_ts"] if mine else None)
+    mine = [s for s in mine if start and s["ts"] <= start and abs((s["start_ts"] or 0) - start) < 6 * 3600]
+    if not mine:
+        return None
+    last = max(s["ts"] for s in mine)
+    for s in (s for s in mine if s["ts"] == last):
+        for d, p, dec, odec in ((s["d1"], s["p1"], s["dec1"], s["dec2"]), (s["d2"], s["p2"], s["dec2"], s["dec1"])):
+            if d != t["designation"] or not dec or not odec:
+                continue
+            if t["points"] is not None and (p is None or abs(p - t["points"]) > 1e-9):
+                continue
+            return (1 / dec) / (1 / dec + 1 / odec)
+    return None
+
+
+def attach_games(rows: list[dict]) -> None:
+    """Adds refs['pinnacle'] to Kalshi/Polymarket bets that have a Pinnacle line."""
+    targets = {(t["venue"], t["market"]): t for t in db.list_pin_targets()}
+    if not targets:
+        return
+    snaps = db.list_pin_game_snaps()
+    for r in rows:
+        t = targets.get((r["venue"], r["market"]))
+        if not t or not r.get("kickoff_ts") or time.time() < r["kickoff_ts"]:
+            continue
+        p = game_close(t, snaps, r["kickoff_ts"])
+        if p is not None:
+            r.setdefault("refs", {})["pinnacle"] = p
+
+
+_last_game_snapshot = 0.0
+
+
+def snapshot_games_if_due(soon_s: float = 75 * 60, every_s: float = 4 * 60) -> dict | None:
+    """Called every minute by the dashboard: snapshot game lines every few
+    minutes while a tracked game starts soon, so the last one lands near kickoff."""
+    global _last_game_snapshot
+    now = time.time()
+    if now - _last_game_snapshot < every_s:
+        return None
+    starts = {(s["away"], s["home"]): s["start_ts"] for s in db.list_pin_game_snaps_recent(now - 3 * 86400)}
+    if not any(st and -600 < st - now < soon_s for st in starts.values()):
+        return None
+    _last_game_snapshot = now
+    return snapshot_games()

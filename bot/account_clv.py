@@ -474,8 +474,9 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                             "source": leg.get("beat_basis"),
                             "line_move": leg.get("pin_line_diff") if leg.get("beat_basis") == "pinnacle_line" else leg.get("line_move"),
                             "close_line": leg.get("pin_line") if leg.get("beat_basis") == "pinnacle_line" else leg.get("close_line"),
-                            "pinnacle_prob": leg.get("p_close_pinnacle"),
-                            "kalshi_prob": leg.get("market_p"), "underdog_prob": leg.get("p_close_underdog")})
+                            "refs": {k: v for k, v in (("pinnacle", leg.get("p_close_pinnacle")),
+                                                       ("kalshi", leg.get("market_p")),
+                                                       ("underdog", leg.get("p_close_underdog"))) if v is not None}})
             continue
         if r.get("clv_kind") != "pregame" or r.get("clv_pts") is None:
             continue
@@ -487,6 +488,7 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                     "kick_prob": {"novig": r["close_fair"], "book": r["close_ask"]},
                     "clv": {"novig": r["close_fair"] - entry, "book": r["close_ask"] - entry},
                     "beat": {"novig": r["close_fair"] > entry, "book": r["close_ask"] > entry},
+                    "refs": dict(r.get("refs") or {r["venue"]: r["close_fair"]}),
                     "ev": {"novig": qty * r["close_fair"] - stake, "book": qty * r["close_ask"] - stake}})
     out.sort(key=lambda x: x["placed_ts"], reverse=True)
     return out

@@ -1471,6 +1471,37 @@ CREATE TABLE IF NOT EXISTS pin_prop_snaps (
 );
 CREATE INDEX IF NOT EXISTS idx_pin_prop_snaps ON pin_prop_snaps (player_key, stat, ts);
 
+-- Which Pinnacle price IS each open Kalshi/Polymarket bet (bot/cross_venue_clv.py);
+-- mtype NULL = no Pinnacle equivalent.
+CREATE TABLE IF NOT EXISTS pin_targets (
+    venue TEXT NOT NULL, market TEXT NOT NULL,
+    sport TEXT, away TEXT, home TEXT, mtype TEXT, period INTEGER, tt_side TEXT,
+    designation TEXT, points REAL,
+    PRIMARY KEY (venue, market)
+);
+-- Pinnacle game-line snapshots (bot/pinnacle_props.py): one row per market.
+CREATE TABLE IF NOT EXISTS pin_game_snaps (
+    ts REAL NOT NULL, sport TEXT, away TEXT, home TEXT, start_ts REAL,
+    mtype TEXT, period INTEGER, tt_side TEXT,
+    d1 TEXT, p1 REAL, dec1 REAL, d2 TEXT, p2 REAL, dec2 REAL
+);
+CREATE INDEX IF NOT EXISTS idx_pin_game_snaps ON pin_game_snaps (away, home, ts);
+
+-- The OTHER venue's fair kickoff price for a Kalshi/Polymarket bet
+-- (bot/cross_venue_clv.py). One row per bet, looked up once.
+CREATE TABLE IF NOT EXISTS acct_xclv (
+    venue TEXT NOT NULL,
+    market TEXT NOT NULL,
+    status TEXT NOT NULL,
+    prob REAL,
+    ref_venue TEXT,
+    ref_market TEXT,
+    ref_side TEXT,
+    note TEXT,
+    checked_ts REAL,
+    PRIMARY KEY (venue, market)
+);
+
 CREATE TABLE IF NOT EXISTS acct_sync_state (
     venue TEXT PRIMARY KEY,
     last_sync_ts REAL NOT NULL,
@@ -2983,3 +3014,46 @@ def store_pin_prop_snaps(rows) -> None:
 
 def list_pin_prop_snaps() -> list[dict]:
     return _acct_select("SELECT * FROM pin_prop_snaps ORDER BY ts")
+
+
+def store_acct_xclv(venue: str, market: str, row: dict) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO acct_xclv (venue, market, status, prob, ref_venue, ref_market, ref_side, note, "
+            "checked_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (venue, market, row["status"], row.get("prob"), row.get("ref_venue"), row.get("ref_market"),
+             row.get("ref_side"), row.get("note"), time.time()))
+
+
+def list_acct_xclv() -> list[dict]:
+    return _acct_select("SELECT * FROM acct_xclv")
+
+
+def store_pin_target(venue: str, market: str, t: dict | None) -> None:
+    t = t or {}
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO pin_targets (venue, market, sport, away, home, mtype, period, tt_side, "
+            "designation, points) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (venue, market, t.get("sport"), t.get("away"), t.get("home"), t.get("mtype"), t.get("period"),
+             t.get("tt_side"), t.get("designation"), t.get("points")))
+
+
+def list_pin_targets() -> list[dict]:
+    return _acct_select("SELECT * FROM pin_targets")
+
+
+def store_pin_game_snaps(rows) -> None:
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO pin_game_snaps (ts, sport, away, home, start_ts, mtype, period, tt_side, d1, p1, dec1, "
+            "d2, p2, dec2) VALUES (:ts, :sport, :away, :home, :start_ts, :mtype, :period, :tt_side, :d1, :p1, "
+            ":dec1, :d2, :p2, :dec2)", list(rows))
+
+
+def list_pin_game_snaps() -> list[dict]:
+    return _acct_select("SELECT * FROM pin_game_snaps ORDER BY ts")
+
+
+def list_pin_game_snaps_recent(since: float) -> list[dict]:
+    return _acct_select("SELECT * FROM pin_game_snaps WHERE ts >= ?", (since,))

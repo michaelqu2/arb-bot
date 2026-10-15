@@ -4845,3 +4845,24 @@ different number (judged by direction) > Underdog line move (direction).
 Every leg also gets a beat/not verdict (`underdog_clv.leg_verdict`), and
 `compare_sources()` scores the three side by side. Tracker auto-starts at
 login via `tools/start_dashboard.ps1` (Startup entry `arb-bot-dashboard.cmd`).
+
+**Every bet vs. every kickoff line - 2026-10-15** (Michael: "for each one of
+them (kalshi, polymarket, and underdog) add an option for each one with
+pinnacle odds, then kalshi, then underdog under the no-vig fair odds option...
+i want to see every results compared not only against itself but with
+everything"). The CLV section's No-vig mode has a "Kickoff line from" switch
+(Best available / Pinnacle / Kalshi / Polymarket / Underdog); bets with no line
+from the chosen source drop out of every number, plus a matrix of every bet
+venue vs. every source. Sources per bet (`refs` on each pikkit row):
+`bot/cross_venue_clv.py` finds the SAME proposition on the other exchange
+for Kalshi/Polymarket game-line bets (moneyline/spread/total/team total, MLB
+F5, NFL 1H) by running both venues' markets through the live arb path's own
+normalize_* functions and requiring an exact match_key - no guessing; table
+`acct_xclv`, looked up once per bet. Player props, soccer, tennis aren't
+covered (left out, not estimated). Pinnacle game lines for OPEN Kalshi/
+Polymarket bets: `pin_targets` (which Pinnacle market/side/points each bet
+is, period 1 = 1st half / first 5 innings) + `pin_game_snaps`, snapshotted
+each sync and every 4 min within 75 min of a start - go-forward only.
+Found and fixed: Polymarket bet labels said "NOT Eagles" for a bet ON the
+Eagles - Polymarket's outcome text already names the side bought (the
+numbers were always right; only the wording was inverted).

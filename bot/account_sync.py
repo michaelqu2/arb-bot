@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 8
+API_VERSION = 9
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -418,6 +418,18 @@ def sync_all() -> dict:
     except Exception as e:  # noqa: BLE001
         log.exception("CLV update failed")
         out["clv"] = {"error": str(e)[:300]}
+    try:  # the other venue's kickoff line for each Kalshi/Polymarket bet
+        from . import cross_venue_clv
+        out["cross_venue"] = cross_venue_clv.update_cross(max_seconds=180)
+        # Pinnacle game lines for OPEN Kalshi/Polymarket bets (no history, so
+        # they're recorded before kickoff, like Underdog's board)
+        from . import pinnacle_props
+        open_bets = [r for r in all_ledger_rows() if r["venue"] in (KALSHI, POLY) and r["status"] == "open"]
+        out["pinnacle_targets"] = cross_venue_clv.store_targets(open_bets)
+        out["pinnacle_games"] = pinnacle_props.snapshot_games()
+    except Exception as e:  # noqa: BLE001
+        log.exception("cross-venue CLV failed")
+        out["cross_venue"] = {"error": str(e)[:300]}
     return out
 
 
@@ -472,8 +484,13 @@ def build_ledger(fills: list[dict], settlements: list[dict]) -> list[dict]:
         single = len(sides_bought) == 1 and not any(f["action"] == "sell" for f in fs)
         origins = {f["origin"] for f in fs}
         sport, kind = classify(venue, market)
-        title = next((f["title"] for f in fs if f.get("title")), None) or market
-        label = title if main == side_a else f"NOT {title}"
+        # Polymarket's title already names the side bought ("Eagles" on the
+        # short side of CAR@PHI) - no "NOT" (found 2026-10-15: every short-side
+        # bet read as its opposite). Kalshi's title is the YES outcome, so a
+        # NO bet is "NOT <title>".
+        title = (next((f["title"] for f in fs if f.get("title") and f["contract"] == main), None)
+                 or next((f["title"] for f in fs if f.get("title")), None) or market)
+        label = title if (main == side_a or venue == POLY) else f"NOT {title}"
         rows.append({
             "venue": venue, "market": market, "event": fs[0].get("event"),
             "label": label, "sport": sport, "type": kind,
@@ -660,6 +677,9 @@ def all_ledger_rows() -> list[dict]:
     fills = db.list_acct_fills()
     rows = build_ledger(fills, db.list_acct_settlements())
     clv.attach_clv(rows, fills, db.list_acct_clv())
+    from . import cross_venue_clv, pinnacle_props
+    cross_venue_clv.attach(rows)
+    pinnacle_props.attach_games(rows)
     ud_rows = ud.ledger_rows(db.list_ud_entries())
     underdog_clv.attach(ud_rows)
     underdog_lines.attach(ud_rows)

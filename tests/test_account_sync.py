@@ -166,7 +166,7 @@ def test_pm_resolved_win_and_loss():
             {"venue": "polymarket_us", "market": "B", "ts": 6, "result": "long", "payout": 0.0}]
     rows = {r["market"]: r for r in a.build_ledger(win + loss, setl)}
     assert rows["A"]["pnl"] == pytest.approx(6.0) and rows["A"]["result"] == "win"
-    assert rows["B"]["pnl"] == pytest.approx(-6.0) and rows["B"]["label"] == "NOT Spurs"
+    assert rows["B"]["pnl"] == pytest.approx(-6.0) and rows["B"]["label"] == "Spurs"   # Polymarket names the side bought
 
 
 # --- classification ----------------------------------------------------------

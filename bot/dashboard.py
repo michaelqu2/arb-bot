@@ -70,6 +70,8 @@ def _line_snapshot_loop() -> None:
         try:
             with _SYNC_LOCK:
                 underdog_lines.snapshot_if_due()
+                from . import pinnacle_props
+                pinnacle_props.snapshot_games_if_due()
         except Exception:  # noqa: BLE001 - keep the loop alive
             log.exception("underdog line snapshot failed")
         time.sleep(60)
