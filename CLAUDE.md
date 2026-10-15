@@ -4830,3 +4830,18 @@ a worthless held Kalshi side (bid 0, other side >= 0.99) no longer holds a
 MAX_CONCURRENT_POSITIONS slot (c1fb4ab). Known gap: the bot can trade a
 Polymarket market where Michael holds his own position (seen live: its
 1-contract buy netted into his 45-contract short).
+
+**Three-way Underdog CLV: Pinnacle, Kalshi, Underdog - 2026-10-15** (Michael:
+"make sure they are devigged and also use both comparison from underdog,
+kalshi and a sharpbook too"). `bot/pinnacle_props.py` reads Pinnacle's
+public guest API (the key its website ships; answers from the PC) and
+snapshots the player props of every open Underdog leg's player on the same
+schedule as the Underdog board. Pinnacle keeps no history, so only legs from
+2026-10-15 on get it. Every kickoff line is devigged: Pinnacle and Underdog by
+rescaling the two-way to 100%, Kalshi by the bid/ask midpoint. "Your price"
+(the leg's payout share) is NOT devigged - it's what you were paid. Leg
+verdict order: Pinnacle same line > Kalshi > Underdog board > Pinnacle at a
+different number (judged by direction) > Underdog line move (direction).
+Every leg also gets a beat/not verdict (`underdog_clv.leg_verdict`), and
+`compare_sources()` scores the three side by side. Tracker auto-starts at
+login via `tools/start_dashboard.ps1` (Startup entry `arb-bot-dashboard.cmd`).
