@@ -171,3 +171,41 @@ def test_compare_sources_scores_each_kickoff_line_on_its_own_legs():
     assert out["underdog"]["brier"] == pytest.approx(((0.55 - 1) ** 2 + 0.50 ** 2) / 2)
     assert out["both"]["legs"] == 1 and out["both"]["avg_gap"] == pytest.approx(0.05)
     assert out["line_moved"] == {"legs": 1, "your_way": 1}
+
+
+def test_pinnacle_props_parse_and_devig():
+    from bot import pinnacle_props as pp
+    matchups = [{"id": 7, "special": {"category": "Player Props", "description": "Juraj Slafkovský Total Shots On Goal"},
+                 "participants": [{"id": 71, "name": "Over"}, {"id": 72, "name": "Under"}],
+                 "parent": {"startTime": "2026-10-15T23:00:00Z"}},
+                {"id": 8, "special": {"category": "Game Props", "description": "Team Total Goals"}}]
+    markets = [{"matchupId": 7, "period": 0, "type": "total",
+                "prices": [{"participantId": 71, "points": 2.5, "price": 120}, {"participantId": 72, "points": 2.5, "price": -150}]}]
+    [p] = pp.parse_props(matchups, markets)
+    assert p["player_key"] == "juraj" + "slafkovsky" and p["stat"] == "Shots On Goal" and p["line"] == 2.5
+    assert p["over_dec"] == pytest.approx(2.2) and p["under_dec"] == pytest.approx(1 + 100 / 150)
+    snap = {**p, "ts": 100.0}
+    leg = {"sport_id": "NHL", "stat": "shots", "player": "Juraj Slafkovsky", "choice": "lower", "line": 2.5,
+           "scheduled_ts": p["start_ts"]}
+    out = pp.leg_close(leg, [snap])
+    over, under = 1 / 2.2, 0.6
+    assert out["pin_status"] == "ok"
+    assert out["p_pinnacle"] == pytest.approx(under / (over + under))   # devigged: both sides sum to 1
+    # a different Pinnacle number: no price, just how far it sits in your favour
+    out2 = pp.leg_close({**leg, "line": 3.5}, [snap])
+    assert out2["pin_status"] == "different_line" and out2["pin_line_diff"] == pytest.approx(1.0)
+    # a snapshot from after the start never counts
+    assert pp.leg_close(leg, [{**snap, "ts": p["start_ts"] + 60}])["pin_status"] == "no_snapshot"
+    assert pp.leg_close({**leg, "sport_id": "CS"}, [snap])["pin_status"] == "not_on_pinnacle"
+
+
+def test_pinnacle_is_the_first_choice_kickoff_line():
+    from bot import underdog_clv as u
+    leg = {"decimal_price": 1.9, "market_p": 0.50, "p_close": 0.52, "close_final": True,
+           "p_pinnacle": 0.58, "pin_final": True}
+    rows = [{"venue": "underdog", "multiplier": 3.5, "legs": [leg, dict(leg)]}]
+    u.combine(rows)
+    assert leg["clv_source"] == "pinnacle" and leg["clv"] == pytest.approx(0.58 - 1 / 3.5 ** 0.5)
+    assert leg["clv_kalshi"] == pytest.approx(0.50 - 1 / 3.5 ** 0.5)
+    assert leg["clv_underdog"] == pytest.approx(0.52 - 1 / 3.5 ** 0.5)
+    assert leg["beat"] is True and leg["beat_basis"] == "pinnacle"

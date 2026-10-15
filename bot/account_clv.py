@@ -469,8 +469,10 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                             "clv": {"novig": pct(kick_nv), "book": pct(kick_bk)},
                             "beat": {"novig": leg["beat"], "book": leg["beat"] if kick_bk is None else kick_bk > your},
                             "ev": {"novig": ev(kick_nv), "book": ev(kick_bk)},
-                            "source": leg.get("beat_basis"), "line_move": leg.get("line_move"),
-                            "close_line": leg.get("close_line"),
+                            "source": leg.get("beat_basis"),
+                            "line_move": leg.get("pin_line_diff") if leg.get("beat_basis") == "pinnacle_line" else leg.get("line_move"),
+                            "close_line": leg.get("pin_line") if leg.get("beat_basis") == "pinnacle_line" else leg.get("close_line"),
+                            "pinnacle_prob": leg.get("p_close_pinnacle"),
                             "kalshi_prob": leg.get("market_p"), "underdog_prob": leg.get("p_close_underdog")})
             continue
         if r.get("clv_kind") != "pregame" or r.get("clv_pts") is None:

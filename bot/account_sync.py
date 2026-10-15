@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 7
+API_VERSION = 8
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -663,6 +663,8 @@ def all_ledger_rows() -> list[dict]:
     ud_rows = ud.ledger_rows(db.list_ud_entries())
     underdog_clv.attach(ud_rows)
     underdog_lines.attach(ud_rows)
+    from . import pinnacle_props
+    pinnacle_props.attach(ud_rows)
     underdog_clv.combine(ud_rows)
     for r in ud_rows:
         r.update({"clv_kind": None, "clv_pts": None, "clv_status": "pickem"})

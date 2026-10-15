@@ -340,7 +340,8 @@ def leg_rows(rows: list[dict]) -> list[dict]:
                 "market_p", "market_method", "market_status", "leg_clv", "scheduled_ts", "game", "player",
                 "clv", "clv_source", "clv_so_far", "p_pick_best", "p_close_best", "line_move", "close_line",
                 "ud_status", "close_min_before", "p_your", "p_close_underdog", "clv_kalshi", "clv_underdog",
-                "beat", "beat_basis", "close_final")},
+                "beat", "beat_basis", "close_final", "p_close_pinnacle", "clv_pinnacle", "pin_status",
+                "pin_line", "pin_line_diff", "pin_final")},
                 "margin": margin, "entry_id": r["market"], "entry_result": r["result"],
                 "entry_status": r["status"], "multiplier": r.get("multiplier"), "funding": r.get("funding")})
     out.sort(key=lambda x: x.get("scheduled_ts") or 0, reverse=True)

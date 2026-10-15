@@ -1456,6 +1456,21 @@ CREATE TABLE IF NOT EXISTS ud_line_snaps (
 );
 CREATE INDEX IF NOT EXISTS idx_ud_line_snaps ON ud_line_snaps (ou_id, ts);
 
+-- Pinnacle player-prop prices for open Underdog legs' players (bot/pinnacle_props.py).
+CREATE TABLE IF NOT EXISTS pin_prop_snaps (
+    ts REAL NOT NULL,
+    league_id INTEGER,
+    matchup_id INTEGER,
+    player_key TEXT NOT NULL,
+    player TEXT,
+    stat TEXT NOT NULL,
+    start_ts REAL,
+    line REAL,
+    over_dec REAL,
+    under_dec REAL
+);
+CREATE INDEX IF NOT EXISTS idx_pin_prop_snaps ON pin_prop_snaps (player_key, stat, ts);
+
 CREATE TABLE IF NOT EXISTS acct_sync_state (
     venue TEXT PRIMARY KEY,
     last_sync_ts REAL NOT NULL,
@@ -2956,3 +2971,15 @@ def delete_acct_clv(venue: str, markets) -> None:
     with get_conn() as conn:
         conn.executemany("DELETE FROM acct_clv WHERE venue = ? AND market = ?",
                          [(venue, m) for m in markets])
+
+
+def store_pin_prop_snaps(rows) -> None:
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO pin_prop_snaps (ts, league_id, matchup_id, player_key, player, stat, start_ts, line, "
+            "over_dec, under_dec) VALUES (:ts, :league_id, :matchup_id, :player_key, :player, :stat, :start_ts, "
+            ":line, :over_dec, :under_dec)", list(rows))
+
+
+def list_pin_prop_snaps() -> list[dict]:
+    return _acct_select("SELECT * FROM pin_prop_snaps ORDER BY ts")

@@ -1047,7 +1047,9 @@ const heroClick = (key, html) => html.replace('<div class="hero-card"', `<div cl
 // --- CLV focus ------------------------------------------------------------
 
 function legClvCell(l) {
-  if (l.clv != null) return `${pts(l.clv)} <span class="muted">${l.clv_source === 'kalshi' ? 'Kalshi' : 'Underdog'}</span>`;
+  if (l.clv != null) return `${pts(l.clv)} <span class="muted">${{pinnacle: 'Pinnacle', kalshi: 'Kalshi'}[l.clv_source] || 'Underdog'}</span>`;
+  if (l.beat_basis === 'pinnacle_line' && l.pin_line_diff != null)
+    return `<span class="${cls(l.pin_line_diff)}">${l.pin_line_diff > 0 ? '+' : ''}${l.pin_line_diff} vs Pinnacle</span>`;
   if (l.ud_status === 'line_moved' && l.line_move != null)
     return `<span class="${cls(l.line_move)}">line ${l.line_move > 0 ? '+' : ''}${l.line_move}</span>`;
   if (l.clv_so_far != null) return `<span class="muted" title="game not started - movement so far">${(l.clv_so_far > 0 ? '+' : '') + (l.clv_so_far * 100).toFixed(1)} so far</span>`;
@@ -1204,7 +1206,7 @@ function renderPikkit() {
       <td class="wrap">${esc(r.label)} <span class="muted">· ${esc(r.sport)}${r.kind === 'parlay' ? ` · ${r.legs}-leg slip` : ''}</span></td>
       <td class="num">${american(r.your_prob[m])} <span class="muted">${pctPlain(r.your_prob[m], 1)}</span></td>
       <td class="num">${r.kick_prob[m] == null ? (r.close_line != null ? `<span class="muted">moved to ${r.close_line}</span>` : '—')
-        : `${american(r.kick_prob[m])} <span class="muted">${pctPlain(r.kick_prob[m], 1)}</span>`}${r.source ? ` <span class="muted">${{kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || ''}</span>` : ''}</td>
+        : `${american(r.kick_prob[m])} <span class="muted">${pctPlain(r.kick_prob[m], 1)}</span>`}${r.source ? ` <span class="muted">${{pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || ''}</span>` : ''}</td>
       <td class="num">${r.clv[m] == null && r.line_move != null ? lineMove(r.line_move) : clvPct(r.clv[m])}</td><td>${pkBeat(r) ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
       <td class="num ${r.ev[m] == null ? 'muted' : cls(r.ev[m])}">${r.ev[m] == null ? '—' : money(r.ev[m], true)}</td>
       <td class="num ${r.pnl == null ? 'muted' : cls(r.pnl)}">${r.pnl == null ? 'open' : money(r.pnl, true)}</td></tr>`).join('') + '</tbody></table>'
@@ -1305,17 +1307,18 @@ function renderAccounts(d) {
     const cmp = ACC.clv_focus && ACC.clv_focus.underdog && ACC.clv_focus.underdog.compare;
     $('udCompare').innerHTML = cmp ? `<table><thead><tr><th>Kickoff line</th><th class="num">Legs priced</th><th class="num">Beat it</th>
         <th class="num">Avg CLV</th><th class="num">Graded (won)</th><th class="num" title="how well the kickoff line predicted results; lower = better">Brier</th><th class="num" title="same score using your own price">Your price's Brier</th></tr></thead><tbody>` +
-      [['Kalshi player props', cmp.kalshi], ["Underdog's own board", cmp.underdog]].map(([n, c]) => `<tr><td>${n}</td><td class="num">${c.legs}</td>
+      [['Pinnacle (sharp book)', cmp.pinnacle], ['Kalshi player props', cmp.kalshi], ["Underdog's own board", cmp.underdog]].map(([n, c]) => `<tr><td>${n}</td><td class="num">${c.legs}</td>
         <td class="num">${c.legs ? `${c.beat} (${pctPlain(c.beat / c.legs, 0)})` : '—'}</td><td class="num">${clvPct(c.avg_clv)}</td>
         <td class="num">${c.graded} (${c.won})</td><td class="num">${c.brier == null ? '—' : c.brier.toFixed(3)}</td>
         <td class="num">${c.brier_your_price == null ? '—' : c.brier_your_price.toFixed(3)}</td></tr>`).join('') +
+      `<tr><td>Pinnacle at a different number</td><td class="num">${cmp.pinnacle_other_line.legs}</td><td class="num">${cmp.pinnacle_other_line.legs ? `${cmp.pinnacle_other_line.your_way} better than Pinnacle` : '—'}</td><td colspan="4" class="muted">your number vs. Pinnacle's - judged by direction</td></tr>` +
       `<tr><td>Underdog moved the line number</td><td class="num">${cmp.line_moved.legs}</td><td class="num">${cmp.line_moved.legs ? `${cmp.line_moved.your_way} your way` : '—'}</td><td colspan="4" class="muted">no price at your number - judged by direction</td></tr>` +
-      `</tbody></table><div class="sub">Both lines exist on ${cmp.both.legs} leg(s)${cmp.both.avg_gap != null ? `, ${(cmp.both.avg_gap * 100).toFixed(1)} pts apart on average` : ''}.
-        When Kalshi lists the prop its price is used (an outside market); otherwise Underdog's own kickoff line.</div>` : '';
+      `</tbody></table><div class="sub">${Object.entries(cmp.pairs).map(([k, v]) => `${k.replace(/_vs_/, ' vs ').replace(/^./, c => c.toUpperCase())}: ${v.legs} shared leg(s)${v.avg_gap != null ? `, ${(v.avg_gap * 100).toFixed(1)} pts apart` : ''}`).join(' · ')}.
+        Every kickoff line has its margin removed (two-way rescaled to 100%; Kalshi = bid/ask midpoint). CLV uses Pinnacle when it has your exact line, then Kalshi, then Underdog's own board.</div>` : '';
     $('udLegStat').innerHTML = legGroup(u.legs_by_stat, 'Stat');
     $('udLegSide').innerHTML = legGroup(u.legs_by_side, 'Side');
     $('udLegs').innerHTML = `<table><thead><tr><th>Game day</th><th>Pick</th><th class="num">Actual</th><th class="num">Margin</th><th>Result</th>
-        <th class="num">UD odds</th><th class="num" title="1 / this leg's share of the payout (3.5x two-pick = 1.871 each = 53.5%)">Your price</th><th class="num" title="Kalshi player-prop fair price at the start">Kalshi kickoff</th><th class="num" title="Underdog's own board, margin removed, last snapshot before the start">Underdog kickoff</th><th class="num">CLV</th><th>Beat?</th><th>Entry</th></tr></thead><tbody>` +
+        <th class="num">UD odds</th><th class="num" title="1 / this leg's share of the payout (3.5x two-pick = 1.871 each = 53.5%)">Your price</th><th class="num" title="Pinnacle (sharp book) prop at the start, margin removed">Pinnacle kickoff</th><th class="num" title="Kalshi player-prop fair price at the start">Kalshi kickoff</th><th class="num" title="Underdog's own board, margin removed, last snapshot before the start">Underdog kickoff</th><th class="num">CLV</th><th>Beat?</th><th>Entry</th></tr></thead><tbody>` +
       u.legs.map(l => `<tr class="click" data-bet-venue="underdog" data-bet-market="${esc(l.entry_id)}">
         <td>${dayStr(l.scheduled_ts)}</td><td class="wrap">${esc(l.label)} <span class="muted">· ${esc(l.sport)}</span></td>
         <td class="num">${dash(l.actual)}</td>
@@ -1323,12 +1326,15 @@ function renderAccounts(d) {
         <td>${l.result === 'won' ? '<span class="pos">won</span>' : l.result === 'lost' ? '<span class="neg">lost</span>' : esc(l.result || '')}</td>
         <td class="num">${esc(dash(l.american_price))}</td>
         <td class="num">${l.p_pick_best == null ? '—' : pctPlain(l.p_pick_best, 1)}</td>
+        <td class="num">${l.p_close_pinnacle != null ? pctPlain(l.p_close_pinnacle, 1)
+          : l.pin_status === 'different_line' && l.pin_line != null ? `<span class="muted">line ${l.pin_line}</span>` : '<span class="muted">—</span>'}</td>
         <td class="num">${l.market_p == null ? '<span class="muted">—</span>' : pctPlain(l.market_p, 1)}</td>
         <td class="num">${l.p_close_underdog != null ? pctPlain(l.p_close_underdog, 1)
           : l.ud_status === 'line_moved' && l.close_line != null ? `<span class="muted">line → ${l.close_line}</span>` : '<span class="muted">—</span>'}</td>
         <td class="num">${legClvCell(l)}</td>
         <td>${l.beat === true ? '<span class="beat-yes">✓</span>' : l.beat === false ? '<span class="beat-no">✗</span>'
           : l.clv_so_far != null ? `<span class="muted">${l.clv_so_far > 0 ? '✓' : '✗'} so far</span>`
+          : l.pin_status === 'different_line' && l.pin_line_diff ? `<span class="muted">${l.pin_line_diff > 0 ? '✓' : '✗'} so far (Pinnacle)</span>`
           : l.ud_status === 'line_moved' && l.line_move ? `<span class="muted">${l.line_move > 0 ? '✓' : '✗'} so far</span>` : '<span class="muted">—</span>'}</td>
         <td>${l.multiplier}x${l.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : ''} <span class="muted">${esc(l.entry_result || 'open')}</span></td></tr>`).join('') +
       '</tbody></table>';
@@ -1361,7 +1367,7 @@ function renderAccounts(d) {
       one of your two $150 deposits on Jul 5 / Jul 7), so it's a one-off cash item Polymarket's activity feed doesn't show, not a trade.</div>` : '');
 }
 
-const PAGE_API_VERSION = 7;
+const PAGE_API_VERSION = 8;
 
 async function refreshAccounts() {
   try {

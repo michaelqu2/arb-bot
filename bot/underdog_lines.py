@@ -75,6 +75,12 @@ def snapshot() -> dict:
     legs = _open_legs()
     if not legs:
         return {"legs": 0, "stored": 0}
+    pin = None
+    try:  # Pinnacle (sharp book) props for the same legs, on the same schedule
+        from . import pinnacle_props
+        pin = pinnacle_props.snapshot(legs)
+    except Exception as e:  # noqa: BLE001 - never blocks the Underdog snapshot
+        log.warning("Pinnacle snapshot failed: %s", str(e)[:200])
     session = ud._session()
     params = {**ud._DEFAULT_PARAMS, **(session.get("params") or {})}
     board = ud._get("/v1/over_under_lines", params, session)
@@ -92,7 +98,7 @@ def snapshot() -> dict:
     db.store_ud_line_snaps(rows)
     _last_snapshot = now
     return {"legs": len(legs), "stored": len(rows),
-            "not_on_board": len(want - {r["ou_id"] for r in rows})}
+            "not_on_board": len(want - {r["ou_id"] for r in rows}), "pinnacle": pin}
 
 
 def snapshot_if_due() -> dict | None:

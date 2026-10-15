@@ -253,6 +253,10 @@ def leg_verdict(leg: dict) -> tuple[bool | None, str | None]:
     game started. Pure."""
     if leg.get("clv") is not None:
         return leg["clv"] > 0, leg.get("clv_source")
+    # Pinnacle (sharp) sat at a different number than your pick: getting a
+    # better number than the sharp book is the sharp-book verdict.
+    if leg.get("pin_status") == "different_line" and leg.get("pin_final") and leg.get("pin_line_diff"):
+        return leg["pin_line_diff"] > 0, "pinnacle_line"
     if leg.get("ud_status") == "line_moved" and leg.get("close_final") and leg.get("line_move"):
         return leg["line_move"] > 0, "line"
     return None, None
@@ -275,7 +279,10 @@ def combine(rows: list[dict]) -> None:
             leg["payout_odds"] = o
             leg["p_your"] = 1 / o if o else None
             leg["p_pick_best"] = leg["p_your"]
-            if leg.get("market_p") is not None:              # Kalshi player-prop market
+            pin_final = leg.get("p_pinnacle") if leg.get("pin_final") else None
+            if pin_final is not None:                         # Pinnacle, the sharp book, same line
+                leg["p_close_best"], leg["clv_source"] = pin_final, "pinnacle"
+            elif leg.get("market_p") is not None:              # Kalshi player-prop market
                 leg["p_close_best"], leg["clv_source"] = leg["market_p"], "kalshi"
             elif leg.get("p_close") is not None and leg.get("close_final"):   # Underdog's own kickoff line
                 leg["p_close_best"], leg["clv_source"] = leg["p_close"], "underdog"
@@ -287,10 +294,15 @@ def combine(rows: list[dict]) -> None:
             leg["clv_so_far"] = (leg["p_close"] - leg["p_your"]
                                  if leg.get("p_close") is not None and not leg.get("close_final")
                                  and leg["p_your"] is not None else None)
+            if leg.get("p_pinnacle") is not None and not leg.get("pin_final") and leg["p_your"] is not None:
+                leg["clv_so_far"] = leg["p_pinnacle"] - leg["p_your"]    # sharp book's current view first
             # Both kickoff lines side by side (Michael 2026-10-15: "do you use
             # sharpbook kickoff line or underdog. examine which one is better").
             ud_final = leg.get("p_close") if leg.get("close_final") else None
             leg["p_close_underdog"] = ud_final
+            leg["p_close_pinnacle"] = pin_final
+            leg["clv_pinnacle"] = (pin_final - leg["p_your"]
+                                   if pin_final is not None and leg["p_your"] is not None else None)
             leg["clv_kalshi"] = (leg["market_p"] - leg["p_your"]
                                  if leg.get("market_p") is not None and leg["p_your"] is not None else None)
             leg["clv_underdog"] = (ud_final - leg["p_your"]
@@ -310,9 +322,10 @@ def compare_sources(legs: list[dict]) -> dict:
     well each predicted the real results (Brier score, lower = better; the
     'your price' Brier is the yardstick both have to beat). Pure."""
     out = {}
-    for name, key in (("kalshi", "clv_kalshi"), ("underdog", "clv_underdog")):
+    probs = {"pinnacle": "p_close_pinnacle", "kalshi": "market_p", "underdog": "p_close_underdog"}
+    for name, key in (("pinnacle", "clv_pinnacle"), ("kalshi", "clv_kalshi"), ("underdog", "clv_underdog")):
         have = [leg for leg in legs if leg.get(key) is not None]
-        prob = (lambda l: l["market_p"]) if name == "kalshi" else (lambda l: l["p_close_underdog"])
+        prob = (lambda l, k=probs[name]: l[k])
         graded = [leg for leg in have if leg.get("result") in ("won", "lost")]
         out[name] = {
             "legs": len(have), "beat": sum(leg[key] > 0 for leg in have),
@@ -327,6 +340,17 @@ def compare_sources(legs: list[dict]) -> dict:
     out["both"] = {"legs": len(both),
                    "avg_gap": (sum(abs(leg["market_p"] - leg["p_close_underdog"]) for leg in both) / len(both)
                                if both else None)}
+    pairs = {}
+    for a, b in (("pinnacle", "underdog"), ("pinnacle", "kalshi"), ("kalshi", "underdog")):
+        shared = [leg for leg in legs if leg.get(probs[a]) is not None and leg.get(probs[b]) is not None
+                  and leg.get(f"clv_{a}") is not None and leg.get(f"clv_{b}") is not None]
+        pairs[f"{a}_vs_{b}"] = {"legs": len(shared),
+                                "avg_gap": (sum(abs(leg[probs[a]] - leg[probs[b]]) for leg in shared) / len(shared)
+                                            if shared else None)}
+    out["pairs"] = pairs
+    pin_lines = [leg for leg in legs if leg.get("pin_status") == "different_line" and leg.get("pin_final")]
+    out["pinnacle_other_line"] = {"legs": len(pin_lines), "your_way": sum((leg.get("pin_line_diff") or 0) > 0
+                                                                         for leg in pin_lines)}
     moved = [leg for leg in legs if leg.get("beat_basis") == "line"]
     out["line_moved"] = {"legs": len(moved), "your_way": sum(leg["beat"] for leg in moved)}
     return out
