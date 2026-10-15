@@ -243,6 +243,27 @@
     <div class="note" id="pkNote"></div>
   </div>
 
+  <div class="panel section" id="udPanel">
+    <h2>🐶 Underdog Pick'em</h2>
+    <div class="hero-grid" id="udHero" style="margin-bottom:12px"></div>
+    <div class="sub" id="udBreakeven"></div>
+    <h2 style="margin-top:14px">Kickoff line: Pinnacle vs. Kalshi vs. Underdog</h2>
+    <div class="table-wrap" id="udCompare"></div>
+    <h2 style="margin-top:14px">Every leg <span class="muted" style="text-transform:none;font-weight:400">(click one for its entry)</span></h2>
+    <div class="table-wrap" id="udLegs" style="max-height:560px;overflow-y:auto"></div>
+    <div class="flex-gap" style="margin-top:14px">
+      <div style="flex:1;min-width:300px"><h2>Cash vs. bonus-funded</h2><div class="table-wrap" id="udFunding"></div></div>
+      <div style="flex:1;min-width:300px"><h2>By payout multiplier</h2><div class="table-wrap" id="udMult"></div></div>
+    </div>
+    <div class="flex-gap" style="margin-top:14px">
+      <div style="flex:1.4;min-width:320px"><h2>Legs by stat</h2><div class="table-wrap" id="udLegStat"></div></div>
+      <div style="flex:1;min-width:260px"><h2>Higher vs. lower</h2><div class="table-wrap" id="udLegSide"></div></div>
+    </div>
+    <div class="note">CLV per leg = the kickoff line (margin removed) minus your price (the leg's share of the payout: 53.5% on a 3.5x two-pick).
+      Pinnacle is used when it has your exact line, then Kalshi, then Underdog's own board; when only a different number exists,
+      the leg is judged by whether your number was better. Click any row for its entry.</div>
+  </div>
+
   <div class="section"><div class="hero-grid" id="accHero"></div></div>
 
   <div class="section two-col">
@@ -273,23 +294,6 @@
     <div class="cards" id="accCards"></div>
   </div>
 
-  <div class="panel section">
-    <h2>📈 Closing line value — did the price move your way after you bet?</h2>
-    <div class="hero-grid" id="clvHero" style="margin-bottom:12px"></div>
-    <div class="sub" id="clvCoverage"></div>
-    <div class="note">Pregame bets are compared with the fair (mid) price at kickoff, live bets with the price 5 minutes after
-      you bought. Beating the close consistently is the best early sign of a real edge — much less noisy than wins and
-      losses. Underdog Pick'em uses "EV at close" instead (see below), since Underdog keeps no pick-time price.</div>
-  </div>
-
-  <div class="section flex-gap">
-    <div class="panel"><h2>CLV by sport</h2><div class="table-wrap" id="clvSport"></div></div>
-    <div class="panel"><h2>CLV by bet type</h2><div class="table-wrap" id="clvType"></div></div>
-  </div>
-  <div class="section flex-gap">
-    <div class="panel"><h2>CLV by who placed it</h2><div class="table-wrap" id="clvOrigin"></div></div>
-    <div class="panel"><h2>CLV: pregame vs. live</h2><div class="table-wrap" id="clvKind"></div></div>
-  </div>
 
   <div class="section flex-gap">
     <div class="panel">
@@ -301,27 +305,6 @@
     <div class="panel"><h2>ROI by sport</h2><div id="sportBars"></div></div>
   </div>
 
-  <div class="panel section" id="udPanel">
-    <h2>🐶 Underdog Pick'em</h2>
-    <div class="hero-grid" id="udHero" style="margin-bottom:12px"></div>
-    <div class="sub" id="udBreakeven"></div>
-    <div class="flex-gap" style="margin-top:14px">
-      <div style="flex:1;min-width:300px"><h2>Cash vs. bonus-funded</h2><div class="table-wrap" id="udFunding"></div></div>
-      <div style="flex:1;min-width:300px"><h2>By payout multiplier</h2><div class="table-wrap" id="udMult"></div></div>
-    </div>
-    <div class="flex-gap" style="margin-top:14px">
-      <div style="flex:1.4;min-width:320px"><h2>Legs by stat</h2><div class="table-wrap" id="udLegStat"></div></div>
-      <div style="flex:1;min-width:260px"><h2>Higher vs. lower</h2><div class="table-wrap" id="udLegSide"></div></div>
-    </div>
-    <h2 style="margin-top:14px">Kickoff line: Kalshi vs. Underdog's own board</h2>
-    <div class="table-wrap" id="udCompare"></div>
-    <h2 style="margin-top:14px">Every leg <span class="muted" style="text-transform:none;font-weight:400">(click one for its entry)</span></h2>
-    <div class="table-wrap" id="udLegs" style="max-height:560px;overflow-y:auto"></div>
-    <div class="note">Leg CLV compares each pick with the Kalshi player-prop market's fair price for the same line when the
-      game started, versus the chance Underdog's own price implied. Only legs Kalshi lists can be priced (no NBA preseason,
-      college football, esports, NHL shots, or fantasy points — Kalshi scores those differently). "EV vs. Underdog odds" only
-      reflects the payout table, since Underdog prices almost every leg at −112. Click any row or entry for its legs.</div>
-  </div>
 
   <div class="panel section">
     <h2>🎯 Open positions</h2>
@@ -329,18 +312,7 @@
     <div class="table-wrap" id="accOpen"></div>
   </div>
 
-  <div class="panel section">
-    <h2>🏆 Results by sport and bet type</h2>
-    <div class="flex-gap">
-      <div style="flex:1;min-width:320px" class="table-wrap" id="accBySport"></div>
-      <div style="flex:1;min-width:320px" class="table-wrap" id="accByType"></div>
-    </div>
-  </div>
 
-  <div class="section flex-gap">
-    <div class="panel"><h2>Best prices vs. the close</h2><div class="table-wrap" id="clvBest"></div></div>
-    <div class="panel"><h2>Worst prices vs. the close</h2><div class="table-wrap" id="clvWorst"></div></div>
-  </div>
   <div class="section flex-gap">
     <div class="panel"><h2>Biggest wins</h2><div class="table-wrap" id="accWins"></div></div>
     <div class="panel"><h2>Biggest losses</h2><div class="table-wrap" id="accLosses"></div></div>
@@ -1266,25 +1238,11 @@ function renderAccounts(d) {
     accSummaryCard('Underdog', byVenue.underdog, 'venue') + accSummaryCard('Placed by me', byOrigin.manual, 'origin') +
     accSummaryCard('Placed by the bot', byOrigin.bot, 'origin');
 
-  $('clvHero').innerHTML =
-    heroClick('beat', heroCard('Beat the close', c.beat_rate == null ? '—' : pctPlain(c.beat_rate, 0), 'muted', `${c.beat_close} of ${c.bets} bets`)) +
-    heroCard('Avg CLV', c.avg_clv_pts == null ? '—' : pts(c.avg_clv_pts), '', c.avg_clv_pct == null ? 'points' : `points · ${pct(c.avg_clv_pct)} on price paid`) +
-    heroCard('Price edge', money(c.clv_gross, true), cls(c.clv_gross), 'value at closing prices, before fees') +
-    heroCard('After fees', money(c.clv_ev, true), cls(c.clv_ev), `${money(c.clv_fees)} fees`) +
-    heroCard('Finished: CLV vs. actual', money(c.finished_clv_ev, true), cls(c.finished_clv_ev), `actually ${money(c.actual_pnl, true)}`);
-  const labels = {ok: 'with CLV', no_kickoff: 'no game start time', no_price: 'no price history', pending: 'game not started',
-                  not_checked: 'not looked up yet', futures: 'futures', wide_spread: 'close too thin to trust',
-                  pickem: 'Underdog (EV at close, below)'};
-  $('clvCoverage').textContent = 'Coverage: ' + Object.entries(d.clv.coverage).map(([k, v]) => `${v} ${labels[k] || k}`).join(' · ');
-  $('clvSport').innerHTML = clvTable(d.clv.by_sport, 'sport');
-  $('clvType').innerHTML = clvTable(d.clv.by_type, 'type');
-  $('clvOrigin').innerHTML = clvTable(d.clv.by_origin, 'origin');
-  $('clvKind').innerHTML = clvTable(d.clv.by_kind, 'clv_kind');
 
   priceBucketBars(d.price_buckets);
   roiBars('sportBars', d.by_sport);
 
-  const u = d.underdog, us = u.summary, ue = u.ev, um = u.market;
+  const u = d.underdog, us = u.summary, ue = u.ev, um = u.market, uc = (d.clv_focus && d.clv_focus.underdog) || {};
   const hasUd = us.bets || ue.entries;
   $('udPanel').hidden = !hasUd;
   if (hasUd) {
@@ -1292,10 +1250,9 @@ function renderAccounts(d) {
       heroCard('Underdog P&L', money(us.pnl, true), cls(us.pnl), `${us.bets} settled · ${money(us.staked)} in fees`) +
       heroCard('Entries won', us.win_rate == null ? '—' : pctPlain(us.win_rate, 0), 'muted', `${us.wins}-${us.losses}-${us.pushes} W-L-refund`) +
       heroCard('Legs won', ue.leg_win_rate == null ? '—' : pctPlain(ue.leg_win_rate, 0), 'muted', `${ue.legs_won} of ${ue.legs}`) +
-      heroCard('Legs priced by a market', `${um.legs_priced}/${um.legs}`, 'muted', 'Kalshi player props at game start') +
-      heroCard('Leg CLV', um.avg_leg_clv == null ? '—' : pts(um.avg_leg_clv), '', um.legs_priced ? `market vs. Underdog's price · ${um.legs_beating_underdog} of ${um.legs_priced} beat it` : 'no priced legs yet') +
-      heroCard('Market EV (fully priced slips)', um.avg_market_ev == null ? '—' : pct(um.avg_market_ev), um.avg_market_ev == null ? 'muted' : cls(um.avg_market_ev), `${um.entries_fully_priced} slip(s)`) +
-      heroCard('EV vs. Underdog odds', pct(ue.avg_close_ev), 'muted', 'payout table only — every −112 leg looks the same');
+      heroCard('Legs beating CLV', uc.judged ? pctPlain(uc.judged_beat / uc.judged, 0) : '—', uc.judged ? (uc.judged_beat / uc.judged >= 0.6 ? 'pos' : uc.judged_beat / uc.judged >= 0.5 ? '' : 'neg') : 'muted', `${uc.judged_beat} of ${uc.judged} legs with a kickoff line`) +
+      heroCard('Avg leg CLV', uc.avg_leg_clv == null ? '—' : clvPct(uc.avg_leg_clv), '', 'kickoff line vs. your price') +
+      heroCard('Tracking', `${uc.open_legs_tracked}`, 'muted', `open legs · ${uc.so_far_beating} moving your way`);
     $('udBreakeven').textContent = 'To break even, each leg must win: ' +
       ue.breakeven.map(b => `${pctPlain(b.per_leg, 1)} (${b.legs} legs @ ${b.multiplier}x)`).join(', ') +
       ` — your legs won ${ue.leg_win_rate == null ? '—' : pctPlain(ue.leg_win_rate, 0)}.`;
@@ -1344,10 +1301,6 @@ function renderAccounts(d) {
 
   $('accOpenInfo').textContent = `${d.open.length} open · ${money(d.open_at_risk)} at risk (all venues; filters don't apply)`;
   $('accOpen').innerHTML = betTable(d.open, 'open');
-  $('accBySport').innerHTML = groupTable(d.by_sport, 'Sport', 'sport');
-  $('accByType').innerHTML = groupTable(d.by_type, 'Bet type', 'type');
-  $('clvBest').innerHTML = betTable(d.clv.best, 'clv');
-  $('clvWorst').innerHTML = betTable(d.clv.worst, 'clv');
   $('accWins').innerHTML = betTable(d.biggest_wins);
   $('accLosses').innerHTML = betTable(d.biggest_losses);
   $('accRecent').innerHTML = betTable(d.recent);
