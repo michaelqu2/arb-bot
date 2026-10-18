@@ -686,6 +686,20 @@ MAIN_RISK_STATE_PATH = os.environ.get("MAIN_RISK_STATE_PATH", "data/risk_state_m
 MAIN_MAX_MEMORY_MB = int(os.environ.get("MAIN_MAX_MEMORY_MB", "0"))
 MEMDIAG_EVERY = int(os.environ.get("MEMDIAG_EVERY", "3"))   # x 5-minute summaries
 MAX_CONCURRENT_POSITIONS = 3         # open (unresolved) arb positions at once
+
+# All-Kalshi two-leg trades (bot/kalshi_combo.py, run by bot/kalshi_internal.py;
+# 2026-10-18, Michael: "allow"). Off unless KALSHI_COMBO_LIVE=1. 1 contract per
+# leg; its own risk limits, separate from the cross-venue bot's.
+KALSHI_COMBO_LIVE = os.environ.get("KALSHI_COMBO_LIVE", "0") == "1"
+KALSHI_COMBO_MIN_EDGE = float(os.environ.get("KALSHI_COMBO_MIN_EDGE", "0.01"))
+KALSHI_COMBO_MAX_PAIR_DOLLARS = float(os.environ.get("KALSHI_COMBO_MAX_PAIR_DOLLARS", "2.0"))
+KALSHI_COMBO_MAX_DAILY_LOSS_DOLLARS = float(os.environ.get("KALSHI_COMBO_MAX_DAILY_LOSS_DOLLARS", "5.0"))
+KALSHI_COMBO_MAX_OPEN = int(os.environ.get("KALSHI_COMBO_MAX_OPEN", "3"))
+KALSHI_COMBO_COOLDOWN_S = float(os.environ.get("KALSHI_COMBO_COOLDOWN_S", "60"))
+KALSHI_COMBO_MAX_TRIES_PER_GAME = int(os.environ.get("KALSHI_COMBO_MAX_TRIES_PER_GAME", "10"))
+KALSHI_COMBO_HELD_REFRESH_S = float(os.environ.get("KALSHI_COMBO_HELD_REFRESH_S", "60"))
+KALSHI_COMBO_RISK_STATE_PATH = os.environ.get("KALSHI_COMBO_RISK_STATE_PATH",
+                                              "data/risk_state_kalshi_combo.json")
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill
                                       # before treating it as a leg failure
 
