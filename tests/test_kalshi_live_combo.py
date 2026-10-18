@@ -1,0 +1,87 @@
+import asyncio
+
+from bot import config, kalshi_live_combo as klc
+from bot.kalshi_orderbook import OrderBook
+
+
+def _m(ticker, event, floor=None):
+    return {"ticker": ticker, "event_ticker": event, "strike_type": "greater", "floor_strike": floor}
+
+
+EV = "26OCT17NDBYU"
+GAME = f"KXNCAAFGAME-{EV}-ND"
+SP2, SP3 = f"KXNCAAFSPREAD-{EV}-ND2", f"KXNCAAFSPREAD-{EV}-ND3"
+BOOKS = {
+    "KXNCAAFGAME": [_m(GAME, f"KXNCAAFGAME-{EV}")],
+    "KXNCAAFSPREAD": [_m(SP3, f"KXNCAAFSPREAD-{EV}", 2.5), _m(SP2, f"KXNCAAFSPREAD-{EV}", 1.5)],
+    "KXMLBF5": [_m(f"KXMLBF5-{EV}-ND", f"KXMLBF5-{EV}")],
+}
+
+
+def _lm(series_ticker):
+    return BOOKS.get(series_ticker, [])
+
+
+def test_structure_pairs_ladder_low_yes_high_no_and_own_series_moneyline():
+    combos = klc.build_structure(_lm)
+    pairs = {(c[0], c[2], c[3], c[4], c[5]) for c in combos}
+    assert ("KXNCAAFSPREAD", SP2, "yes", SP3, "no") in pairs
+    assert ("KXNCAAFSPREAD", SP3, "yes", SP2, "no") not in pairs
+    assert ("KXNCAAFSPREAD+ML", GAME, "yes", SP2, "no") in pairs
+    assert not any("KXMLBF5" in c[2] for c in combos)
+
+
+def _book(ticker, yes_ask_c=None, no_ask_c=None, qty=5):
+    b = OrderBook(ticker)
+    # a YES ask at p comes from a NO bid at 100-p, and vice versa
+    b.apply_snapshot({"no": [[100 - yes_ask_c, qty]] if yes_ask_c else [],
+                      "yes": [[100 - no_ask_c, qty]] if no_ask_c else []}, seq=1)
+    return b
+
+
+class Trader:
+    def __init__(self):
+        self.calls = []
+
+    def try_pair(self, *a):
+        self.calls.append(a)
+
+
+def _run(scanner, books):
+    async def go():
+        for b in books:
+            scanner.on_change(b)
+        await asyncio.sleep(0.05)
+    asyncio.run(go())
+
+
+def test_positive_live_edge_is_handed_to_the_trader(monkeypatch):
+    monkeypatch.setattr(config, "KALSHI_COMBO_MIN_EDGE", 0.01)
+    tr = Trader()
+    sc = klc.LiveComboScanner(klc.build_structure(_lm), tr)
+    _run(sc, [_book(GAME, yes_ask_c=60), _book(SP2, no_ask_c=30), _book(SP3, no_ask_c=45)])
+    assert [(c[1], c[3]) for c in tr.calls] == [(GAME, SP2)]
+    assert tr.calls[0][2] == "yes" and tr.calls[0][4] == "no"
+
+
+def test_no_edge_dust_or_missing_leg_is_not_traded(monkeypatch):
+    monkeypatch.setattr(config, "KALSHI_COMBO_MIN_EDGE", 0.01)
+    tr = Trader()
+    sc = klc.LiveComboScanner(klc.build_structure(_lm), tr)
+    _run(sc, [_book(GAME, yes_ask_c=66), _book(SP2, no_ask_c=33)])        # no edge
+    sc1 = klc.LiveComboScanner(klc.build_structure(_lm), tr)
+    _run(sc1, [_book(GAME, yes_ask_c=60), _book(SP2, no_ask_c=30, qty=0.5)])  # dust
+    sc2 = klc.LiveComboScanner(klc.build_structure(_lm), tr)
+    _run(sc2, [_book(GAME, yes_ask_c=60)])                               # other leg unseen
+    assert tr.calls == []
+
+
+def test_small_positive_edge_is_logged_but_not_traded(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "KALSHI_COMBO_MIN_EDGE", 0.05)
+    monkeypatch.setattr(config, "KALSHI_LIVE_COMBO_LOG_EVERY_S", 5)
+    tr = Trader()
+    p = tmp_path / "s.jsonl"
+    sc = klc.LiveComboScanner(klc.build_structure(_lm), tr, log_path=lambda: str(p))
+    _run(sc, [_book(GAME, yes_ask_c=60), _book(SP2, no_ask_c=35), _book(SP2, no_ask_c=35)])
+    assert tr.calls == [] and sc.sightings == 2
+    assert len(p.read_text().splitlines()) == 1        # rate-limited per pair
