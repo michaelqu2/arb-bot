@@ -37,7 +37,8 @@ def _trader(markets, results, held=(), clock=None):
     rm = RiskManager(max_trade_size_dollars=2, max_daily_loss_dollars=5, max_concurrent_positions=3)
     t = kalshi_combo.KalshiComboTrader(rm, get_market=lambda tk: markets[tk], place_order=place,
                                        held_tickers=lambda: list(held),
-                                       now=clock or (lambda: 1_000_000.0))
+                                       now=clock or (lambda: 1_000_000.0),
+                                       book_ask=lambda tk, side: 0.5)
     return t, sent, rm
 
 
@@ -178,3 +179,17 @@ def test_recheck_without_edge_is_logged_as_passed_on(live, monkeypatch):
     (rec,) = logged
     assert rec["outcome"] == "passed_on" and rec["reason"].startswith("edge")
     assert rec["a_px"] == 0.66 and rec["b_px"] == 0.33
+
+
+def test_orderbook_ask_inverts_the_other_sides_bid(monkeypatch):
+    class R:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"orderbook_fp": {"no_dollars": [["0.40", "5"], ["0.45", "0.5"]],
+                                     "yes_dollars": [["0.50", "3"]]}}
+    class H:
+        def get(self, *a, **k): return R()
+    monkeypatch.setattr(executor, "_http", lambda: H())
+    monkeypatch.setattr(kalshi_combo.kalshi_auth, "auth_headers", lambda *a: {})
+    assert kalshi_combo._orderbook_ask("T", "yes") == 0.60      # 0.45 level is dust
+    assert kalshi_combo._orderbook_ask("T", "no") == 0.50
