@@ -168,3 +168,13 @@ def test_tradeable_needs_size_and_min_edge(monkeypatch):
             (0.03, "k", "a", "YES", 0.5, "c", "NO", 0.4),
             (0.05, "k 3-way", "e", "YESx3", (0.3, 0.3, 0.3), "", "", "")]
     assert kalshi_internal.tradeable(rows) == [rows[2]]
+
+
+def test_recheck_without_edge_is_logged_as_passed_on(live, monkeypatch):
+    logged = []
+    monkeypatch.setattr(kalshi_combo, "_log_attempt", logged.append)
+    t, sent, _ = _trader({A: _mkt(yes_ask=0.66), B: _mkt(no_ask=0.33)}, {A: 1, B: 1})
+    assert t.try_pair("x", A, "YES", B, "NO", 0.07) is None and sent == []
+    (rec,) = logged
+    assert rec["outcome"] == "passed_on" and rec["reason"].startswith("edge")
+    assert rec["a_px"] == 0.66 and rec["b_px"] == 0.33

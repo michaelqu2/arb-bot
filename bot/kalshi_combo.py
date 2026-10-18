@@ -144,13 +144,25 @@ class KalshiComboTrader:
             log.warning("combo %s / %s: fresh quote failed (%s)", a, b, e)
             return None
         pa, pb = _side_ask(ma, a_side), _side_ask(mb, b_side)
-        if pa is None or pb is None or not (0 < pa < 1 and 0 < pb < 1):
-            return None
-        if ma.get("status") not in (None, "active", "open") or mb.get("status") not in (None, "active", "open"):
-            return None
-        edge = pair_edge(pa, pb, coef)
         sa, sb = _side_size(ma, a_side), _side_size(mb, b_side)
-        if edge < config.KALSHI_COMBO_MIN_EDGE or sa < 1 or sb < 1:
+        why = None
+        if pa is None or pb is None or not (0 < pa < 1 and 0 < pb < 1):
+            why = "no ask on recheck"
+        elif ma.get("status") not in (None, "active", "open") or mb.get("status") not in (None, "active", "open"):
+            why = f"market not open ({ma.get('status')}/{mb.get('status')})"
+        else:
+            edge = pair_edge(pa, pb, coef)
+            if edge < config.KALSHI_COMBO_MIN_EDGE:
+                why = f"edge {edge:+.4f} at fresh asks"
+            elif sa < 1 or sb < 1:
+                why = f"size {sa:.0f}/{sb:.0f} at fresh asks"
+        if why:
+            # 2026-10-18: three qualifying scans were dropped here silently;
+            # logged so "scan saw it / recheck didn't" can be measured.
+            log.info("combo %s / %s passed on: %s (fresh %s / %s)", a, b, why, pa, pb)
+            _log_attempt({"kind": kind, "a": a, "a_side": a_side, "a_px": pa, "a_size": sa,
+                          "b": b, "b_side": b_side, "b_px": pb, "b_size": sb,
+                          "outcome": "passed_on", "reason": why})
             return None
         ok, why = self.rm.can_trade(pa + pb)
         if not ok:
