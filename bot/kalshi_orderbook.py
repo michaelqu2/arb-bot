@@ -39,10 +39,15 @@ class SequenceGap(Exception):
     """A delta's seq was not last_seq + 1 — the local book has desynced."""
 
 
+_CONFIG = []   # the config module, imported once (an import per call was a hot spot)
+
+
 def _min_qty() -> float:
     try:
-        from . import config
-        return config.MIN_QUOTE_QTY
+        if not _CONFIG:
+            from . import config
+            _CONFIG.append(config)
+        return _CONFIG[0].MIN_QUOTE_QTY
     except Exception:  # noqa: BLE001 - standalone use
         return 0.0
 

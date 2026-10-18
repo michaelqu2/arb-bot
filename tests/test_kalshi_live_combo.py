@@ -82,6 +82,13 @@ def test_small_positive_edge_is_logged_but_not_traded(monkeypatch, tmp_path):
     tr = Trader()
     p = tmp_path / "s.jsonl"
     sc = klc.LiveComboScanner(klc.build_structure(_lm), tr, log_path=lambda: str(p))
-    _run(sc, [_book(GAME, yes_ask_c=60), _book(SP2, no_ask_c=35), _book(SP2, no_ask_c=35)])
+    _run(sc, [_book(GAME, yes_ask_c=60), _book(SP2, no_ask_c=35), _book(SP2, no_ask_c=34)])
     assert tr.calls == [] and sc.sightings == 2
     assert len(p.read_text().splitlines()) == 1        # rate-limited per pair
+
+
+def test_unchanged_best_ask_is_not_re_priced(monkeypatch):
+    monkeypatch.setattr(config, "KALSHI_COMBO_MIN_EDGE", 0.5)
+    sc = klc.LiveComboScanner(klc.build_structure(_lm), Trader())
+    _run(sc, [_book(GAME, yes_ask_c=60), _book(SP2, no_ask_c=30), _book(SP2, no_ask_c=30)])
+    assert sc.sightings == 1

@@ -89,11 +89,14 @@ def book_ask(book, side: str):
 class LiveComboScanner:
     def __init__(self, combos, trader=None, *, now=None, log_path=None):
         self.combos = combos
-        self.by_ticker = collections.defaultdict(list)
+        # combos indexed by (ticker, side) of each leg: when a market's YES ask
+        # moves, only combos using its YES side need re-pricing (2026-10-18:
+        # re-pricing every combo on every delta blocked the stream's ping).
+        self.by_leg = collections.defaultdict(list)
         for cb in combos:
-            self.by_ticker[cb[2]].append(cb)
-            self.by_ticker[cb[4]].append(cb)
-        self.books: dict = {}
+            self.by_leg[(cb[2], cb[3])].append(cb)
+            self.by_leg[(cb[4], cb[5])].append(cb)
+        self.quotes: dict = {}          # (ticker, side) -> (price, size) or None
         self.trader = trader
         self._now = now or time.time
         self._log_path = log_path
@@ -102,16 +105,25 @@ class LiveComboScanner:
         self.sightings = 0
 
     def tickers(self):
-        return list(self.by_ticker)
+        return list(dict.fromkeys(t for t, _ in self.by_leg))
 
     def on_change(self, book, event=None):
-        self.books[book.market_ticker] = book
-        for cb in self.by_ticker.get(book.market_ticker, ()):
-            self._evaluate(cb)
+        t = book.market_ticker
+        for side in ("yes", "no"):
+            if (t, side) not in self.by_leg:
+                continue
+            q = book_ask(book, side)
+            if self.quotes.get((t, side)) == q:
+                continue                    # this side's best ask didn't move
+            self.quotes[(t, side)] = q
+            if q is None:
+                continue
+            for cb in self.by_leg[(t, side)]:
+                self._evaluate(cb)
 
     def edge_of(self, cb):
         kind, c, a, a_side, b, b_side = cb
-        qa, qb = book_ask(self.books.get(a), a_side), book_ask(self.books.get(b), b_side)
+        qa, qb = self.quotes.get((a, a_side)), self.quotes.get((b, b_side))
         if qa is None or qb is None:
             return None
         (pa, sa), (pb, sb) = qa, qb
