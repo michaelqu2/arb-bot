@@ -35,10 +35,14 @@ def _trader(markets, results, held=(), clock=None):
         return {"fill_count": r, "fill_price": price}
 
     rm = RiskManager(max_trade_size_dollars=2, max_daily_loss_dollars=5, max_concurrent_positions=3)
-    t = kalshi_combo.KalshiComboTrader(rm, get_market=lambda tk: markets[tk], place_order=place,
-                                       held_tickers=lambda: list(held),
-                                       now=clock or (lambda: 1_000_000.0),
-                                       book_ask=lambda tk, side: 0.5)
+    def quote(tk, side):
+        m = markets[tk]
+        px = m["yes_ask"] if side == "yes" else m["no_ask"]
+        key = "yes_ask_size_fp" if side == "yes" else "yes_bid_size_fp"
+        return (px, float(m["raw"][key])) if px is not None else None
+
+    t = kalshi_combo.KalshiComboTrader(rm, place_order=place, held_tickers=lambda: list(held),
+                                       now=clock or (lambda: 1_000_000.0), book_quote=quote)
     return t, sent, rm
 
 
@@ -64,7 +68,17 @@ def test_one_leg_is_sold_back_on_its_own_side(live):
     assert rec["outcome"] == "one_leg_sold_back"
     (kw,) = live["unwind"]
     assert kw["ref"] == B and kw["held_side"] == "no" and kw["held_count"] == 1
-    assert kw["entry_price"] == 0.30
+    assert kw["entry_price"] == 0.30          # NO leg: booked at the limit
+
+
+def test_yes_leg_sell_back_uses_the_real_fill_price(live):
+    t, sent, rm = _trader({A: _mkt(yes_ask=0.60), B: _mkt(no_ask=0.30)}, {A: 1, B: 0})
+    t._place_real = t._place
+    t._place = lambda tk, side, price, size, count=None: (
+        {"fill_count": 1, "fill_price": 0.57} if tk == A else {"fill_count": 0})
+    t.try_pair("x", A, "YES", B, "NO", 0.07)
+    (kw,) = live["unwind"]
+    assert kw["ref"] == A and kw["entry_price"] == 0.57
 
 
 def test_neither_fill_costs_nothing(live):
@@ -193,3 +207,4 @@ def test_orderbook_ask_inverts_the_other_sides_bid(monkeypatch):
     monkeypatch.setattr(kalshi_combo.kalshi_auth, "auth_headers", lambda *a: {})
     assert kalshi_combo._orderbook_ask("T", "yes") == 0.60      # 0.45 level is dust
     assert kalshi_combo._orderbook_ask("T", "no") == 0.50
+    assert kalshi_combo._orderbook_quote("T", "yes") == (0.60, 5.0)

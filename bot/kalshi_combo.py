@@ -36,7 +36,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import config, executor, kalshi_auth, kalshi_client
+from . import config, executor, kalshi_auth
 from .risk_manager import RiskManager
 
 log = logging.getLogger("arb_bot.kalshi_combo")
@@ -58,34 +58,18 @@ def game_of(ticker: str) -> str:
     return parts[1] if len(parts) > 1 else ticker
 
 
-def _side_ask(m: dict, side: str):
-    return m.get("yes_ask") if side == "yes" else m.get("no_ask")
-
-
-def _side_size(m: dict, side: str) -> float:
-    """Contracts showing at that side's ask. The NO ask is fed by YES bids."""
-    raw = m.get("raw") or {}
-    key = "yes_ask_size_fp" if side == "yes" else "yes_bid_size_fp"
-    try:
-        return float(raw.get(key) or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 class KalshiComboTrader:
     def __init__(self, risk_manager: RiskManager | None = None, *,
-                 get_market=None, place_order=None, held_tickers=None, now=None,
-                 book_ask=None):
+                 place_order=None, held_tickers=None, now=None, book_quote=None):
         self.rm = risk_manager or RiskManager(
             max_trade_size_dollars=config.KALSHI_COMBO_MAX_PAIR_DOLLARS,
             max_daily_loss_dollars=config.KALSHI_COMBO_MAX_DAILY_LOSS_DOLLARS,
             max_concurrent_positions=config.KALSHI_COMBO_MAX_OPEN,
             state_path=config.KALSHI_COMBO_RISK_STATE_PATH)
-        self._get_market = get_market or kalshi_client.get_market
         self._place = place_order or executor._place_kalshi_order
         self._held_fn = held_tickers or _held_kalshi_tickers
         self._now = now or time.time
-        self._book_fn = book_ask
+        self._book_fn = book_quote
         self._held: set = set()
         self._held_at = 0.0
         self._last_try: dict = {}            # (a, b) -> time
@@ -140,18 +124,23 @@ class KalshiComboTrader:
             if reason not in ("cooldown", "KALSHI_COMBO_LIVE is off", "DRY_RUN is on"):
                 log.info("combo %s / %s skipped: %s", a, b, reason)
             return None
+        # Recheck straight from the ORDER BOOK, both legs at once. 2026-10-18:
+        # the single-market endpoint lagged the book too during fast moves
+        # (BYU wins read 0.67 there while the book said 0.38), and the first
+        # real combo fired on a stale 0.36 for its other leg, which missed.
         try:
-            ma, mb = self._get_market(a), self._get_market(b)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fa = pool.submit(self._quote, a, a_side)
+                fb = pool.submit(self._quote, b, b_side)
+                qa, qb = fa.result(), fb.result()
         except Exception as e:  # noqa: BLE001
-            log.warning("combo %s / %s: fresh quote failed (%s)", a, b, e)
+            log.warning("combo %s / %s: fresh order-book read failed (%s)", a, b, e)
             return None
-        pa, pb = _side_ask(ma, a_side), _side_ask(mb, b_side)
-        sa, sb = _side_size(ma, a_side), _side_size(mb, b_side)
+        pa, sa = qa if qa else (None, 0.0)
+        pb, sb = qb if qb else (None, 0.0)
         why = None
         if pa is None or pb is None or not (0 < pa < 1 and 0 < pb < 1):
             why = "no ask on recheck"
-        elif ma.get("status") not in (None, "active", "open") or mb.get("status") not in (None, "active", "open"):
-            why = f"market not open ({ma.get('status')}/{mb.get('status')})"
         else:
             edge = pair_edge(pa, pb, coef)
             if edge < config.KALSHI_COMBO_MIN_EDGE:
@@ -159,17 +148,11 @@ class KalshiComboTrader:
             elif sa < 1 or sb < 1:
                 why = f"size {sa:.0f}/{sb:.0f} at fresh asks"
         if why:
-            # 2026-10-18: three qualifying scans were dropped here silently;
-            # logged so "scan saw it / recheck didn't" can be measured.
-            # The order book is Kalshi's most direct price source; read AFTER the
-            # decision (no delay to any trade) to tell whether the scan's bulk
-            # list or the single-market read was the stale one.
-            ba, bb = self._book_ask(a, a_side), self._book_ask(b, b_side)
-            log.info("combo %s / %s passed on: %s (fresh %s / %s, book %s / %s)",
-                     a, b, why, pa, pb, ba, bb)
+            # logged so "the stream saw it / the recheck didn't" can be measured
+            log.info("combo %s / %s passed on: %s (book %s / %s)", a, b, why, pa, pb)
             _log_attempt({"kind": kind, "a": a, "a_side": a_side, "a_px": pa, "a_size": sa,
                           "b": b, "b_side": b_side, "b_px": pb, "b_size": sb,
-                          "a_book": ba, "b_book": bb, "outcome": "passed_on", "reason": why})
+                          "outcome": "passed_on", "reason": why})
             return None
         ok, why = self.rm.can_trade(pa + pb)
         if not ok:
@@ -197,11 +180,9 @@ class KalshiComboTrader:
         _log_attempt(rec)
         return rec
 
-    def _book_ask(self, ticker: str, side: str):
-        try:
-            return (self._book_fn or _orderbook_ask)(ticker, side)
-        except Exception:  # noqa: BLE001 - diagnostics only
-            return None
+    def _quote(self, ticker: str, side: str):
+        """(price, contracts) at the best ask for `side`, from the order book."""
+        return (self._book_fn or _orderbook_quote)(ticker, side)
 
     def _send(self, ticker: str, side: str, price: float) -> dict:
         """One 1-contract IOC buy. state: filled / unfilled / unknown."""
@@ -239,6 +220,12 @@ class KalshiComboTrader:
                       "naked_positions, no further orders. Check Kalshi.", pair, sa, sb)
             return "unknown"
         (t, s, p, _), (ot, os_, op, _) = legs if sa == "filled" else (legs[1], legs[0])
+        # A YES leg's reported fill price is in its own terms - use it (an IOC
+        # can fill better than its limit: 2026-10-18 BYU filled 0.35 on a 0.38
+        # limit). A NO leg's report convention isn't proven: keep the limit.
+        fill = (ra if sa == "filled" else rb).get("fill_price")
+        if s == "yes" and fill is not None and 0 < fill < 1:
+            p = fill
         row = executor._record_naked_position(
             pair, filled_platform="kalshi", filled_ref=t, filled_side=s, filled_price=p,
             size_per_leg=p, other_platform="kalshi", other_ref=ot, other_side=os_,
@@ -251,18 +238,28 @@ class KalshiComboTrader:
         return "one_leg_sold_back"
 
 
-def _orderbook_ask(ticker: str, side: str):
-    """Best ask for `side` from GET /markets/{t}/orderbook (bids only, both
-    sides): the YES ask is 1 - best NO bid, the NO ask is 1 - best YES bid.
-    Levels with < config.MIN_QUOTE_QTY contracts are ignored."""
+def _orderbook_quote(ticker: str, side: str):
+    """(price, contracts) at the best ask for `side` from GET /markets/{t}/
+    orderbook (bids only, both sides): the YES ask is 1 - best NO bid, the NO
+    ask is 1 - best YES bid. Levels under config.MIN_QUOTE_QTY are ignored.
+    None when there's no ask."""
     path = f"/trade-api/v2/markets/{ticker}/orderbook"
     r = executor._http().get(f"{config.KALSHI_API_BASE}/markets/{ticker}/orderbook",
                              headers=kalshi_auth.auth_headers("GET", path), timeout=5)
     r.raise_for_status()
     book = r.json().get("orderbook_fp") or {}
-    levels = book.get("no_dollars" if side == "yes" else "yes_dollars") or []
-    best = max((float(p) for p, q in levels if float(q) >= config.MIN_QUOTE_QTY), default=None)
-    return round(1 - best, 4) if best is not None else None
+    levels = [(float(p), float(q)) for p, q in
+              (book.get("no_dollars" if side == "yes" else "yes_dollars") or [])]
+    good = [(p, q) for p, q in levels if q >= config.MIN_QUOTE_QTY]
+    if not good:
+        return None
+    p, q = max(good)
+    return round(1 - p, 4), q
+
+
+def _orderbook_ask(ticker: str, side: str):
+    q = _orderbook_quote(ticker, side)
+    return q[0] if q else None
 
 
 def _held_kalshi_tickers() -> list[str]:
