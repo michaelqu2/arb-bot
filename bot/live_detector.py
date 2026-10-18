@@ -3743,8 +3743,11 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                     log.exception("position release round failed")
                 try:
                     await loop.run_in_executor(None, executor.refresh_polymarket_holdings)
-                except Exception:  # noqa: BLE001 - keep the last known set
-                    log.warning("Polymarket holdings refresh failed", exc_info=True)
+                except Exception as exc:  # noqa: BLE001 - keep the last known set
+                    # One line, no traceback: seen 62x in 2h on 2026-10-15 during a
+                    # Polymarket server outage (InternalServerError) - not our bug.
+                    log.warning("Polymarket holdings refresh failed (%s) - keeping the "
+                                "last known set", type(exc).__name__)
                 await asyncio.sleep(60)
         release_task = asyncio.ensure_future(_release_positions())
 
