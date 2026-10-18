@@ -4866,3 +4866,21 @@ each sync and every 4 min within 75 min of a start - go-forward only.
 Found and fixed: Polymarket bet labels said "NOT Eagles" for a bet ON the
 Eagles - Polymarket's outcome text already names the side bought (the
 numbers were always right; only the wording was inverted).
+
+## All-Kalshi real orders ON — 2026-10-18 (Michael: "allow")
+
+The read-only scratch scanner is now `bot/kalshi_internal.py` (systemd
+`arb-kalshi-scan`, `python -m bot.kalshi_internal`, log
+logs/kalshi_internal.log). Two-leg Kalshi-only pairs that pay >= $1 whatever
+happens - ladder (YES over a + NO over b, a < b) and moneyline+spread (YES
+team wins + NO team wins by > L) - are handed to `bot/kalshi_combo.py`, which
+re-reads both markets, and if the pair still clears KALSHI_COMBO_MIN_EDGE
+(1c - lower than cross-venue's 3c because there's no settlement-mismatch
+risk, only a one-leg miss) with >= 1 contract each side, sends 1 + 1 IOC at
+the fresh asks at once. One leg alone -> sold back (existing ladder); unknown
+state -> naked_positions alert, nothing more. Skips markets the account
+holds (reduce-only sell-backs could otherwise sell someone else's
+contract), 60s per-pair cooldown, 10 tries/game/day, own RiskManager ($5/day
+loss, persisted in data/risk_state_kalshi_combo.json; 3 open; $2/pair).
+3-way combos are scanned but not traded. Switch: KALSHI_COMBO_LIVE (server
+.env = 1). Attempts in data/kalshi_combo_attempts_<date>.jsonl.
