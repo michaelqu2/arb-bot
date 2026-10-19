@@ -4884,3 +4884,23 @@ contract), 60s per-pair cooldown, 10 tries/game/day, own RiskManager ($5/day
 loss, persisted in data/risk_state_kalshi_combo.json; 3 open; $2/pair).
 3-way combos are scanned but not traded. Switch: KALSHI_COMBO_LIVE (server
 .env = 1). Attempts in data/kalshi_combo_attempts_<date>.jsonl.
+
+**All-Kalshi, first full weekend — 2026-10-17/19.** Two scanner bugs fixed:
+(1) Kalshi's bulk /markets list lags in-play prices by 2-17c (6-10 of 48
+markets off at a time on one live game), so nearly every in-game "deal" the
+REST scanner found (incl. the 88 from 10-14..16) was a stale price. Replaced
+by `bot/kalshi_live_combo.py` (systemd `arb-kalshi-scan`, log
+logs/kalshi_live_combo.log, sightings data/kalshi_live_combo_<date>.jsonl):
+the list gives only STRUCTURE, prices come from the orderbook_delta stream,
+re-priced per market side only when its best ask moves (re-pricing every
+combo on every delta blocked the loop and got the socket dropped on
+keepalive every ~40s). (2) `/markets/{t}` also lagged the book in fast
+moves (BYU wins 0.67 there vs 0.38 in the book), so kalshi_combo's recheck
+now reads `/markets/{t}/orderbook`, both legs in parallel; a YES leg's
+sell-back is booked at its real fill price. Result: ~600 qualifying
+sightings over CFB Saturday + NFL Sunday, 1 real trade (BYU ML + spread,
+one leg filled, sold back, -1c), every other recheck failed. Matching 542
+rechecks to the sighting that triggered them (median 0.39s later): both
+legs still at the stream price 0 times; one leg moved 40%, both 60%. These
+are sub-second gaps during scoring plays. Trading without the recheck was
+proposed but NOT approved; recommendation was to keep the recheck.
