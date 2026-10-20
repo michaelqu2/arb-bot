@@ -1354,7 +1354,7 @@ function pkCatCards(rows) {
 }
 
 // A kickoff line at a different number, converted to yours (bot/line_shift.py).
-const estTag = r => r.estimated ? `<span class="sub2" title="The ${esc(r.estimated.book)} line moved to ${r.estimated.line}; its kickoff price there (${pctPlain(r.estimated.p_at_line, 1)}) converted to your number with a ${r.estimated.model === 'poisson' ? 'Poisson' : 'normal'} model of the stat">est. from ${esc(r.estimated.book)} ${r.estimated.line}</span>` : '';
+const estTag = r => r.estimated ? `<span class="sub2" title="The ${esc(r.estimated.book)} line moved to ${r.estimated.line}; its kickoff price there (${pctPlain(r.estimated.p_at_line, 1)}) converted to your number with a ${{poisson: 'Poisson', negbin: 'negative-binomial', normal: 'normal'}[r.estimated.model] || r.estimated.model} model of the stat (${r.estimated.basis === 'fitted' ? 'shape measured on Kalshi ladders' : 'shape assumed - no ladder for this stat'})">est. from ${esc(r.estimated.book)} ${r.estimated.line}${r.estimated.basis === 'fitted' ? '' : ' (assumed)'}</span>` : '';
 // Kickoff line from the best book (each bet's usual source), always shown.
 const SRC_NAMES = {pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'Underdog', line: 'Underdog'};
 function bestCell(r) {
@@ -1527,7 +1527,9 @@ function renderPikkit() {
   const ud = ACC.clv_focus && ACC.clv_focus.underdog;
   $('pkNote').innerHTML = `Kickoff line = the last price before the game started (Kalshi 1-minute prices, Polymarket's price history,
     Underdog's board snapshotted every few minutes before each start). ${PK.method === 'novig' ? 'No-vig: the margin is removed from the kickoff line.' : 'Same book: the kickoff price at the book you bet at, margin included.'}
-    When a book moved the line to a different number before the start, the kickoff price at the new number is converted to your number (marked "est."; Poisson for small counts like shots, otherwise a normal curve per stat) so those legs count toward CLV and expected profit too.
+    When a book moved the line to a different number before the start, the kickoff price at the new number is converted to your number (marked "est."), using each stat's shape measured on Kalshi's ladders (several lines of the same player at once) - e.g. rushing yards are very lumpy, receptions close to a plain count; stats with no ladder use an assumed shape and say so.
+    Margins are removed with the power method (it predicted settled legs slightly better than plain scaling).
+    Underdog expected profit is the ENTRY's: fee × (multiplier × the legs' kickoff chances multiplied together − 1), split evenly over its legs like the P&L; a leg with no kickoff line counts at its pick price.
     Underdog entries are split into one bet per leg: equal share of the fee, and odds = the leg's share of the payout (a 3.5x two-pick = √3.5 = 1.871 = −115 per leg, split by each leg's own odds when they differ), with bonus 2.5x entries counted as 3.5x; actual profit is the entry's real P&L split evenly.
     ${ACC.clv_excluded_live ? `${ACC.clv_excluded_live} live (in-game) bets are left out — there's no pregame line to beat.` : ''}
     ${ud ? `Underdog: ${ud.open_legs_tracked} open legs are being tracked toward kickoff (${ud.so_far_beating} moving your way so far).` : ''}${ci}`;

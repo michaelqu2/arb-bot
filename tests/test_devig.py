@@ -117,3 +117,14 @@ def test_invalid_price_anywhere_taints_the_whole_market():
 
 def test_none_market_returns_none():
     assert devig_market(None) is None
+
+
+def test_power_two_way_sums_to_one_and_shades_the_longshot():
+    from bot import devig
+    a, b = 1 / 1.5, 1 / 2.6                       # favourite / longshot with margin
+    pa, pb = devig.power_two_way(a, b), devig.power_two_way(b, a)
+    assert abs(pa + pb - 1) < 1e-9
+    mult_b = b / (a + b)
+    assert pb < mult_b                            # power takes more margin off the longshot
+    assert devig.power_two_way(0.5, 0.5) == 0.5   # no margin -> unchanged
+    assert devig.power_two_way(0, 0.5) is None

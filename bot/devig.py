@@ -82,3 +82,32 @@ def devig_market(odds: dict) -> dict | None:
         return None
 
     return {outcome: prob / total for outcome, prob in implied.items()}
+
+
+# --- power method for two-way props (2026-10-20) ----------------------------
+# Instead of scaling both sides down by the same factor (multiplicative),
+# raise each implied chance to the power k that makes them sum to 1. It takes
+# a little more margin off the longer price, which matches the favourite-
+# longshot pattern books build in. Checked on the 58 settled Underdog legs
+# with a kickoff two-way price: power had the lowest log loss and Brier of
+# multiplicative / additive / power / Shin (0.6493 vs 0.6524 multiplicative),
+# though the methods differ by only ~0.3 percentage points on these
+# near-even props - the choice matters more on lopsided prices.
+
+def power_exponent(a: float, b: float) -> float | None:
+    """k with a**k + b**k == 1 for implied chances a, b (a + b >= 1)."""
+    if not (0 < a < 1 and 0 < b < 1):
+        return None
+    if a + b <= 1:
+        return 1.0
+    lo, hi = 1.0, 10.0
+    for _ in range(80):
+        k = (lo + hi) / 2
+        lo, hi = (k, hi) if a ** k + b ** k > 1 else (lo, k)
+    return (lo + hi) / 2
+
+
+def power_two_way(a: float, b: float) -> float | None:
+    """No-vig chance of the side with implied chance a (power method)."""
+    k = power_exponent(a, b)
+    return None if k is None else a ** k

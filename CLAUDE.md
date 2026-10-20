@@ -4937,3 +4937,31 @@ calendar), so every number on the page covers exactly those days; the
 calendar itself reads `daily_all` (unaffected by the pick). A pick overrides
 the Period dropdown and the CLV Day/Week/Month buttons (clicking one clears
 the pick).
+
+**More accurate estimates and expected profit - 2026-10-20** (Michael:
+"research to show more accurate estimation and more accurate expected
+profit"). Three measured changes:
+1. Moved-line conversion (`bot/line_shift.py`) now uses per-stat shapes
+   measured on every open Kalshi player-prop ladder (163 ladders, 672 lines;
+   predict each line from the others): negative binomial for most counts
+   and yards (rushing/receiving yards size 2-2.5 - very lumpy; NBA points
+   12; receptions/assists/threes 40), normal for passing yards/strikeouts,
+   Poisson for goals/TDs/hits. Error vs the first version: rushing yards
+   7.9 -> 2.6 pts, receiving yards 5.4 -> 3.4, NBA points 7.0 -> 2.9. Also
+   found a real bug: Underdog sends stat ids ("rushing_yds"), and the first
+   version matched display names, so every yards leg got the generic shape.
+   All-or-nothing stats (longest reception, anytime TD...) get no estimate.
+   Each estimate says "fitted" or "assumed". Re-measure any time with
+   `python tools/fit_prop_shapes.py`.
+2. Margins on Pinnacle/Underdog two-way prices are removed with the power
+   method (`devig.power_two_way`), which had the lowest log loss on the 58
+   settled legs with a kickoff two-way price (differences are small, ~0.3
+   pts, on near-even props).
+3. Underdog expected profit is the ENTRY's: cost x (multiplier x product of
+   leg kickoff chances - 1), split evenly over the legs (summing per-leg
+   values roughly halved it on a 2-pick). Legs without a kickoff line count
+   at their pick price; an entry with none is unknown, not $0.
+   (The older "EV vs. Underdog odds" on the bet detail assumes Underdog's
+   line was fair at the pick, so it's ~-12.5% on every 3.5x two-pick.)
+Exchange bets need no change: the kickoff midpoint already beats the entry
+price as a predictor, and Kalshi / Polymarket / their average tie.

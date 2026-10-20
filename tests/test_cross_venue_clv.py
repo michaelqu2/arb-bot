@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from bot import devig
 from bot import cross_venue_clv as x, pinnacle_props as pp
 
 
@@ -61,7 +62,7 @@ def test_pinnacle_game_close_devigs_exact_points_before_kickoff():
     snap = {"ts": 100.0, "away": "A", "home": "B", "start_ts": 1000.0, "mtype": "spread", "period": 0, "tt_side": None,
             "d1": "home", "p1": -7.0, "dec1": 1.943, "d2": "away", "p2": 7.0, "dec2": 1.926}
     p = pp.game_close(t, [snap], 1000.0)
-    assert p == pytest.approx((1 / 1.943) / (1 / 1.943 + 1 / 1.926))
+    assert p == pytest.approx(devig.power_two_way(1 / 1.943, 1 / 1.926))
     assert pp.game_close({**t, "points": -7.5}, [snap], 1000.0) is None    # no line at your number
     assert pp.game_close(t, [{**snap, "ts": 1001.0}], 1000.0) is None    # after kickoff never counts
 

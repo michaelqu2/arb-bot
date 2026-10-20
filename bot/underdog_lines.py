@@ -35,7 +35,7 @@ import json
 import logging
 import time
 
-from . import db, underdog_sync as ud
+from . import devig, db, underdog_sync as ud
 
 log = logging.getLogger("arb_bot.underdog_lines")
 
@@ -141,8 +141,8 @@ def leg_close(leg: dict, snaps: list[dict], created_ts: float) -> dict:
         # estimates the price at yours from it).
         d_side, d_other = close.get(side), close.get(other)
         if d_side:
-            ov = (1 / d_side + 1 / d_other) if d_other else ud.UD_OVERROUND
-            out["p_close_at_line"] = (1 / d_side) / ov
+            out["p_close_at_line"] = (devig.power_two_way(1 / d_side, 1 / d_other) if d_other
+                                      else (1 / d_side) / ud.UD_OVERROUND)
         return out
     dec_side, dec_other, dec_pick = close.get(side), close.get(other), leg.get("decimal_price")
     if not dec_side or not dec_pick:
@@ -150,8 +150,14 @@ def leg_close(leg: dict, snaps: list[dict], created_ts: float) -> dict:
     # The close's real two-sided margin; a one-sided board line falls back
     # to Underdog's standard -112/-112 margin.
     overround = (1 / dec_side + 1 / dec_other) if dec_other else ud.UD_OVERROUND
-    p_close = (1 / dec_side) / overround
-    p_pick = (1 / dec_pick) / overround
+    # Power method (bot/devig.py): the exponent that clears the close's
+    # two-sided margin is applied to the pick's price too. One-sided board
+    # lines fall back to Underdog's standard margin, scaled.
+    k = devig.power_exponent(1 / dec_side, 1 / dec_other) if dec_other else None
+    if k and 1 / dec_pick < 1:
+        p_close, p_pick = (1 / dec_side) ** k, (1 / dec_pick) ** k
+    else:
+        p_close, p_pick = (1 / dec_side) / overround, (1 / dec_pick) / overround
     out.update({"p_close": p_close, "p_pick": p_pick, "ud_clv": p_close - p_pick,
                 "close_dec": dec_side, "line_move": 0.0, "overround": overround})
     return out

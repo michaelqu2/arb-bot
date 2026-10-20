@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from bot import devig
 from bot import account_clv as c, underdog_clv as uc, underdog_lines as ul, underdog_sync as ud
 
 
@@ -44,10 +45,11 @@ def test_leg_close_same_line_uses_the_real_two_sided_margin():
     leg = {"ou_id": "ou1", "line": 2.5, "choice": "lower", "decimal_price": 1.83, "scheduled_ts": 1000}
     snaps = [_snap(100, 2.5, 2.13, 1.72), _snap(900, 2.5, 2.13, 1.72), _snap(1100, 2.5, 3.0, 1.3)]
     out = ul.leg_close(leg, snaps, created_ts=50)
-    over = 1 / 2.13 + 1 / 1.72
+    k = devig.power_exponent(1 / 1.72, 1 / 2.13)                       # power method (bot/devig.py)
     assert out["close_ts"] == 900 and out["close_final"] is True        # after-start snapshot ignored
-    assert out["p_close"] == pytest.approx((1 / 1.72) / over)
-    assert out["ud_clv"] == pytest.approx((1 / 1.72 - 1 / 1.83) / over)  # moved toward the pick: positive
+    assert out["p_close"] == pytest.approx((1 / 1.72) ** k)
+    assert out["p_close"] + (1 / 2.13) ** k == pytest.approx(1.0)       # both sides sum to 1
+    assert out["ud_clv"] == pytest.approx((1 / 1.72) ** k - (1 / 1.83) ** k)  # moved toward the pick: positive
     assert out["ud_clv"] > 0
 
 
@@ -131,8 +133,25 @@ def test_pikkit_rows_skip_live_bets_and_split_slips_into_legs():
     assert leg["stake"] == 5.0 and leg["pnl"] == -5.0    # half the fee, half the real P&L
     assert leg["your_prob"]["novig"] == pytest.approx(1 / o)
     assert leg["clv"]["novig"] == pytest.approx(0.55 - 1 / o)
-    assert leg["ev"]["novig"] == pytest.approx(5 * (0.55 * o - 1))
+    # Expected profit is the ENTRY's (2026-10-20): leg B has no kickoff line,
+    # so it counts at its pick price (1/o here) - the slip's value lands on A.
+    assert leg["ev"]["novig"] == pytest.approx(10 * (0.55 * o * (1 / o) * o - 1))
+    assert leg["ev_slip"]["novig"]["legs_without_kickoff"] == 1
     assert leg["kick_prob"]["book"] == pytest.approx(1 / 1.75)
+
+
+def test_underdog_expected_profit_is_the_whole_entry_not_a_sum_of_legs():
+    o = 3.5 ** 0.5
+    mk = lambda lab, k: {"label": lab, "payout_odds": o, "p_close_best": k, "scheduled_ts": 5, "sport": "NBA",
+                         "beat": k > 1 / o, "beat_basis": "pinnacle"}
+    slip = {"venue": "underdog", "market": "S2", "label": "x", "sport": "NBA", "type": "pick'em", "origin": "manual",
+            "status": "settled", "result": "win", "first_ts": 2.0, "pnl": 25.0, "cost": 10.0,
+            "multiplier": 3.5, "legs": [mk("A", 0.55), mk("B", 0.55)]}
+    rows = c.pikkit_rows([slip])
+    entry = 10 * (3.5 * 0.55 * 0.55 - 1)                 # +5.9%: pays only if both hit
+    assert sum(r["ev"]["novig"] for r in rows) == pytest.approx(entry)
+    per_leg_sum = 2 * 5 * (0.55 * o - 1)                  # the old way: about half
+    assert entry > 1.9 * per_leg_sum > 0
 
 
 def test_leg_verdict_price_clv_then_line_direction():
@@ -190,7 +209,8 @@ def test_pinnacle_props_parse_and_devig():
     out = pp.leg_close(leg, [snap])
     over, under = 1 / 2.2, 0.6
     assert out["pin_status"] == "ok"
-    assert out["p_pinnacle"] == pytest.approx(under / (over + under))   # devigged: both sides sum to 1
+    assert out["p_pinnacle"] == pytest.approx(devig.power_two_way(under, over))   # devigged (power)
+    assert out["p_pinnacle"] + devig.power_two_way(over, under) == pytest.approx(1.0)
     # a different Pinnacle number: no price, just how far it sits in your favour
     out2 = pp.leg_close({**leg, "line": 3.5}, [snap])
     assert out2["pin_status"] == "different_line" and out2["pin_line_diff"] == pytest.approx(1.0)

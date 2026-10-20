@@ -441,9 +441,41 @@ def moved_line_estimate(leg: dict) -> tuple[float, dict] | None:
             continue
         q = line_shift.prob_at_line(p, line, leg.get("line"), leg.get("choice"), leg.get("stat"))
         if q is not None:
-            kind, _ = line_shift.model_for(leg.get("stat"), max(line, leg.get("line") or 0))
-            return q, {"book": book, "line": line, "p_at_line": p, "model": kind}
+            kind, par, basis = line_shift.model_for(leg.get("stat"), line, leg.get("line"))
+            return q, {"book": book, "line": line, "p_at_line": p, "model": kind, "param": par, "basis": basis}
     return None
+
+
+def _leg_kickoff(leg: dict) -> tuple[float | None, float | None, tuple | None]:
+    """(no-vig kickoff chance, same-book kickoff chance, estimate info) for
+    one Underdog leg; a moved line gets bot/line_shift.py's estimate."""
+    kick_nv, est = leg.get("p_close_best"), None
+    if kick_nv is None:
+        est = moved_line_estimate(leg)
+        if est:
+            kick_nv = est[0]
+    if kick_nv is None:
+        return None, None, None      # no price at your number: beat/not verdict only
+    kick_bk = (1 / leg["close_dec"] if leg.get("clv_source") == "underdog" and leg.get("close_dec") else kick_nv)
+    return kick_nv, kick_bk, est
+
+
+def _slip_ev(cost: float, legs: list[dict], kicks: list, method: str) -> tuple[float | None, int]:
+    """Entry value at kickoff: cost x (product of leg odds x leg chances - 1).
+    A leg with no kickoff price counts at its fair price when picked (no
+    movement assumed). Returns (value, number of legs that needed that)."""
+    if not legs or any(not leg.get("payout_odds") for leg in legs):
+        return None, 0
+    prod, filled = 1.0, 0
+    for leg, k in zip(legs, kicks):
+        p = k[0] if method == "novig" else k[1]
+        if p is None:
+            p = leg.get("ud_p") or 1 / leg["payout_odds"]
+            filled += 1
+        prod *= p * leg["payout_odds"]
+    if filled == len(legs):
+        return None, filled      # no leg has a kickoff price: unknown, not $0
+    return cost * (prod - 1), filled
 
 
 def pikkit_rows(rows: list[dict]) -> list[dict]:
@@ -464,26 +496,18 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
             # actual P&L = the slip's real P&L split evenly (keeps totals real).
             legs = r.get("legs") or []
             n = len(legs)
+            kicks = [_leg_kickoff(leg) for leg in legs]
+            slip_ev = {m: _slip_ev(r["cost"], legs, kicks, m) for m in ("novig", "book")}
+            mine = []
             for i, leg in enumerate(legs):
                 if leg.get("beat") is None or not leg.get("payout_odds"):
                     continue
                 stake, o = r["cost"] / n, leg["payout_odds"]
                 your = 1 / o
-                kick_nv, est = leg.get("p_close_best"), None
-                if kick_nv is None:
-                    est = moved_line_estimate(leg)
-                    if est:
-                        kick_nv = est[0]
-                if kick_nv is None:
-                    # Underdog moved the line number itself: no price at your
-                    # number, so no CLV %, only the beat/not verdict.
-                    kick_bk = None
-                else:
-                    kick_bk = (1 / leg["close_dec"] if leg.get("clv_source") == "underdog" and leg.get("close_dec")
-                               else kick_nv)
+                kick_nv, kick_bk, est = kicks[i]
                 pct = lambda k: None if k is None else k - your
                 ev = lambda k: None if k is None else stake * (k * o - 1)
-                out.append({**base, "label": f'{leg["label"]} ({i + 1} of {n} · {r.get("eff_multiplier") or r.get("multiplier")}x slip)',
+                mine.append({**base, "label": f'{leg["label"]} ({i + 1} of {n} · {r.get("eff_multiplier") or r.get("multiplier")}x slip)',
                             "sport": leg.get("sport") or r["sport"], "kind": "leg", "legs": 1, "stake": stake,
                             "fees": 0.0, "kickoff_ts": leg.get("scheduled_ts"), "leg_result": leg.get("result"),
                             "pnl": None if r.get("pnl") is None else r["pnl"] / n,
@@ -507,6 +531,18 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                                         "close_line": leg.get("close_line"), "line_move": leg.get("line_move"),
                                         "pick_odds": leg.get("american_price"), "pick_p": leg.get("ud_p"),
                                         "close_p": leg.get("p_close_underdog"), "final": leg.get("close_final")}})
+            # Expected profit at SLIP level (2026-10-20): an entry pays only if
+            # every leg hits, so its value is cost x (multiplier x product of
+            # the legs' kickoff chances - 1), not the sum of per-leg values
+            # (which understates it - roughly halves it on a 2-pick). Split
+            # evenly over the slip's rows, like its P&L, so totals are right.
+            for m in ("novig", "book"):
+                v, filled = slip_ev[m]
+                for row in mine:
+                    if v is not None:
+                        row["ev"][m] = v / len(mine)
+                    row.setdefault("ev_slip", {})[m] = None if v is None else {"value": v, "legs_without_kickoff": filled}
+            out.extend(mine)
             continue
         if r.get("clv_kind") != "pregame" or r.get("clv_pts") is None:
             continue

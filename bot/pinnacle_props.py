@@ -32,7 +32,7 @@ import time
 
 import requests
 
-from . import db
+from . import db, devig
 from .underdog_clv import _name_key
 
 log = logging.getLogger("arb_bot.pinnacle_props")
@@ -168,10 +168,10 @@ def leg_close(leg: dict, snaps: list[dict]) -> dict:
                     "pin_line_diff": diff if leg["choice"] == "higher" else -diff,
                     # your side's devigged price at Pinnacle's OTHER number -
                     # bot/line_shift.py turns it into an estimate at yours
-                    "p_pinnacle_at_line": mine_p / out["pin_overround"]})
+                    "p_pinnacle_at_line": devig.power_two_way(mine_p, over_p + under_p - mine_p)})
         return out
     mine_p = over_p if leg["choice"] == "higher" else under_p
-    out["p_pinnacle"] = mine_p / out["pin_overround"]          # devigged
+    out["p_pinnacle"] = devig.power_two_way(mine_p, over_p + under_p - mine_p)    # devigged (power)
     return out
 
 
@@ -270,7 +270,7 @@ def game_close(t: dict, snaps: list[dict], kickoff: float | None) -> float | Non
                 continue
             if t["points"] is not None and (p is None or abs(p - t["points"]) > 1e-9):
                 continue
-            return (1 / dec) / (1 / dec + 1 / odec)
+            return devig.power_two_way(1 / dec, 1 / odec)
     return None
 
 
