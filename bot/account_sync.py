@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 11
+API_VERSION = 12
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -654,6 +654,32 @@ def reconcile_polymarket(rows: list[dict], cash: list[dict], reported: float | N
             "gap": cash_only - implied}
 
 
+def placed_counts(rows: list[dict]) -> dict:
+    """How many bets were actually PLACED (Michael 2026-10-20): one per
+    Kalshi/Polymarket position or Underdog entry - an entry's legs are listed
+    separately, never counted as extra bets - open ones included."""
+    by_venue, by_origin = defaultdict(int), defaultdict(int)
+    legs = fills = 0
+    for r in rows:
+        by_venue[r["venue"]] += 1
+        by_origin[r["origin"]] += 1
+        if r["venue"] == "underdog":
+            legs += len(r.get("legs") or []) or 1
+        fills += r.get("n_fills") or 0
+    return {"total": len(rows), "by_venue": dict(by_venue), "by_origin": dict(by_origin),
+            "underdog_legs": legs, "fills": fills, "open": sum(r["status"] == "open" for r in rows),
+            "staked": sum(r.get("cost") or 0 for r in rows)}
+
+
+def placed_daily(rows: list[dict]) -> dict:
+    """Bets placed per local day (by when the first order went in)."""
+    by_day = defaultdict(list)
+    for r in rows:
+        if r.get("first_ts"):
+            by_day[_local_day(r["first_ts"])].append(r)
+    return {day: placed_counts(rs) for day, rs in by_day.items()}
+
+
 def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = None,
                 venue: str | None = None, sport: str | None = None,
                 dates: set[str] | None = None) -> list[dict]:
@@ -751,6 +777,12 @@ def api_data(days: int | None = None, origin: str | None = None,
         # every day (other filters still apply) - the calendar always shows the
         # whole history so more days can be picked after a pick is applied
         "daily_all": daily(filter_rows(all_rows, None, origin, venue, sport)),
+        # counted by the day each bet was PLACED (the page's day pick and
+        # period filter otherwise go by the day a bet settled)
+        "placed": placed_counts([r for r in filter_rows(all_rows, None, origin, venue, sport)
+                                 if (not dates or _local_day(r["first_ts"]) in dates)
+                                 and (not days or r["first_ts"] >= time.time() - days * 86400)]),
+        "placed_daily": placed_daily(filter_rows(all_rows, None, origin, venue, sport)),
         "streaks": streaks(rows),
         "max_drawdown": max_drawdown(day_rows),
         "best_day": max(day_rows, key=lambda d: d["pnl"], default=None),

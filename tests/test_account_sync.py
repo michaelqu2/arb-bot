@@ -286,3 +286,13 @@ def test_sync_polymarket_stores_rows_and_stops_at_a_page_with_nothing_new(monkey
     a.sync_polymarket(fake)
     assert fake.calls == 1
     assert [s["balance"] for s in db.list_acct_sync_state()] == [600.74]
+
+
+def test_placed_counts_count_entries_once_and_include_open_bets():
+    rows = [dict(_done(1), n_fills=3), dict(_done(-1), status="open", n_fills=1),
+            dict(_done(5, venue="underdog"), legs=[{}, {}, {}], n_fills=1)]
+    c = a.placed_counts(rows)
+    assert c["total"] == 3 and c["by_venue"] == {"kalshi": 2, "underdog": 1}
+    assert c["underdog_legs"] == 3 and c["fills"] == 5 and c["open"] == 1
+    days = a.placed_daily(rows)
+    assert sum(d["total"] for d in days.values()) == 3

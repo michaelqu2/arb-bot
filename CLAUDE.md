@@ -4965,3 +4965,16 @@ profit"). Three measured changes:
    line was fair at the pick, so it's ~-12.5% on every 3.5x two-pick.)
 Exchange bets need no change: the kickoff midpoint already beats the entry
 price as a predictor, and Kalshi / Polymarket / their average tie.
+
+**Bets placed + calendar navigation - 2026-10-20** (Michael: "add number
+that show how many bets i actually placed. calendar should also be easy to
+navigate"). `account_sync.placed_counts()` / `placed_daily()`: one bet per
+Kalshi/Polymarket position or Underdog ENTRY (legs listed separately, never
+counted as bets), open ones included, by the day the first order went in.
+API `placed` (honours the period / day pick by placed day) and
+`placed_daily`. Page: "Bets placed" card (by venue, Underdog legs, open),
+a "Bets placed" calendar view, placed counts in month headers and the
+selection bar, and the CLV card spells out "N bets + M Underdog legs from K
+entries". Navigation: ‹ › and ←/→ keys, a month dropdown, a strip of every
+month with its total (click to jump), Today, From/To date boxes, and
+clicking a month name or week total picks it.
