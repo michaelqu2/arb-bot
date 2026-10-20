@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 9
+API_VERSION = 10
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 

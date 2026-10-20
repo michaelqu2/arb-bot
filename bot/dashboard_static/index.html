@@ -58,6 +58,8 @@
     background: linear-gradient(160deg, var(--panel-2), var(--panel));
     border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
   }
+  .hero-card.click { cursor: pointer; }
+  .hero-card.click:hover, .hero-card.sel { border-color: var(--accent); }
   .hero-card .hero-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
   .hero-card .hero-value { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
   .hero-card .hero-sub { font-size: 11.5px; color: var(--muted-2); margin-top: 4px; }
@@ -232,8 +234,17 @@
       <button data-p="1">Day</button><button data-p="7">Week</button><button data-p="30">Month</button>
       <button data-p="365">Year</button><button data-p="0" class="on">All time</button>
     </div>
+    <div style="margin:-6px 0 14px"><span class="sub">Bets:</span>
+      <div class="seg" id="pkCat" style="display:inline-flex;margin-left:6px;flex-wrap:wrap">
+        <button data-c="all" class="on">All bets</button>
+        <button data-c="core" title="Spreads, totals and team totals placed at least 6 hours before kickoff - your strongest CLV category">Game lines, 6h+ early</button>
+        <button data-c="other">Everything else</button>
+      </div> <span id="pkCatChip"></span></div>
     <div class="hero-grid" id="pkHero"></div>
     <div id="pkBenchmark" style="margin:-6px 0 16px"></div>
+    <h2>Where you beat CLV most <span class="muted" style="text-transform:none;font-weight:400">(groups with 8+ bets in this period · click one to filter)</span></h2>
+    <div class="hero-grid" id="pkCats" style="margin-bottom:6px"></div>
+    <div class="sub" id="pkCatsNote" style="margin-bottom:18px"></div>
     <div class="two-col" style="margin-bottom:16px">
       <div><h2>Expected vs. actual profit</h2><div id="pkChart"></div>
         <div class="chart-legend">
@@ -1087,7 +1098,75 @@ function underdogVerdict(u) {
 // odds' implied probability; methods No-vig fair / Same book; headline =
 // % of bets beating CLV (Pikkit's bar: 60%+ over 200+ bets) and expected profit.
 
-const PK = {method: 'novig', days: 0, groupBy: 'venue', ref: 'best'};
+const PK = {method: 'novig', days: 0, groupBy: 'venue', ref: 'best', cat: 'all'};
+
+// Categories (Michael 2026-10-20). "Game lines, 6h+ early" = spreads, totals
+// and team totals placed at least 6h before kickoff - his strongest CLV group.
+const GAME_LINES = new Set(['spread', 'total', 'team total']);
+const leadH = r => r.kickoff_ts ? (r.kickoff_ts - r.placed_ts) / 3600 : null;
+const isCoreBet = r => GAME_LINES.has(r.type) && leadH(r) != null && leadH(r) >= 6;
+const udSide = r => { const m = /\b(Higher|Lower)\b/.exec(r.label || ''); return m ? m[1] : 'pick'; };
+function catKey(r) {
+  const h = leadH(r), when = h == null ? '?' : h >= 6 ? '6h+' : '<6h';
+  return [r.venue, r.sport, r.venue === 'underdog' ? udSide(r) + 's' : r.type, when].join('|');
+}
+function catName(k) {
+  const [v, sp, t, w] = k.split('|');
+  return `${venueName(v)} ${sp} ${t}, ${w === '6h+' ? '6h+ early' : w === '<6h' ? 'under 6h' : 'time unknown'}`;
+}
+function catFilter(rows) {
+  if (PK.cat === 'core') return rows.filter(isCoreBet);
+  if (PK.cat === 'other') return rows.filter(r => !isCoreBet(r));
+  if (PK.cat.startsWith('grp:')) { const k = PK.cat.slice(4); return rows.filter(r => catKey(r) === k); }
+  return rows;
+}
+function pkCatCards(rows) {
+  const g = {};
+  for (const r of rows) if (r.v.clv != null) (g[catKey(r)] = g[catKey(r)] || []).push(r);
+  const out = Object.entries(g).filter(([, rs]) => rs.length >= 8).map(([k, rs]) => {
+    const st = pkStats(rs);
+    return {k, ...st, net: st.staked ? (st.ev - st.fees) / st.staked : null};
+  }).sort((a, b) => b.avg - a.avg);
+  const show = out.length <= 9 ? out : out.slice(0, 6).concat(out.slice(-3));
+  const card = o => {
+    const lo = o.se == null ? null : o.avg - 1.96 * o.se, hi = o.se == null ? null : o.avg + 1.96 * o.se;
+    const sure = lo != null && lo > 0 ? '<b class="pos">clearly beating</b>' : hi != null && hi < 0 ? '<b class="neg">clearly losing</b>' : 'not certain yet';
+    return `<div class="hero-card click${PK.cat === 'grp:' + o.k ? ' sel' : ''}" data-cat="${esc(o.k)}">
+      <div class="hero-label">${esc(catName(o.k))}</div>
+      <div class="hero-value">${clvPct(o.avg)}</div>
+      <div class="hero-sub">beat ${pctPlain(o.beatRate, 0)} of ${o.n} · ${sure}<br>
+        expected after fees <span class="${cls(o.net)}">${o.net == null ? '—' : (o.net > 0 ? '+' : '') + (o.net * 100).toFixed(1) + '% per $1'}</span>
+        (${money(o.ev - o.fees, true)})</div></div>`;
+  };
+  document.getElementById('pkCats').innerHTML = show.length ? show.map(card).join('')
+    : '<div class="empty">No group has 8+ bets with a kickoff line in this period.</div>';
+  document.getElementById('pkCatsNote').innerHTML = (out.length > 9
+    ? `Top 6 and bottom 3 of ${out.length} groups, ranked by average CLV. ` : 'Ranked by average CLV. ') +
+    '"Clearly" = the whole 95% range is past zero. Underdog legs pay no exchange fee, but their payout table isn\'t in "expected".';
+}
+
+// Kickoff line from the best book (each bet's usual source), always shown.
+const SRC_NAMES = {pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'Underdog', line: 'Underdog'};
+function bestCell(r) {
+  const p = r.kick_prob.novig, src = r.source ? (SRC_NAMES[r.source] || '') : venueName(r.venue);
+  if (p == null) return r.close_line != null ? `<span class="muted">${esc(src)} moved to ${r.close_line}</span>` : '<span class="muted">—</span>';
+  return `${american(p)} <span class="muted">${pctPlain(p, 1)} · ${esc(src)}</span>`;
+}
+// Underdog's own board: the pick vs. the board at kickoff - line and price.
+function udCell(r) {
+  const u = r.ud_line;
+  if (!u) return `<span class="muted" title="${r.venue === 'underdog' ? 'no Underdog board data' : 'Underdog has no line for this bet'}">—</span>`;
+  const so = u.final === false ? ' <span class="muted">so far</span>' : '';
+  if (u.status === 'line_moved' && u.line_move != null)
+    return `${u.pick_line} → ${u.close_line} <span class="${cls(u.line_move)}">(${u.line_move > 0 ? 'your way' : 'against you'})</span>${so}`;
+  if (u.close_p != null) {
+    const d = u.pick_p != null ? u.close_p - u.pick_p : null;
+    const pick = u.pick_p != null ? american(u.pick_p) : '?';
+    return `<span title="Underdog's board, margin removed: your pick → kickoff${u.pick_odds != null ? ` (you took ${esc(String(u.pick_odds))} with margin)` : ''}">${u.pick_line != null ? `${u.pick_line} held · ` : ''}${pick} → ${american(u.close_p)}${d == null ? '' : ` ${clvPct(d)}`}</span>${so}`;
+  }
+  const why = {no_snapshots: 'not tracked', no_close_snapshot: 'no kickoff snapshot', line_missing: 'line gone', no_price: 'no price'}[u.status] || 'no data';
+  return `<span class="muted">${u.pick_line != null ? u.pick_line + ' · ' : ''}${why}</span>`;
+}
 
 function american(p) {
   if (p == null || p <= 0 || p >= 1) return '—';
@@ -1196,7 +1275,10 @@ function pkGroups(rows) {
 
 function renderPikkit() {
   if (!ACC) return;
-  const m = PK.method, all = pkSelected(), rows = pkView(all), st = pkStats(rows), $ = id => document.getElementById(id);
+  const m = PK.method, period = pkSelected(), all = catFilter(period), rows = pkView(all), st = pkStats(rows), $ = id => document.getElementById(id);
+  pkCatCards(pkView(period));
+  for (const b of document.querySelectorAll('#pkCat button')) b.classList.toggle('on', b.dataset.c === PK.cat);
+  $('pkCatChip').innerHTML = PK.cat.startsWith('grp:') ? `<span class="muted">showing ${esc(catName(PK.cat.slice(4)))}</span> <a href="#" data-c="all" class="cat-clear">clear</a>` : '';
   for (const b of document.querySelectorAll('#clvRef button')) b.classList.toggle('on', b.dataset.r === PK.ref);
   $('clvRefWrap').hidden = m !== 'novig';
   pkMatrix(all);
@@ -1216,7 +1298,7 @@ function renderPikkit() {
   pkChart(rows);
   pkGroups(rows);
   $('pkBets').innerHTML = rows.length ? `<table><thead><tr><th>Placed</th><th>Book</th><th>By</th><th>Bet</th>
-      <th class="num">Your odds</th><th class="num">Kickoff line</th><th class="num">CLV</th><th></th><th class="num">Expected</th><th class="num">Result</th></tr></thead><tbody>` +
+      <th class="num">Your odds</th><th class="num">Kickoff line${PK.ref !== 'best' && m === 'novig' ? ` (${REF_NAMES[PK.ref]})` : ''}</th><th class="num">Best book</th><th class="num">Underdog line</th><th class="num">CLV</th><th></th><th class="num">Expected</th><th class="num">Result</th></tr></thead><tbody>` +
     rows.slice(0, 400).map(r => `<tr class="click" data-bet-venue="${esc(r.venue)}" data-bet-market="${esc(r.market)}">
       <td>${dayStr(r.placed_ts)}</td><td>${venueName(r.venue)}</td><td>${pill(r.origin)}</td>
       <td class="wrap">${esc(r.label)} <span class="muted">· ${esc(r.sport)}${r.kind === 'parlay' ? ` · ${r.legs}-leg slip` : ''}</span></td>
@@ -1224,6 +1306,7 @@ function renderPikkit() {
       <td class="num">${r.v.kick == null ? (r.close_line != null ? `<span class="muted">moved to ${r.close_line}</span>` : '—')
         : `${american(r.v.kick)} <span class="muted">${pctPlain(r.v.kick, 1)}</span>`} <span class="muted">${PK.ref !== 'best' && m === 'novig' ? REF_NAMES[PK.ref]
           : r.source ? ({pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || '') : venueName(r.venue)}</span></td>
+      <td class="num">${bestCell(r)}</td><td class="num">${udCell(r)}</td>
       <td class="num">${r.v.clv == null && r.line_move != null ? lineMove(r.line_move) : clvPct(r.v.clv)}</td><td>${r.v.beat ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
       <td class="num ${r.v.ev == null ? 'muted' : cls(r.v.ev)}">${r.v.ev == null ? '—' : money(r.v.ev, true)}</td>
       <td class="num ${r.pnl == null ? 'muted' : cls(r.pnl)}">${r.pnl == null ? 'open' : money(r.pnl, true)}</td></tr>`).join('') + '</tbody></table>'
@@ -1239,6 +1322,12 @@ function renderPikkit() {
 }
 
 document.addEventListener('click', e => {
+  const c = e.target.closest('#pkCats [data-cat], #pkCat button, .cat-clear');
+  if (c) {
+    e.preventDefault();
+    PK.cat = c.dataset.cat ? (PK.cat === 'grp:' + c.dataset.cat ? 'all' : 'grp:' + c.dataset.cat) : c.dataset.c;
+    renderPikkit(); return;
+  }
   const b = e.target.closest('#clvMethod button, #clvPeriod button, #pkGroupBy button, #clvRef button');
   if (!b) return;
   if (b.dataset.r) PK.ref = b.dataset.r;
@@ -1366,7 +1455,7 @@ function renderAccounts(d) {
       one of your two $150 deposits on Jul 5 / Jul 7), so it's a one-off cash item Polymarket's activity feed doesn't show, not a trade.</div>` : '');
 }
 
-const PAGE_API_VERSION = 9;
+const PAGE_API_VERSION = 10;
 
 async function refreshAccounts() {
   try {

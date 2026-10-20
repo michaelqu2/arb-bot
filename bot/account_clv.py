@@ -476,7 +476,14 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                             "close_line": leg.get("pin_line") if leg.get("beat_basis") == "pinnacle_line" else leg.get("close_line"),
                             "refs": {k: v for k, v in (("pinnacle", leg.get("p_close_pinnacle")),
                                                        ("kalshi", leg.get("market_p")),
-                                                       ("underdog", leg.get("p_close_underdog"))) if v is not None}})
+                                                       ("underdog", leg.get("p_close_underdog"))) if v is not None},
+                            # Underdog's own board, always shown beside the bet
+                            # (Michael 2026-10-20): the pick vs. the board at
+                            # kickoff - line number and price, margin removed.
+                            "ud_line": {"status": leg.get("ud_status"), "pick_line": leg.get("line"),
+                                        "close_line": leg.get("close_line"), "line_move": leg.get("line_move"),
+                                        "pick_odds": leg.get("american_price"), "pick_p": leg.get("ud_p"),
+                                        "close_p": leg.get("p_close_underdog"), "final": leg.get("close_final")}})
             continue
         if r.get("clv_kind") != "pregame" or r.get("clv_pts") is None:
             continue
