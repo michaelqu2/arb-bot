@@ -163,8 +163,12 @@ def leg_close(leg: dict, snaps: list[dict]) -> dict:
     out["pin_overround"] = over_p + under_p
     if abs(close["line"] - line) > 1e-9:
         diff = close["line"] - line
+        mine_p = over_p if leg["choice"] == "higher" else under_p
         out.update({"pin_status": "different_line",
-                    "pin_line_diff": diff if leg["choice"] == "higher" else -diff})
+                    "pin_line_diff": diff if leg["choice"] == "higher" else -diff,
+                    # your side's devigged price at Pinnacle's OTHER number -
+                    # bot/line_shift.py turns it into an estimate at yours
+                    "p_pinnacle_at_line": mine_p / out["pin_overround"]})
         return out
     mine_p = over_p if leg["choice"] == "higher" else under_p
     out["p_pinnacle"] = mine_p / out["pin_overround"]          # devigged

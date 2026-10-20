@@ -4904,3 +4904,21 @@ rechecks to the sighting that triggered them (median 0.39s later): both
 legs still at the stream price 0 times; one leg moved 40%, both 60%. These
 are sub-second gaps during scoring plays. Trading without the recheck was
 proposed but NOT approved; recommendation was to keep the recheck.
+
+**Moved-line estimate, category cards, page fit - 2026-10-20** (Michael:
+"count the one where the underdog line moved toward us so it also
+calculates the expected profit", "make sure everything fits"). When the
+book moved a prop to another number before the start, `bot/line_shift.py`
+converts the kickoff price at the NEW number into an estimated price at the
+pick's number (Poisson for small count lines like shots/assists, else a
+normal curve with a per-stat CV table - rough, not fitted); Pinnacle's
+price at its number first, else Underdog's own board
+(`p_pinnacle_at_line` / `p_close_at_line`, both stored by the close
+functions). Those legs get CLV, beat (= estimate > your price) and
+expected profit, marked `estimated` and "est." on the page; moves over
+1.5 sd are left out. First read: 43 legs, 34 beat, +$172 expected (39 moved
+your way). The CLV section also has a Bets filter (All / Game lines 6h+
+early / Everything else), "Where you beat CLV most" cards (book x sport x
+type x 6h+, 8+ bets), and Best book + Underdog line columns on every bet.
+Tables wrap, show 50 rows + "Show all", and become cards below 1040px;
+checked with no sideways scroll at 390-1920px.

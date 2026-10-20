@@ -66,7 +66,7 @@
 
   .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
   .two-col > * { min-width: 0; }  /* a wide table must scroll inside its column, not widen the page */
-  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+  @media (max-width: 1150px) { .two-col { grid-template-columns: 1fr; } }
 
   .pos { color: var(--green); } .neg { color: var(--red); } .muted { color: var(--muted); }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
@@ -75,8 +75,20 @@
   .card .row { display: flex; justify-content: space-between; margin: 5px 0; font-size: 13px; gap: 10px; }
   .card .row .label { color: var(--muted); }
 
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 6px 7px; border-bottom: 1px solid var(--border); white-space: normal; }
+  td .sub2 { display: block; font-size: 11px; color: var(--muted); }
+  .more-btn { margin: 8px 0 4px; }
+  /* Phone: every table row becomes a small card with its column names. */
+  @media (max-width: 1040px) {
+    .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td { display: block; width: 100%; }
+    .table-wrap thead { display: none; }
+    .table-wrap tr { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; padding: 6px 10px; }
+    .table-wrap td { border: none; padding: 3px 0; text-align: right; min-width: 0 !important; overflow: hidden; }
+    .table-wrap td::before { content: attr(data-label); color: var(--muted); font-size: 11px; float: left; margin-right: 12px; }
+    .table-wrap td.wrap { display: block; text-align: left; font-weight: 600; }
+    .table-wrap td.wrap::before { display: none; }
+  }
   th { color: var(--muted); font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; }
   tr:hover td { background: rgba(255,255,255,0.025); }
   .table-wrap { overflow-x: auto; }
@@ -88,7 +100,7 @@
   .bucket-bar.neg { background: linear-gradient(90deg, var(--red-dim), var(--red)); }
   .empty { color: var(--muted-2); font-style: italic; padding: 10px 0; font-size: 12.5px; }
   .flex-gap { display: flex; gap: 18px; flex-wrap: wrap; }
-  .flex-gap > .panel { flex: 1; min-width: 320px; }
+  .flex-gap > .panel { flex: 1; min-width: min(100%, 520px); }
   code { color: var(--accent); background: rgba(91,157,255,0.08); padding: 1px 5px; border-radius: 4px; font-size: 11.5px; }
 
   /* Chart */
@@ -136,7 +148,7 @@
   .pill.bot { color: var(--accent); border-color: rgba(91,157,255,0.45); }
   .pill.manual { color: var(--gold); border-color: rgba(244,193,92,0.45); }
   .pill.bonus { color: var(--gold); }
-  td.wrap { white-space: normal; min-width: 240px; }
+  td.wrap { white-space: normal; min-width: 150px; }
   .num { text-align: right; }
   .pair-bars { display: grid; gap: 3px; }
   .pair-bars .bucket-bar-bg { height: 9px; }
@@ -258,7 +270,7 @@
     <h2>Every bet vs. every kickoff line <span class="muted" style="text-transform:none;font-weight:400">(no-vig)</span></h2>
     <div class="table-wrap" id="pkMatrix" style="margin-bottom:16px"></div>
     <h2>Bets <span class="muted" style="text-transform:none;font-weight:400">(click one for details)</span></h2>
-    <div class="table-wrap" id="pkBets" style="max-height:560px;overflow-y:auto"></div>
+    <div class="table-wrap" id="pkBets"></div>
     <div class="note" id="pkNote"></div>
   </div>
 
@@ -269,7 +281,7 @@
     <h2 style="margin-top:14px">Kickoff line: Pinnacle vs. Kalshi vs. Underdog</h2>
     <div class="table-wrap" id="udCompare"></div>
     <h2 style="margin-top:14px">Every leg <span class="muted" style="text-transform:none;font-weight:400">(click one for its entry)</span></h2>
-    <div class="table-wrap" id="udLegs" style="max-height:560px;overflow-y:auto"></div>
+    <div class="table-wrap" id="udLegs"></div>
     <div class="flex-gap" style="margin-top:14px">
       <div style="flex:1;min-width:300px"><h2>Cash vs. bonus-funded</h2><div class="table-wrap" id="udFunding"></div></div>
       <div style="flex:1;min-width:300px"><h2>By payout multiplier</h2><div class="table-wrap" id="udMult"></div></div>
@@ -1145,12 +1157,14 @@ function pkCatCards(rows) {
     '"Clearly" = the whole 95% range is past zero. Underdog legs pay no exchange fee, but their payout table isn\'t in "expected".';
 }
 
+// A kickoff line at a different number, converted to yours (bot/line_shift.py).
+const estTag = r => r.estimated ? `<span class="sub2" title="The ${esc(r.estimated.book)} line moved to ${r.estimated.line}; its kickoff price there (${pctPlain(r.estimated.p_at_line, 1)}) converted to your number with a ${r.estimated.model === 'poisson' ? 'Poisson' : 'normal'} model of the stat">est. from ${esc(r.estimated.book)} ${r.estimated.line}</span>` : '';
 // Kickoff line from the best book (each bet's usual source), always shown.
 const SRC_NAMES = {pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'Underdog', line: 'Underdog'};
 function bestCell(r) {
   const p = r.kick_prob.novig, src = r.source ? (SRC_NAMES[r.source] || '') : venueName(r.venue);
   if (p == null) return r.close_line != null ? `<span class="muted">${esc(src)} moved to ${r.close_line}</span>` : '<span class="muted">—</span>';
-  return `${american(p)} <span class="muted">${pctPlain(p, 1)} · ${esc(src)}</span>`;
+  return `${american(p)} <span class="muted">${pctPlain(p, 1)}</span><span class="sub2">${r.estimated ? '' : esc(src)}</span>${estTag(r)}`;
 }
 // Underdog's own board: the pick vs. the board at kickoff - line and price.
 function udCell(r) {
@@ -1297,17 +1311,17 @@ function renderPikkit() {
     <div class="bench"><i style="width:${pctBeat}%;background:${pctBeat >= 60 ? 'var(--green)' : pctBeat >= 50 ? 'var(--gold)' : 'var(--red)'}"></i><b style="left:60%"></b></div>` : '';
   pkChart(rows);
   pkGroups(rows);
-  $('pkBets').innerHTML = rows.length ? `<table><thead><tr><th>Placed</th><th>Book</th><th>By</th><th>Bet</th>
-      <th class="num">Your odds</th><th class="num">Kickoff line${PK.ref !== 'best' && m === 'novig' ? ` (${REF_NAMES[PK.ref]})` : ''}</th><th class="num">Best book</th><th class="num">Underdog line</th><th class="num">CLV</th><th></th><th class="num">Expected</th><th class="num">Result</th></tr></thead><tbody>` +
-    rows.slice(0, 400).map(r => `<tr class="click" data-bet-venue="${esc(r.venue)}" data-bet-market="${esc(r.market)}">
-      <td>${dayStr(r.placed_ts)}</td><td>${venueName(r.venue)}</td><td>${pill(r.origin)}</td>
+  $('pkBets').innerHTML = rows.length ? `<table><thead><tr><th>Placed</th><th>Book</th><th>Bet</th>
+      <th class="num">Your odds</th><th class="num">Kickoff line${PK.ref !== 'best' && m === 'novig' ? ` (${REF_NAMES[PK.ref]})` : ''}</th><th class="num">Best book</th><th class="num">Underdog line</th><th class="num">CLV</th><th class="num">Expected</th><th class="num">Result</th></tr></thead><tbody>` +
+    rows.map(r => `<tr class="click" data-bet-venue="${esc(r.venue)}" data-bet-market="${esc(r.market)}">
+      <td>${dayStr(r.placed_ts)}</td><td>${venueName(r.venue)}<span class="sub2">${pill(r.origin)}</span></td>
       <td class="wrap">${esc(r.label)} <span class="muted">· ${esc(r.sport)}${r.kind === 'parlay' ? ` · ${r.legs}-leg slip` : ''}</span></td>
       <td class="num">${american(r.your_prob[m])} <span class="muted">${pctPlain(r.your_prob[m], 1)}</span></td>
       <td class="num">${r.v.kick == null ? (r.close_line != null ? `<span class="muted">moved to ${r.close_line}</span>` : '—')
-        : `${american(r.v.kick)} <span class="muted">${pctPlain(r.v.kick, 1)}</span>`} <span class="muted">${PK.ref !== 'best' && m === 'novig' ? REF_NAMES[PK.ref]
-          : r.source ? ({pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || '') : venueName(r.venue)}</span></td>
+        : `${american(r.v.kick)} <span class="muted">${pctPlain(r.v.kick, 1)}</span>`}<span class="sub2">${PK.ref !== 'best' && m === 'novig' ? REF_NAMES[PK.ref]
+          : r.estimated ? '' : r.source ? ({pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || '') : venueName(r.venue)}</span>${PK.ref === 'best' || m !== 'novig' ? estTag(r) : ''}</td>
       <td class="num">${bestCell(r)}</td><td class="num">${udCell(r)}</td>
-      <td class="num">${r.v.clv == null && r.line_move != null ? lineMove(r.line_move) : clvPct(r.v.clv)}</td><td>${r.v.beat ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'}</td>
+      <td class="num">${r.v.beat ? '<span class="beat-yes">✓</span>' : '<span class="beat-no">✗</span>'} ${r.v.clv == null && r.line_move != null ? lineMove(r.line_move) : clvPct(r.v.clv)}</td>
       <td class="num ${r.v.ev == null ? 'muted' : cls(r.v.ev)}">${r.v.ev == null ? '—' : money(r.v.ev, true)}</td>
       <td class="num ${r.pnl == null ? 'muted' : cls(r.pnl)}">${r.pnl == null ? 'open' : money(r.pnl, true)}</td></tr>`).join('') + '</tbody></table>'
     : `<div class="empty">No bets with ${PK.ref === 'best' || m !== 'novig' ? 'a kickoff line' : `a ${REF_NAMES[PK.ref]} kickoff line`} in this period.</div>`;
@@ -1316,6 +1330,7 @@ function renderPikkit() {
   const ud = ACC.clv_focus && ACC.clv_focus.underdog;
   $('pkNote').innerHTML = `Kickoff line = the last price before the game started (Kalshi 1-minute prices, Polymarket's price history,
     Underdog's board snapshotted every few minutes before each start). ${PK.method === 'novig' ? 'No-vig: the margin is removed from the kickoff line.' : 'Same book: the kickoff price at the book you bet at, margin included.'}
+    When a book moved the line to a different number before the start, the kickoff price at the new number is converted to your number (marked "est."; Poisson for small counts like shots, otherwise a normal curve per stat) so those legs count toward CLV and expected profit too.
     Underdog entries are split into one bet per leg: equal share of the fee, and odds = the leg's share of the payout (a 3.5x two-pick = √3.5 = 1.871 = −115 per leg, split by each leg's own odds when they differ), with bonus 2.5x entries counted as 3.5x; actual profit is the entry's real P&L split evenly.
     ${ACC.clv_excluded_live ? `${ACC.clv_excluded_live} live (in-game) bets are left out — there's no pregame line to beat.` : ''}
     ${ud ? `Underdog: ${ud.open_legs_tracked} open legs are being tracked toward kickoff (${ud.so_far_beating} moving your way so far).` : ''}${ci}`;
@@ -1456,6 +1471,26 @@ function renderAccounts(d) {
 }
 
 const PAGE_API_VERSION = 10;
+
+const TABLE_ROWS = 50;
+function fitTables() {
+  for (const t of document.querySelectorAll('.table-wrap table')) {
+    if (t.dataset.fit) continue;
+    t.dataset.fit = '1';
+    const heads = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    const rows = [...t.querySelectorAll('tbody tr')];
+    for (const tr of rows) [...tr.children].forEach((td, i) => { if (heads[i] != null) td.dataset.label = heads[i]; });
+    if (rows.length > TABLE_ROWS + 10) {
+      rows.slice(TABLE_ROWS).forEach(tr => { tr.hidden = true; });
+      const b = document.createElement('button');
+      b.className = 'more-btn';
+      b.textContent = `Show all ${rows.length} rows`;
+      b.onclick = () => { rows.forEach(tr => { tr.hidden = false; }); b.remove(); };
+      t.after(b);
+    }
+  }
+}
+new MutationObserver(fitTables).observe(document.body, {childList: true, subtree: true});
 
 async function refreshAccounts() {
   try {

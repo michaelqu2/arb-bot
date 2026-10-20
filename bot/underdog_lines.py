@@ -137,6 +137,12 @@ def leg_close(leg: dict, snaps: list[dict], created_ts: float) -> dict:
             return {**out, "ud_status": "line_missing"}
         move = close["stat_value"] - leg["line"]
         out.update({"ud_status": "line_moved", "line_move": move if leg.get("choice") == "higher" else -move})
+        # Your side's devigged price at the NEW number (bot/line_shift.py
+        # estimates the price at yours from it).
+        d_side, d_other = close.get(side), close.get(other)
+        if d_side:
+            ov = (1 / d_side + 1 / d_other) if d_other else ud.UD_OVERROUND
+            out["p_close_at_line"] = (1 / d_side) / ov
         return out
     dec_side, dec_other, dec_pick = close.get(side), close.get(other), leg.get("decimal_price")
     if not dec_side or not dec_pick:

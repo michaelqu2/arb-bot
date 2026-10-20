@@ -429,6 +429,23 @@ def _prod(xs):
     return out
 
 
+def moved_line_estimate(leg: dict) -> tuple[float, dict] | None:
+    """A leg whose kickoff line is at a DIFFERENT number than the pick: the
+    estimated no-vig kickoff chance at YOUR number (bot/line_shift.py) from
+    the kickoff price at the new number - Pinnacle's if it has one, else
+    Underdog's own board. Returns (prob, how) or None."""
+    from . import line_shift
+    for book, p, line in (("Pinnacle", leg.get("p_pinnacle_at_line"), leg.get("pin_line")),
+                          ("Underdog", leg.get("p_close_at_line"), leg.get("close_line"))):
+        if p is None or line is None:
+            continue
+        q = line_shift.prob_at_line(p, line, leg.get("line"), leg.get("choice"), leg.get("stat"))
+        if q is not None:
+            kind, _ = line_shift.model_for(leg.get("stat"), max(line, leg.get("line") or 0))
+            return q, {"book": book, "line": line, "p_at_line": p, "model": kind}
+    return None
+
+
 def pikkit_rows(rows: list[dict]) -> list[dict]:
     """One CLV row per bet - Kalshi/Polymarket bets and Underdog slips alike -
     with both methods. Expected profit = what the bet was worth at the
@@ -452,7 +469,11 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                     continue
                 stake, o = r["cost"] / n, leg["payout_odds"]
                 your = 1 / o
-                kick_nv = leg.get("p_close_best")
+                kick_nv, est = leg.get("p_close_best"), None
+                if kick_nv is None:
+                    est = moved_line_estimate(leg)
+                    if est:
+                        kick_nv = est[0]
                 if kick_nv is None:
                     # Underdog moved the line number itself: no price at your
                     # number, so no CLV %, only the beat/not verdict.
@@ -469,7 +490,9 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                             "your_prob": {"novig": your, "book": your},
                             "kick_prob": {"novig": kick_nv, "book": kick_bk},
                             "clv": {"novig": pct(kick_nv), "book": pct(kick_bk)},
-                            "beat": {"novig": leg["beat"], "book": leg["beat"] if kick_bk is None else kick_bk > your},
+                            "beat": {"novig": leg["beat"] if est is None else kick_nv > your,
+                                     "book": leg["beat"] if kick_bk is None else kick_bk > your},
+                            "estimated": None if est is None else est[1],
                             "ev": {"novig": ev(kick_nv), "book": ev(kick_bk)},
                             "source": leg.get("beat_basis"),
                             "line_move": leg.get("pin_line_diff") if leg.get("beat_basis") == "pinnacle_line" else leg.get("line_move"),
