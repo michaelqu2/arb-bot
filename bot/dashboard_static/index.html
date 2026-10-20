@@ -135,6 +135,43 @@
   .cal-legend { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11px; color: var(--muted); }
   .cal-legend .cal-cell { width: 14px; height: 14px; border-radius: 3px; }
 
+  /* Account calendar (Michael 2026-10-20): pick any days by dragging. */
+  .acal-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .acal-nav { display: flex; align-items: center; gap: 6px; }
+  .acal-nav b { min-width: 150px; text-align: center; font-size: 13px; }
+  .acal-nav button, .acal-quick button { padding: 4px 10px; font-size: 12px; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); box-shadow: none; }
+  .acal-nav button:hover, .acal-quick button:hover { border-color: var(--accent); }
+  .acal-quick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
+  .acal-months { display: grid; grid-template-columns: repeat(var(--acal-n, 2), minmax(0, 1fr)); gap: 22px; user-select: none; }
+  .acal-mhead { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; flex-wrap: wrap; }
+  .acal-mhead span { font-weight: 400; color: var(--muted); font-size: 11.5px; }
+  .acal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(0, 1.15fr); gap: 3px; }
+  .acal-wd { font-size: 10px; color: var(--muted-2); text-align: center; padding-bottom: 2px; }
+  .acal-day, .acal-wk { height: 46px; border-radius: 7px; padding: 4px 5px; display: flex; flex-direction: column;
+    justify-content: space-between; border: 1px solid var(--border); background: #171a22; overflow: hidden; }
+  .acal-day { cursor: pointer; touch-action: none; }
+  .acal-day .d { font-size: 10px; color: var(--muted); }
+  .acal-day .v, .acal-wk .v { font-size: 11px; font-weight: 700; text-align: right; white-space: nowrap; }
+  .acal-day.nodata { opacity: 0.45; }
+  .acal-day.future { opacity: 0.2; cursor: default; }
+  .acal-day.blank { visibility: hidden; }
+  .acal-day.today { box-shadow: inset 0 0 0 1px var(--gold); }
+  .acal-day.sel { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .acal-day.sel .d { color: var(--text); font-weight: 700; }
+  .acal-wk { background: transparent; border-style: dashed; }
+  .acal-wk .d { font-size: 9px; color: var(--muted-2); }
+  .acal-sel { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 12.5px;
+    display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; }
+  .acal-sel.on { border-color: var(--accent); background: var(--accent-dim); }
+  .acal-sel button { padding: 4px 10px; font-size: 12px; }
+  .acal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+  .acal-weekdays > div { border: 1px solid var(--border); border-radius: 8px; padding: 6px 7px; font-size: 11px; cursor: pointer; }
+  .acal-weekdays > div:hover { border-color: var(--accent); }
+  .acal-weekdays b { display: block; font-size: 12.5px; }
+  @media (max-width: 760px) { .acal-day, .acal-wk { height: 40px; padding: 3px; } .acal-day .v, .acal-wk .v { font-size: 9.5px; }
+    .acal-weekdays { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
   /* Tabs + filters (added 2026-10-13 with the all-accounts tracker) */
   .tabs { display: flex; gap: 6px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
   .tab { background: none; box-shadow: none; color: var(--muted); border-radius: 8px 8px 0 0; padding: 10px 16px;
@@ -225,7 +262,14 @@
       <option value="">All</option><option value="kalshi">Kalshi</option>
       <option value="polymarket_us">Polymarket US</option><option value="underdog">Underdog</option></select></label>
     <label>Sport <select id="fSport"><option value="">All</option></select></label>
+    <span id="selChip"></span>
     <span class="sub" id="syncInfo"></span>
+  </div>
+
+  <div class="panel section" id="accCalPanel">
+    <h2 style="margin-bottom:4px">📅 Calendar</h2>
+    <div class="sub" style="margin-bottom:10px">Drag across days to see just those days · Ctrl/⌘-click adds or removes one day · Shift-click extends</div>
+    <div id="accCalendar"></div>
   </div>
 
   <div class="panel section" id="clvFocus">
@@ -242,10 +286,10 @@
         <button data-r="pinnacle">Pinnacle</button><button data-r="kalshi">Kalshi</button>
         <button data-r="polymarket_us">Polymarket</button><button data-r="underdog">Underdog</button>
       </div></div>
-    <div class="seg" id="clvPeriod" style="margin:6px 0 14px">
+    <div style="margin:6px 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div class="seg" id="clvPeriod">
       <button data-p="1">Day</button><button data-p="7">Week</button><button data-p="30">Month</button>
       <button data-p="365">Year</button><button data-p="0" class="on">All time</button>
-    </div>
+    </div><span id="clvSelNote" class="sub"></span></div>
     <div style="margin:-6px 0 14px"><span class="sub">Bets:</span>
       <div class="seg" id="pkCat" style="display:inline-flex;margin-left:6px;flex-wrap:wrap">
         <button data-c="all" class="on">All bets</button>
@@ -297,7 +341,7 @@
 
   <div class="section"><div class="hero-grid" id="accHero"></div></div>
 
-  <div class="section two-col">
+  <div class="section">
     <div class="panel">
       <h2>💰 Bankroll — actual vs. kickoff-line value</h2>
       <div id="accChart"></div>
@@ -307,16 +351,6 @@
       </div>
       <div class="note">The gold line values every bet at the kickoff line (the last price before the game, after fees) instead of its result.
         Over time, real skill shows up in the gold line; the gap between the two lines is luck.</div>
-    </div>
-    <div class="panel">
-      <h2>📅 Calendar</h2>
-      <div id="accCalendar"></div>
-      <div class="cal-legend">
-        <span class="cal-cell cal-neg"></span><span>loss day</span>
-        <span class="cal-cell cal-flat"></span><span>flat</span>
-        <span class="cal-cell cal-pos"></span><span>profit day</span>
-        <span class="cal-cell cal-nodata"></span><span>no bets</span>
-      </div>
     </div>
   </div>
 
@@ -889,8 +923,9 @@ function accQuery() {
   const p = new URLSearchParams();
   for (const [k, id] of [['days', 'fDays'], ['origin', 'fOrigin'], ['venue', 'fVenue'], ['sport', 'fSport']]) {
     const v = document.getElementById(id).value;
-    if (v) p.set(k, v);
+    if (v && !(k === 'days' && SEL.dates.size)) p.set(k, v);
   }
+  if (SEL.dates.size) p.set('dates', [...SEL.dates].sort().join(','));
   return p.toString();
 }
 
@@ -969,42 +1004,203 @@ function accChart(series) {
   </svg>`;
 }
 
-function accCalendar(series) {
-  // Same Pikkit-style month grid as the +EV tab, fed account-wide days;
-  // the last 4 months, each with its own monthly total.
+// Calendar (Michael 2026-10-20: "track each day individually ... drag the
+// days i want to see"). Drag to pick a range, Ctrl/Cmd-click toggles one
+// day, Shift-click extends from the last day picked; the pick is sent to the
+// server (?dates=) so every number on the page covers exactly those days.
+const SEL = {dates: new Set(), anchor: null, drag: null, timer: null};
+const CAL = {end: null, metric: 'pnl'};
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fromYmd = s => new Date(s + 'T12:00:00');
+const todayYmd = () => ymd(new Date());
+function daysBetween(a, b) {
+  if (a > b) [a, b] = [b, a];
+  const out = [];
+  for (let d = fromYmd(a); ymd(d) <= b; d.setDate(d.getDate() + 1)) out.push(ymd(d));
+  return out;
+}
+const shortDay = s => fromYmd(s).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+function compactMoney(v) {
+  const a = Math.abs(v), sign = v > 0.004 ? '+' : v < -0.004 ? '−' : '';
+  return sign + '$' + (a >= 1000 ? (a / 1000).toFixed(1) + 'k' : a >= 100 ? a.toFixed(0) : a.toFixed(a >= 10 ? 0 : 2));
+}
+const CAL_METRICS = {
+  pnl: {name: 'Profit', val: d => d.pnl, fmt: compactMoney},
+  kick: {name: 'At kickoff line', val: d => d.clv_implied, fmt: compactMoney},
+  bets: {name: 'Bets', val: d => d.bets, fmt: v => String(v)},
+};
+function calByDate() {
+  const m = {};
+  for (const d of (ACC && (ACC.daily_all || ACC.daily)) || []) m[d.date] = d;
+  return m;
+}
+function calTint(v, max) {
+  if (!v) return '';
+  const a = (0.18 + 0.6 * Math.min(1, Math.abs(v) / max)).toFixed(2);
+  if (CAL.metric === 'bets') return `background:rgba(91,157,255,${a})`;
+  return `background:${v > 0 ? `rgba(52,211,153,${a})` : `rgba(245,101,122,${a})`}`;
+}
+
+function accCalendar() {
   const el = document.getElementById('accCalendar');
-  if (!series.length) { el.innerHTML = '<div class="empty">No finished bets yet.</div>'; return; }
-  const byDate = {};
-  let maxAbs = 1;
-  for (const d of series) { byDate[d.date] = d; maxAbs = Math.max(maxAbs, Math.abs(d.pnl)); }
-  const first = new Date(series[0].date + 'T00:00:00'), now = new Date();
-  const start = new Date(Math.max(first, new Date(now.getFullYear(), now.getMonth() - 3, 1)));
+  const by = calByDate(), dates = Object.keys(by).sort();
+  if (!dates.length) { el.innerHTML = '<div class="empty">No finished bets yet.</div>'; return; }
+  const met = CAL_METRICS[CAL.metric];
+  const nMonths = window.innerWidth < 760 ? 1 : window.innerWidth < 1250 ? 2 : 3;
+  const now = new Date();
+  if (!CAL.end) CAL.end = new Date(now.getFullYear(), now.getMonth(), 1);
+  const max = Math.max(1, ...dates.map(k => Math.abs(met.val(by[k]) || 0)));
   const months = [];
-  for (let c = new Date(start.getFullYear(), start.getMonth(), 1); c <= now; c = new Date(c.getFullYear(), c.getMonth() + 1, 1)) months.push(c);
-  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  el.innerHTML = '<div class="calendar-months">' + months.map(m => {
-    const yr = m.getFullYear(), mo = m.getMonth();
-    let cells = '', monthPnl = 0;
-    for (let i = 0; i < new Date(yr, mo, 1).getDay(); i++) cells += '<div class="cal-cell empty-cell"></div>';
-    for (let day = 1; day <= new Date(yr, mo + 1, 0).getDate(); day++) {
-      const ds = `${yr}-${String(mo + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const d = byDate[ds];
-      if (d) {
-        monthPnl += d.pnl;
-        const op = (0.35 + Math.min(1, Math.abs(d.pnl) / maxAbs) * 0.65).toFixed(2);
-        const kind = d.pnl > 0.004 ? 'cal-pos' : d.pnl < -0.004 ? 'cal-neg' : 'cal-flat';
-        const tip = `${ds}\n${money(d.pnl, true)} (${d.bets} bets, ${d.wins}-${d.losses})\nat closing prices: ${money(d.clv_implied, true)}`;
-        cells += `<div class="cal-cell ${kind} click" data-day="${ds}" style="opacity:${op}" title="${esc(tip + '\nclick for the bets')}">${day}</div>`;
-      } else {
-        cells += `<div class="cal-cell cal-nodata">${day}</div>`;
+  for (let i = nMonths - 1; i >= 0; i--) months.push(new Date(CAL.end.getFullYear(), CAL.end.getMonth() - i, 1));
+  const today = todayYmd();
+  const label = months.length > 1 ? `${MONTHS[months[0].getMonth()].slice(0, 3)} – ${MONTHS[CAL.end.getMonth()].slice(0, 3)} ${CAL.end.getFullYear()}`
+    : `${MONTHS[CAL.end.getMonth()]} ${CAL.end.getFullYear()}`;
+  const monthHtml = m => {
+    const yr = m.getFullYear(), mo = m.getMonth(), last = new Date(yr, mo + 1, 0).getDate();
+    let html = ['S', 'M', 'T', 'W', 'T', 'F', 'S', 'Week'].map(w => `<div class="acal-wd">${w}</div>`).join('');
+    let tot = 0, up = 0, down = 0, nb = 0, week = 0, weekHas = false;
+    const lead = new Date(yr, mo, 1).getDay();
+    for (let i = 0; i < lead; i++) html += '<div class="acal-day blank"></div>';
+    for (let day = 1; day <= last; day++) {
+      const k = `${yr}-${String(mo + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`, d = by[k];
+      const v = d ? met.val(d) || 0 : 0;
+      if (d) { tot += v; week += v; weekHas = true; nb += d.bets; if (d.pnl > 0.004) up++; else if (d.pnl < -0.004) down++; }
+      const tip = d ? `${shortDay(k)}: ${money(d.pnl, true)} on ${d.bets} bets (${d.wins}-${d.losses}) · at kickoff line ${money(d.clv_implied, true)}` : `${shortDay(k)}: no bets settled`;
+      html += `<div class="acal-day${d ? '' : ' nodata'}${k > today ? ' future' : ''}${k === today ? ' today' : ''}${SEL.dates.has(k) ? ' sel' : ''}"
+        data-date="${k}" style="${d ? calTint(v, max) : ''}" title="${esc(tip)}"><span class="d">${day}</span><span class="v">${d ? met.fmt(v) : ''}</span></div>`;
+      const dow = (lead + day - 1) % 7;
+      if (dow === 6 || day === last) {
+        for (let i = dow + 1; i < 7; i++) html += '<div class="acal-day blank"></div>';
+        html += `<div class="acal-wk"><span class="d">week</span><span class="v ${CAL.metric === 'bets' ? '' : cls(week)}">${weekHas ? met.fmt(week) : ''}</span></div>`;
+        week = 0; weekHas = false;
       }
     }
-    return `<div class="cal-month"><div class="cal-month-label">${monthNames[mo]} ${yr}
-        <span class="${cls(monthPnl)}" style="margin-left:6px">${money(monthPnl, true)}</span></div>
-      <div class="cal-weekday-header">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
-      <div class="cal-grid">${cells}</div></div>`;
-  }).join('') + '</div>';
+    return `<div><div class="acal-mhead">${MONTHS[mo]} ${yr}
+        <span><b class="${CAL.metric === 'bets' ? '' : cls(tot)}">${met.fmt(tot)}</b> · ${nb} bets · ${up} up / ${down} down days</span></div>
+      <div class="acal-grid">${html}</div></div>`;
+  };
+  // Weekday pattern over every day with bets (other filters still apply).
+  const wd = Array.from({length: 7}, () => ({n: 0, pnl: 0, up: 0, dates: []}));
+  for (const k of dates) { const w = wd[fromYmd(k).getDay()], d = by[k]; w.n++; w.pnl += d.pnl; w.up += d.pnl > 0.004; w.dates.push(k); }
+  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  el.innerHTML = `<div class="acal-top">
+      <div class="acal-nav"><button data-nav="-1" title="Earlier">‹</button><b>${label}</b><button data-nav="1" title="Later">›</button><button data-nav="0">This month</button></div>
+      <div class="seg" id="acalMetric">${Object.entries(CAL_METRICS).map(([k, m]) => `<button data-metric="${k}" class="${k === CAL.metric ? 'on' : ''}">${m.name}</button>`).join('')}</div>
+    </div>
+    <div class="acal-quick">Quick pick:
+      ${[['today', 'Today'], ['yesterday', 'Yesterday'], ['3', 'Last 3 days'], ['7', 'Last 7 days'], ['week', 'This week'],
+         ['month', 'This month'], ['lastmonth', 'Last month'], ['clear', 'Everything']].map(([k, n]) => `<button data-quick="${k}">${n}</button>`).join('')}</div>
+    <div class="acal-months" style="--acal-n:${nMonths}">${months.map(monthHtml).join('')}</div>
+    <div class="acal-sel" id="acalSel"></div>
+    <div class="sub" style="margin-top:12px">By weekday (all days with settled bets) — click one to pick every such day:</div>
+    <div class="acal-weekdays">${wd.map((w, i) => `<div data-wd="${i}" title="${w.n} days, ${w.up} up">${WD[i]}
+      <b class="${cls(w.pnl)}">${w.n ? money(w.pnl, true) : '—'}</b><span class="muted">${w.n ? `${w.n} days · ${money(w.pnl / w.n, true)}/day` : 'no days'}</span></div>`).join('')}</div>`;
+  calSelBar();
 }
+
+function calSelBar() {
+  const el = document.getElementById('acalSel');
+  if (!el) return;
+  const by = calByDate(), sel = [...SEL.dates].sort();
+  document.getElementById('selChip').innerHTML = sel.length
+    ? `<span class="pill" style="border-color:var(--accent);color:var(--text)">📅 ${sel.length === 1 ? shortDay(sel[0]) : `${sel.length} days picked`} <a href="#" data-quick="clear">✕</a></span>` : '';
+  if (!sel.length) {
+    el.className = 'acal-sel';
+    el.innerHTML = '<span class="muted">Showing every day. Drag across the calendar to pick days — the whole page (CLV, categories, breakdowns, bets) then covers only those days.</span>';
+    return;
+  }
+  const ds = sel.map(k => by[k]).filter(Boolean);
+  const sum = f => ds.reduce((a, d) => a + (f(d) || 0), 0);
+  const contiguous = sel.length > 1 && daysBetween(sel[0], sel[sel.length - 1]).length === sel.length;
+  const what = sel.length === 1 ? fromYmd(sel[0]).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'})
+    : contiguous ? `${shortDay(sel[0])} – ${shortDay(sel[sel.length - 1])}`
+    : sel.slice(0, 5).map(shortDay).join(', ') + (sel.length > 5 ? ` +${sel.length - 5} more` : '');
+  const pnl = sum(d => d.pnl), kick = sum(d => d.clv_implied);
+  el.className = 'acal-sel on';
+  el.innerHTML = `<b>${esc(what)}</b>
+    <span>${sel.length} day${sel.length > 1 ? 's' : ''} · ${ds.length} with bets</span>
+    <span>${sum(d => d.bets)} bets (${sum(d => d.wins)}-${sum(d => d.losses)})</span>
+    <span>Profit <b class="${cls(pnl)}">${money(pnl, true)}</b></span>
+    <span>At kickoff line <b class="${cls(kick)}">${money(kick, true)}</b></span>
+    <span class="muted">${SEL.timer ? 'updating the page…' : 'whole page = these days'}</span>
+    <span style="margin-left:auto;display:flex;gap:6px"><button data-selbets="1">Show these bets</button><button data-quick="clear">Clear</button></span>`;
+}
+
+function calPaint() {
+  for (const c of document.querySelectorAll('.acal-day[data-date]')) c.classList.toggle('sel', SEL.dates.has(c.dataset.date));
+  calSelBar();
+}
+function calApply() {
+  clearTimeout(SEL.timer);
+  SEL.timer = setTimeout(async () => { await refreshAccounts(); SEL.timer = null; calSelBar(); }, 200);
+  calPaint();
+}
+function calPick(list, moveView = true) {
+  const today = todayYmd();
+  SEL.dates = new Set(list.filter(k => k <= today));
+  SEL.anchor = list.length ? list[list.length - 1] : null;
+  if (moveView && list.length) { const e = fromYmd([...list].sort().pop()); CAL.end = new Date(e.getFullYear(), e.getMonth(), 1); accCalendar(); }
+  calApply();
+}
+function quickPick(k) {
+  const t = new Date(), T = todayYmd(), back = n => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+  if (k === 'clear') return calPick([], false);
+  if (k === 'today') return calPick([T]);
+  if (k === 'yesterday') return calPick([back(1)]);
+  if (k === '3' || k === '7') return calPick(daysBetween(back(+k - 1), T));
+  if (k === 'week') return calPick(daysBetween(back(t.getDay()), T));
+  if (k === 'month') return calPick(daysBetween(ymd(new Date(t.getFullYear(), t.getMonth(), 1)), T));
+  if (k === 'lastmonth') return calPick(daysBetween(ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))));
+}
+
+document.addEventListener('pointerdown', e => {
+  const c = e.target.closest('.acal-day[data-date]:not(.future)');
+  if (!c) return;
+  e.preventDefault();
+  const k = c.dataset.date;
+  if (e.ctrlKey || e.metaKey) {
+    SEL.dates.has(k) ? SEL.dates.delete(k) : SEL.dates.add(k);
+    SEL.anchor = k; calApply(); return;
+  }
+  if (e.shiftKey && SEL.anchor) { calPick(daysBetween(SEL.anchor, k), false); return; }
+  SEL.drag = {start: k, last: k, was: SEL.dates.size === 1 && SEL.dates.has(k)};
+  SEL.dates = new Set([k]); SEL.anchor = k; calPaint();
+});
+document.addEventListener('pointermove', e => {
+  if (!SEL.drag) return;
+  const c = document.elementFromPoint(e.clientX, e.clientY);
+  const d = c && c.closest('.acal-day[data-date]:not(.future)');
+  if (!d || d.dataset.date === SEL.drag.last) return;
+  SEL.drag.last = d.dataset.date;
+  SEL.dates = new Set(daysBetween(SEL.drag.start, d.dataset.date)); calPaint();
+});
+document.addEventListener('pointerup', () => {
+  if (!SEL.drag) return;
+  const dr = SEL.drag; SEL.drag = null;
+  if (dr.was && dr.last === dr.start) SEL.dates.clear();      // clicking the only picked day un-picks it
+  calApply();
+});
+document.addEventListener('click', e => {
+  const q = e.target.closest('[data-quick]');
+  if (q) { e.preventDefault(); quickPick(q.dataset.quick); return; }
+  const n = e.target.closest('#accCalendar [data-nav]');
+  if (n) {
+    const now = new Date();
+    CAL.end = +n.dataset.nav === 0 ? new Date(now.getFullYear(), now.getMonth(), 1)
+      : new Date(CAL.end.getFullYear(), CAL.end.getMonth() + +n.dataset.nav, 1);
+    accCalendar(); return;
+  }
+  const m = e.target.closest('#acalMetric [data-metric]');
+  if (m) { CAL.metric = m.dataset.metric; accCalendar(); return; }
+  const w = e.target.closest('.acal-weekdays [data-wd]');
+  if (w) { const by = calByDate(); calPick(Object.keys(by).filter(k => fromYmd(k).getDay() === +w.dataset.wd), false); return; }
+  if (e.target.closest('[data-selbets]')) {
+    showBetList(`Bets on the ${SEL.dates.size} picked day${SEL.dates.size > 1 ? 's' : ''}`, ACC.bets);
+  }
+});
+let calResizeW = window.innerWidth;
+window.addEventListener('resize', () => { if (Math.abs(window.innerWidth - calResizeW) > 60 && ACC) { calResizeW = window.innerWidth; accCalendar(); } });
 
 function accSummaryCard(title, g, field) {
   if (!g || !g.bets) return `<div class="card"><h3>${esc(title)}</h3><div class="empty">No finished bets</div></div>`;
@@ -1190,7 +1386,7 @@ const clvPct = x => x == null ? '—' : `<span class="${cls(x)}">${x > 0 ? '+' :
 
 function pkSelected() {
   const rows = (ACC && ACC.pikkit_clv) || [];
-  if (!PK.days) return rows;
+  if (!PK.days || SEL.dates.size) return rows;     // calendar pick: the server already cut to those days
   const cut = Date.now() / 1000 - PK.days * 86400;
   return rows.filter(r => r.placed_ts >= cut);
 }
@@ -1291,13 +1487,14 @@ function renderPikkit() {
   if (!ACC) return;
   const m = PK.method, period = pkSelected(), all = catFilter(period), rows = pkView(all), st = pkStats(rows), $ = id => document.getElementById(id);
   pkCatCards(pkView(period));
+  $('clvSelNote').innerHTML = SEL.dates.size ? `📅 Showing the ${SEL.dates.size === 1 ? 'day' : SEL.dates.size + ' days'} picked on the calendar` : '';
   for (const b of document.querySelectorAll('#pkCat button')) b.classList.toggle('on', b.dataset.c === PK.cat);
   $('pkCatChip').innerHTML = PK.cat.startsWith('grp:') ? `<span class="muted">showing ${esc(catName(PK.cat.slice(4)))}</span> <a href="#" data-c="all" class="cat-clear">clear</a>` : '';
   for (const b of document.querySelectorAll('#clvRef button')) b.classList.toggle('on', b.dataset.r === PK.ref);
   $('clvRefWrap').hidden = m !== 'novig';
   pkMatrix(all);
   for (const b of document.querySelectorAll('#clvMethod button')) b.classList.toggle('on', b.dataset.m === m);
-  for (const b of document.querySelectorAll('#clvPeriod button')) b.classList.toggle('on', +b.dataset.p === PK.days);
+  for (const b of document.querySelectorAll('#clvPeriod button')) b.classList.toggle('on', !SEL.dates.size && +b.dataset.p === PK.days);
   for (const b of document.querySelectorAll('#pkGroupBy button')) b.classList.toggle('on', b.dataset.g === PK.groupBy);
   $('pkHero').innerHTML =
     heroCard('Bets beating CLV', st.beatRate == null ? '—' : pctPlain(st.beatRate, 1), st.beatRate == null ? 'muted' : st.beatRate >= 0.6 ? 'pos' : st.beatRate >= 0.5 ? '' : 'neg', `${st.beat} of ${st.n} bets`) +
@@ -1347,7 +1544,10 @@ document.addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.r) PK.ref = b.dataset.r;
   if (b.dataset.m) PK.method = b.dataset.m;
-  if (b.dataset.p !== undefined) PK.days = +b.dataset.p;
+  if (b.dataset.p !== undefined) {
+    PK.days = +b.dataset.p;
+    if (SEL.dates.size) { SEL.dates.clear(); refreshAccounts(); return; }
+  }
   if (b.dataset.g) PK.groupBy = b.dataset.g;
   renderPikkit();
 });
@@ -1379,7 +1579,7 @@ function renderAccounts(d) {
     heroCard('Max drawdown', money(d.max_drawdown, true), cls(d.max_drawdown), `streak now: ${esc(st.current || '—')}`);
 
   accChart(days);
-  accCalendar(days);
+  accCalendar();
 
   const byVenue = Object.fromEntries(d.by_venue.map(g => [g.group, g]));
   const byOrigin = Object.fromEntries(d.by_origin.map(g => [g.group, g]));
@@ -1470,7 +1670,7 @@ function renderAccounts(d) {
       one of your two $150 deposits on Jul 5 / Jul 7), so it's a one-off cash item Polymarket's activity feed doesn't show, not a trade.</div>` : '');
 }
 
-const PAGE_API_VERSION = 10;
+const PAGE_API_VERSION = 11;
 
 const TABLE_ROWS = 50;
 function fitTables() {
@@ -1532,7 +1732,8 @@ function showTab(t) {
   history.replaceState(null, '', t === 'all' ? location.pathname : '#' + t);
   (t === 'ev' ? refresh : refreshAccounts)();
 }
-for (const id of ['fDays', 'fOrigin', 'fVenue', 'fSport']) document.getElementById(id).addEventListener('change', refreshAccounts);
+for (const id of ['fOrigin', 'fVenue', 'fSport']) document.getElementById(id).addEventListener('change', refreshAccounts);
+document.getElementById('fDays').addEventListener('change', () => { SEL.dates.clear(); refreshAccounts(); });
 
 
 // --- Click-through (Pikkit-style) --------------------------------------------

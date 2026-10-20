@@ -239,6 +239,15 @@ def test_filter_rows():
     assert a.filter_rows(rows, days=1) == []  # both closed long ago
 
 
+def test_filter_rows_by_picked_calendar_days():
+    day1, day2 = 1_790_000_000.0, 1_790_000_000.0 + 86400
+    rows = [_done(1, ts=day1), _done(2, ts=day2), dict(_done(3, ts=day2), status="open", close_ts=None, first_ts=day1)]
+    picked = {a._local_day(day1)}
+    out = a.filter_rows(rows, dates=picked)
+    assert [r["pnl"] for r in out] == [1, 3]       # settled that day, or open and placed that day
+    assert a.filter_rows(rows, dates=None) == rows
+
+
 def test_reconcile_polymarket():
     rows = [dict(_done(5, cost=10, venue="polymarket_us"), proceeds=0.0, payout=15.0, fees=0.0)]
     cash = [{"venue": "polymarket_us", "kind": "deposit", "amount": 100, "status": "completed"},

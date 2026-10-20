@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 10
+API_VERSION = 11
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -655,7 +655,10 @@ def reconcile_polymarket(rows: list[dict], cash: list[dict], reported: float | N
 
 
 def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = None,
-                venue: str | None = None, sport: str | None = None) -> list[dict]:
+                venue: str | None = None, sport: str | None = None,
+                dates: set[str] | None = None) -> list[dict]:
+    """dates = local days picked on the calendar (Michael 2026-10-20): a bet
+    belongs to the day it settled (the calendar's day), or was placed if open."""
     cutoff = time.time() - days * 86400 if days else None
     out = []
     for r in rows:
@@ -666,6 +669,8 @@ def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = 
         if sport and r["sport"].lower() != sport.lower():
             continue
         if cutoff and (r["close_ts"] or r["first_ts"]) < cutoff:
+            continue
+        if dates and _local_day(r["close_ts"] or r["first_ts"]) not in dates:
             continue
         out.append(r)
     return out
@@ -707,11 +712,12 @@ def bet_detail(venue: str, market: str) -> dict | None:
 
 
 def api_data(days: int | None = None, origin: str | None = None,
-             venue: str | None = None, sport: str | None = None) -> dict:
+             venue: str | None = None, sport: str | None = None,
+             dates: set[str] | None = None) -> dict:
     """Everything the dashboard's accounts page and the CLI report show."""
     from . import account_clv as clv, arb_sync, underdog_clv, underdog_sync as ud
     all_rows = all_ledger_rows()
-    rows = filter_rows(all_rows, days, origin, venue, sport)
+    rows = filter_rows(all_rows, days, origin, venue, sport, dates)
     ud_rows = [r for r in rows if r["venue"] == ud.UNDERDOG]
     ud_ev = [r for r in ud_rows if r.get("close_ev") is not None]
     with_clv = [r for r in rows if r.get("clv_pts") is not None]
@@ -732,7 +738,8 @@ def api_data(days: int | None = None, origin: str | None = None,
         # Bumped whenever the page needs new fields; the page checks it so an
         # already-running dashboard on old code says "restart" instead of breaking.
         "api_version": API_VERSION,
-        "filters": {"days": days, "origin": origin, "venue": venue, "sport": sport},
+        "filters": {"days": days, "origin": origin, "venue": venue, "sport": sport,
+                    "dates": sorted(dates) if dates else None},
         "sync": state,
         "summary": summarize(rows),
         "by_venue": group_by(rows, lambda r: r["venue"]),
@@ -741,6 +748,9 @@ def api_data(days: int | None = None, origin: str | None = None,
         "by_type": group_by(rows, lambda r: r["type"]),
         "price_buckets": price_buckets(rows),
         "daily": day_rows,
+        # every day (other filters still apply) - the calendar always shows the
+        # whole history so more days can be picked after a pick is applied
+        "daily_all": daily(filter_rows(all_rows, None, origin, venue, sport)),
         "streaks": streaks(rows),
         "max_drawdown": max_drawdown(day_rows),
         "best_day": max(day_rows, key=lambda d: d["pnl"], default=None),

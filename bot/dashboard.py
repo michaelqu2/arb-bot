@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import logging
 import threading
 import time
@@ -80,8 +81,10 @@ def _line_snapshot_loop() -> None:
 def _account_filters(query: str) -> dict:
     q = {k: v[0] for k, v in parse_qs(query).items() if v and v[0]}
     days = q.get("days")
+    dates = {d for d in (q.get("dates") or "").split(",") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)}
     return {"days": int(days) if days and days.isdigit() else None,
-            "origin": q.get("origin"), "venue": q.get("venue"), "sport": q.get("sport")}
+            "origin": q.get("origin"), "venue": q.get("venue"), "sport": q.get("sport"),
+            "dates": dates or None}
 
 
 class _Handler(BaseHTTPRequestHandler):

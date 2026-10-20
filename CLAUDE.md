@@ -4922,3 +4922,18 @@ early / Everything else), "Where you beat CLV most" cards (book x sport x
 type x 6h+, 8+ bets), and Best book + Underdog line columns on every bet.
 Tables wrap, show 50 rows + "Show all", and become cards below 1040px;
 checked with no sideways scroll at 390-1920px.
+
+**Calendar day picking - 2026-10-20** (Michael: "track each day individually
+... drag the days i want to see from calendar. also improve calendar"). The
+All-bets calendar is now a full-width panel at the top: 1-3 months with
+navigation, each day showing its amount (Profit / At kickoff line / Bets),
+week totals, month totals with up/down days, quick picks (today, yesterday,
+last 3/7 days, this week/month, last month) and a by-weekday strip (click a
+weekday to pick every such day). Drag picks a range, Ctrl/Cmd-click toggles
+one day, Shift-click extends. The pick goes to the server as
+`/api/accounts?dates=YYYY-MM-DD,...` (`account_sync.filter_rows(dates=)`: a
+bet's day = the day it settled, or was placed if still open - same as the
+calendar), so every number on the page covers exactly those days; the
+calendar itself reads `daily_all` (unaffected by the pick). A pick overrides
+the Period dropdown and the CLV Day/Week/Month buttons (clicking one clears
+the pick).
