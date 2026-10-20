@@ -4978,3 +4978,17 @@ selection bar, and the CLV card spells out "N bets + M Underdog legs from K
 entries". Navigation: ‹ › and ←/→ keys, a month dropdown, a strip of every
 month with its total (click to jump), Today, From/To date boxes, and
 clicking a month name or week total picks it.
+
+**Underdog CLV vs the pick's own odds - 2026-10-20** (Michael: "no way my
+clv is this bad... most of the underdog line just doesn't move"). He was
+right about the cause: an Underdog leg's "your odds" had been its share of
+the slip payout (3.5x two-pick -> needs ~53.6% a leg) while Underdog's own
+lines average ~50.0% fair at the pick, so every leg started ~3.6 pts behind
+before the line moved at all. Line movement itself was strongly his way
+(same number: 30 your way / 3 against / 15 unchanged of 48; number moved:
+46 of 51 your way). Now `pikkit_rows` compares the kickoff line with
+Underdog's own odds on the pick, margin removed (`p_pick`, else `ud_p`) -
+Pikkit's comparison; "same book" uses the raw posted odds. The payout's cost
+stays in expected profit (entry level, real multiplier) and the leg's
+`breakeven` is shown under its odds. Result: Underdog legs beat the kickoff
+line 79/104 (76%), avg +4.3 pts; expected profit unchanged (+$198).

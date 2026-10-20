@@ -503,19 +503,30 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                 if leg.get("beat") is None or not leg.get("payout_odds"):
                     continue
                 stake, o = r["cost"] / n, leg["payout_odds"]
-                your = 1 / o
+                breakeven = 1 / o
+                # CLV (2026-10-20, Michael: "no way my clv is this bad"): your
+                # odds = Underdog's OWN odds on the pick, margin removed - the
+                # same comparison Pikkit makes (your odds vs the kickoff line).
+                # The first version used the leg's share of the payout, which
+                # needs ~53.6% per leg at 3.5x vs Underdog's ~50% fair lines, so
+                # every leg started ~3.6 pts behind before the line even moved:
+                # that's the payout table's cost, not line movement. It stays
+                # in expected profit (below), which uses the real payout.
+                your = leg.get("p_pick") or leg.get("ud_p") or breakeven
+                your_bk = 1 / leg["decimal_price"] if leg.get("decimal_price") else breakeven
                 kick_nv, kick_bk, est = kicks[i]
-                pct = lambda k: None if k is None else k - your
+                pct = lambda k, y=your: None if k is None else k - y
                 ev = lambda k: None if k is None else stake * (k * o - 1)
                 mine.append({**base, "label": f'{leg["label"]} ({i + 1} of {n} · {r.get("eff_multiplier") or r.get("multiplier")}x slip)',
                             "sport": leg.get("sport") or r["sport"], "kind": "leg", "legs": 1, "stake": stake,
                             "fees": 0.0, "kickoff_ts": leg.get("scheduled_ts"), "leg_result": leg.get("result"),
                             "pnl": None if r.get("pnl") is None else r["pnl"] / n,
-                            "your_prob": {"novig": your, "book": your},
+                            "your_prob": {"novig": your, "book": your_bk},
+                            "breakeven": breakeven,
                             "kick_prob": {"novig": kick_nv, "book": kick_bk},
-                            "clv": {"novig": pct(kick_nv), "book": pct(kick_bk)},
-                            "beat": {"novig": leg["beat"] if est is None else kick_nv > your,
-                                     "book": leg["beat"] if kick_bk is None else kick_bk > your},
+                            "clv": {"novig": pct(kick_nv), "book": pct(kick_bk, your_bk)},
+                            "beat": {"novig": leg["beat"] if kick_nv is None else kick_nv > your,
+                                     "book": leg["beat"] if kick_bk is None else kick_bk > your_bk},
                             "estimated": None if est is None else est[1],
                             "ev": {"novig": ev(kick_nv), "book": ev(kick_bk)},
                             "source": leg.get("beat_basis"),

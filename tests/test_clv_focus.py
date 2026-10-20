@@ -244,3 +244,20 @@ def test_dollar_test_entries_are_left_out_of_clv():
     assert [r["market"] for r in rows] == ["R"]
     rep = u.clv_report([test, real])
     assert rep["judged"] == 1 and rep["judged_beat"] == 1
+
+
+def test_underdog_leg_clv_is_against_its_own_pick_odds_not_the_payout_share():
+    # Underdog priced the pick at 50% fair; the line closed at 53%: that's
+    # +3 pts of CLV. Against the 3.5x payout share (53.5% needed) it would
+    # have read -0.5 - the payout's cost, which belongs in expected profit.
+    o = 3.5 ** 0.5
+    mk = lambda lab: {"label": lab, "payout_odds": o, "p_close_best": 0.53, "p_pick": 0.50, "decimal_price": 1.89,
+                      "scheduled_ts": 5, "sport": "NHL", "beat": True, "beat_basis": "underdog"}
+    slip = {"venue": "underdog", "market": "S3", "label": "x", "sport": "NHL", "type": "pick'em", "origin": "manual",
+            "status": "settled", "result": "loss", "first_ts": 2.0, "pnl": -10.0, "cost": 10.0,
+            "multiplier": 3.5, "legs": [mk("A"), mk("B")]}
+    rows = c.pikkit_rows([slip])
+    assert rows[0]["clv"]["novig"] == pytest.approx(0.03) and rows[0]["beat"]["novig"] is True
+    assert rows[0]["breakeven"] == pytest.approx(1 / o)
+    # expected profit still uses the real payout: 3.5 x 0.53^2 - 1 < 0
+    assert sum(r["ev"]["novig"] for r in rows) == pytest.approx(10 * (3.5 * 0.53 * 0.53 - 1))

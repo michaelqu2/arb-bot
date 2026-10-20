@@ -1601,7 +1601,7 @@ function renderPikkit() {
     rows.map(r => `<tr class="click" data-bet-venue="${esc(r.venue)}" data-bet-market="${esc(r.market)}">
       <td>${dayStr(r.placed_ts)}</td><td>${venueName(r.venue)}<span class="sub2">${pill(r.origin)}</span></td>
       <td class="wrap">${esc(r.label)} <span class="muted">· ${esc(r.sport)}${r.kind === 'parlay' ? ` · ${r.legs}-leg slip` : ''}</span></td>
-      <td class="num">${american(r.your_prob[m])} <span class="muted">${pctPlain(r.your_prob[m], 1)}</span></td>
+      <td class="num">${american(r.your_prob[m])} <span class="muted">${pctPlain(r.your_prob[m], 1)}</span>${r.breakeven ? `<span class="sub2" title="Your share of the slip's payout: what this leg needs to hit to break even">payout needs ${pctPlain(r.breakeven, 1)}</span>` : ''}</td>
       <td class="num">${r.v.kick == null ? (r.close_line != null ? `<span class="muted">moved to ${r.close_line}</span>` : '—')
         : `${american(r.v.kick)} <span class="muted">${pctPlain(r.v.kick, 1)}</span>`}<span class="sub2">${PK.ref !== 'best' && m === 'novig' ? REF_NAMES[PK.ref]
           : r.estimated ? '' : r.source ? ({pinnacle: 'Pinnacle', pinnacle_line: 'Pinnacle', kalshi: 'Kalshi', underdog: 'UD', line: 'UD'}[r.source] || '') : venueName(r.venue)}</span>${PK.ref === 'best' || m !== 'novig' ? estTag(r) : ''}</td>
@@ -1618,7 +1618,8 @@ function renderPikkit() {
     When a book moved the line to a different number before the start, the kickoff price at the new number is converted to your number (marked "est."), using each stat's shape measured on Kalshi's ladders (several lines of the same player at once) - e.g. rushing yards are very lumpy, receptions close to a plain count; stats with no ladder use an assumed shape and say so.
     Margins are removed with the power method (it predicted settled legs slightly better than plain scaling).
     Underdog expected profit is the ENTRY's: fee × (multiplier × the legs' kickoff chances multiplied together − 1), split evenly over its legs like the P&L; a leg with no kickoff line counts at its pick price.
-    Underdog entries are split into one bet per leg: equal share of the fee, and odds = the leg's share of the payout (a 3.5x two-pick = √3.5 = 1.871 = −115 per leg, split by each leg's own odds when they differ), with bonus 2.5x entries counted as 3.5x; actual profit is the entry's real P&L split evenly.
+    Underdog legs: "your odds" are Underdog's own odds on the pick (margin removed), so CLV = how the line moved by kickoff - the same comparison Pikkit makes. Underdog's payout (3.5x for two picks needs ~53.6% a leg vs ~50% fair lines) is a separate cost; it's counted in expected profit, not CLV.
+    Underdog entries are split into one bet per leg: equal share of the fee; the leg's break-even is its share of the payout (a 3.5x two-pick = √3.5 = 1.871 = −115 per leg, split by each leg's own odds when they differ), with bonus 2.5x entries counted as 3.5x; actual profit is the entry's real P&L split evenly.
     ${ACC.clv_excluded_live ? `${ACC.clv_excluded_live} live (in-game) bets are left out — there's no pregame line to beat.` : ''}
     ${ud ? `Underdog: ${ud.open_legs_tracked} open legs are being tracked toward kickoff (${ud.so_far_beating} moving your way so far).` : ''}${ci}`;
 }
