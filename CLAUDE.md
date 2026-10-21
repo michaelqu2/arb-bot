@@ -5097,3 +5097,10 @@ different team/player/asset can never pair; "less" ladders pair YES(higher
 cap) + NO(lower cap). Watch-only unless KALSHI_COMBO_EXTRA_LIVE=1 (props:
 KALSHI_COMBO_PROPS_LIVE). Scanner now ~13,650 markets / ~151,600 pairs,
 ~126 MB, ~18% CPU, loop lag 0.6 ms median, no keepalive drops.
+Same day, follow-up - Michael: "i dont like the classy style... the
+organization is fireeeeee". Kept the layout; the default style is now
+**Clean** (zinc/white or near-black, Inter Tight bold numbers, Geist Mono
+labels, rounded shadowed cards, cobalt accent). Options -> Style adds
+**Sport** (Bebas Neue scoreboard numbers) and **Editorial** (the
+bone/serif look). Style tokens: `--display`/`--dw`; per-style overrides
+are `:root[data-style=...]` blocks; accent "default" follows the style.

@@ -5,30 +5,54 @@
 <title>Bet Tracker</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600;700;800&family=Geist+Mono:wght@400;500&family=Bebas+Neue&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
   /* Design (2026-10-21, Michael: "completely revamp the whole ui", after his
      Modulify swipe file): warm bone or ink background, Instrument Serif for
      the big numbers, Inter for text, JetBrains Mono for small labels, thin
      see-through borders, one accent. Theme / accent / density are options
      (data-theme / data-accent / data-density on <html>). */
+  /* Styles (Options -> Style): Clean (default) / Sport / Editorial.
+     Theme (auto/light/dark), accent and density apply to all three. */
   :root {
-    --bg: #ebe7df; --bg-alt: #f3f0ea; --panel: #f5f2ec; --panel-2: #efebe3; --track: #e2ddd3;
-    --border: rgba(22,20,16,.13); --text: #16140f; --muted: #67625a; --muted-2: #8b857a;
-    --green: #1d7a4b; --green-dim: #b9dcc8; --red: #c23a2c; --red-dim: #efc2bb;
-    --gold: #a3720f; --accent: #ff6b2b; --on-accent: #fff;
-    --serif: "Instrument Serif", Georgia, serif; --sans: "Inter", -apple-system, "Segoe UI", sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-    --radius: 6px; --pad: 20px; --gap: 18px; color-scheme: light;
+    --bg: #f4f4f5; --bg-alt: #fafafa; --panel: #ffffff; --panel-2: #f7f7f8; --track: #e9e9ec;
+    --border: #e4e4e7; --text: #09090b; --muted: #71717a; --muted-2: #a1a1aa;
+    --green: #16a34a; --green-dim: #dcfce7; --red: #dc2626; --red-dim: #fee2e2;
+    --gold: #ca8a04; --accent: #4262ff; --on-accent: #fff;
+    --sans: "Inter", -apple-system, "Segoe UI", sans-serif; --serif: "Instrument Serif", Georgia, serif;
+    --display: "Inter Tight", "Inter", sans-serif; --dw: 700; --track-display: -0.03em;
+    --mono: "Geist Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+    --radius: 12px; --pad: 20px; --gap: 16px; --shadow: 0 1px 2px rgba(9,9,11,.05), 0 1px 8px rgba(9,9,11,.04);
+    color-scheme: light;
   }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #09090b; --bg-alt: #0f0f12; --panel: #141417; --panel-2: #1a1a1e; --track: #26262b;
+    --border: #26262b; --text: #fafafa; --muted: #a1a1aa; --muted-2: #71717a;
+    --green: #22c55e; --green-dim: #0f2e1b; --red: #f43f5e; --red-dim: #3b0d17; --gold: #eab308;
+    --accent: #6b85ff; --shadow: none; color-scheme: dark; } }
+  :root[data-theme="dark"] {
+    --bg: #09090b; --bg-alt: #0f0f12; --panel: #141417; --panel-2: #1a1a1e; --track: #26262b;
+    --border: #26262b; --text: #fafafa; --muted: #a1a1aa; --muted-2: #71717a;
+    --green: #22c55e; --green-dim: #0f2e1b; --red: #f43f5e; --red-dim: #3b0d17; --gold: #eab308;
+    --accent: #6b85ff; --shadow: none; color-scheme: dark; }
+  /* Sport: tall condensed scoreboard numbers */
+  :root[data-style="sport"] { --display: "Bebas Neue", "Inter Tight", sans-serif; --dw: 400; --track-display: 0.01em; --radius: 10px; }
+  /* Editorial: warm bone / ink, serif numbers, hairlines (the first revamp) */
+  :root[data-style="editorial"] {
+    --bg: #ebe7df; --bg-alt: #f3f0ea; --panel: #f5f2ec; --panel-2: #efebe3; --track: #e2ddd3;
+    --border: rgba(22,20,16,.13); --text: #16140f; --muted: #67625a; --muted-2: #8b857a;
+    --green: #1d7a4b; --green-dim: #b9dcc8; --red: #c23a2c; --red-dim: #efc2bb; --gold: #a3720f; --accent: #ff6b2b;
+    --display: var(--serif); --dw: 400; --track-display: -0.02em; --mono: "JetBrains Mono", ui-monospace, monospace;
+    --radius: 6px; --shadow: none; color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root[data-style="editorial"]:not([data-theme="light"]) {
     --bg: #0c0c0b; --bg-alt: #121210; --panel: #151513; --panel-2: #1b1a17; --track: #24231f;
     --border: rgba(235,230,221,.13); --text: #ece7de; --muted: #a39d91; --muted-2: #716b61;
     --green: #45c487; --green-dim: #1d4a35; --red: #ff6f61; --red-dim: #4e211c; --gold: #e2b65c; color-scheme: dark; } }
-  :root[data-theme="dark"] {
+  :root[data-style="editorial"][data-theme="dark"] {
     --bg: #0c0c0b; --bg-alt: #121210; --panel: #151513; --panel-2: #1b1a17; --track: #24231f;
     --border: rgba(235,230,221,.13); --text: #ece7de; --muted: #a39d91; --muted-2: #716b61;
     --green: #45c487; --green-dim: #1d4a35; --red: #ff6f61; --red-dim: #4e211c; --gold: #e2b65c; color-scheme: dark; }
+  :root[data-accent="flare"] { --accent: #ff6b2b; }
   :root[data-accent="cobalt"] { --accent: #4262ff; }
   :root[data-accent="moss"] { --accent: #3e7d5b; }
   :root[data-accent="brass"] { --accent: #b39469; }
@@ -40,7 +64,7 @@
     margin: 0 auto; max-width: 1440px; padding: 28px clamp(16px, 3vw, 40px) 60px; color: var(--text);
     font-family: var(--sans); font-size: 14px; line-height: 1.45; background: var(--bg);
   }
-  h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(40px, 5vw, 60px); line-height: .95; margin: 0; letter-spacing: -0.02em; }
+  h1 { font-family: var(--display); font-weight: var(--dw); font-size: clamp(40px, 5vw, 60px); line-height: .95; margin: 0; letter-spacing: -0.02em; }
   h1 i { color: var(--accent); font-style: italic; }
   h2 {
     font-family: var(--mono); font-size: 11px; margin: 0 0 12px; color: var(--muted); font-weight: 500;
@@ -78,7 +102,7 @@
   .hero-card.click { cursor: pointer; }
   .hero-card.click:hover, .hero-card.sel { border-color: var(--accent); }
   .hero-card .hero-label { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
-  .hero-card .hero-value { font-family: var(--serif); font-size: 34px; font-weight: 400; letter-spacing: -0.01em; line-height: 1.05; }
+  .hero-card .hero-value { font-family: var(--display); font-weight: var(--dw); font-size: 34px; font-weight: 400; letter-spacing: -0.01em; line-height: 1.05; }
   .hero-card .hero-sub { font-size: 11.5px; color: var(--muted-2); margin-top: 4px; }
 
   .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
@@ -197,7 +221,7 @@
   .acal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
   .acal-weekdays > div { border: 1px solid var(--border); border-radius: 8px; padding: 6px 7px; font-size: 11px; cursor: pointer; }
   .acal-weekdays > div:hover { border-color: var(--accent); }
-  .acal-weekdays b { display: block; font-family: var(--serif); font-weight: 400; font-size: 20px; }
+  .acal-weekdays b { display: block; font-family: var(--display); font-weight: var(--dw); font-size: 20px; }
   @media (max-width: 760px) { .acal-day, .acal-wk { height: 40px; padding: 3px; } .acal-day .v, .acal-wk .v { font-size: 9.5px; }
     .acal-weekdays { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
@@ -238,11 +262,11 @@
   .modal-box { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); width: min(1000px, 100%);
                padding: 22px 24px; box-shadow: 0 20px 60px rgba(0,0,0,0.25); }
   .modal-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 16px; }
-  .modal-head h3 { font-family: var(--serif); font-weight: 400; font-size: 28px; line-height: 1.1; }
+  .modal-head h3 { font-family: var(--display); font-weight: var(--dw); font-size: 28px; line-height: 1.1; }
   .modal-close { background: transparent; color: var(--text); border: 1px solid var(--border); padding: 6px 12px; }
   .verdict { border-radius: var(--radius); padding: 16px 18px; border: 1px solid var(--border); background: var(--panel-2); }
   .verdict h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 8px; }
-  .verdict .big { font-family: var(--serif); font-size: 32px; font-weight: 400; margin: 2px 0 6px; }
+  .verdict .big { font-family: var(--display); font-weight: var(--dw); font-size: 32px; font-weight: 400; margin: 2px 0 6px; }
   .verdict .call { font-weight: 600; font-size: 13px; margin-bottom: 10px; }
   .verdict.beating { border-color: var(--green); } .verdict.beating .call { color: var(--green); }
   .verdict.losing { border-color: var(--red); } .verdict.losing .call { color: var(--red); }
@@ -283,19 +307,48 @@
   /* Overview */
   .ov { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px; align-items: end; margin-bottom: 26px; }
   .ov-label { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-  .ov-big { font-family: var(--serif); font-size: clamp(64px, 9vw, 128px); line-height: .9; letter-spacing: -0.03em; margin: 6px 0 10px; }
+  .ov-big { font-family: var(--display); font-weight: var(--dw); font-size: clamp(64px, 9vw, 128px); line-height: .9; letter-spacing: -0.03em; margin: 6px 0 10px; }
   .ov-line { color: var(--muted); font-size: 14px; max-width: 46ch; }
   .ov-line b { color: var(--text); font-weight: 600; }
   .venues { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border); }
   .venue { padding: 12px 14px 4px 0; border-right: 1px solid var(--border); margin-right: 14px; }
   .venue:last-child { border-right: 0; margin-right: 0; }
   .venue .ov-label { margin-bottom: 4px; }
-  .venue .v { font-family: var(--serif); font-size: 36px; line-height: 1; }
+  .venue .v { font-family: var(--display); font-weight: var(--dw); font-size: 36px; line-height: 1; }
   .venue .r { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); margin-top: 6px; }
   .venue .r b { color: var(--text); font-weight: 500; }
   @media (max-width: 700px) { .filters { position: static; } }
   @media (max-width: 900px) { .ov { grid-template-columns: 1fr; } .sec-desc { margin-left: 0; text-align: left; } }
   @media (max-width: 600px) { .venues { grid-template-columns: 1fr; } .venue { border-right: 0; margin-right: 0; border-bottom: 1px solid var(--border); padding-bottom: 10px; } }
+
+  /* Clean / Sport: rounded cards with a soft shadow instead of hairlines */
+  :root:not([data-style="editorial"]) .hero-grid { gap: 10px; border: 0; }
+  :root:not([data-style="editorial"]) .hero-card { background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow); }
+  :root:not([data-style="editorial"]) .panel, :root:not([data-style="editorial"]) .card { box-shadow: var(--shadow); }
+  :root:not([data-style="editorial"]) .sec-head { border-top: 0; padding-top: 0; align-items: center; }
+  :root:not([data-style="editorial"]) .sec-no { background: var(--accent); color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 11px; }
+  :root:not([data-style="editorial"]) .sec-title { font-family: var(--display); font-weight: var(--dw); font-size: 22px;
+    letter-spacing: var(--track-display); text-transform: none; }
+  :root[data-style="sport"] .sec-title { text-transform: uppercase; font-size: 28px; }
+  :root:not([data-style="editorial"]) .ov { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: var(--pad); }
+  :root:not([data-style="editorial"]) .venues { border-top: 0; gap: 10px; }
+  :root:not([data-style="editorial"]) .venue { background: var(--panel-2); border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px);
+    padding: 12px 14px; margin: 0; }
+  :root:not([data-style="editorial"]) .venue:last-child { border-right: 1px solid var(--border); }
+  :root:not([data-style="editorial"]) h1 { font-size: clamp(30px, 4vw, 42px); }
+  :root:not([data-style="editorial"]) h1 i { font-style: normal; }
+  :root:not([data-style="editorial"]) .filters { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); top: 8px; }
+  :root:not([data-style="editorial"]) .hero-card .hero-value, :root:not([data-style="editorial"]) .venue .v,
+  :root:not([data-style="editorial"]) .ov-big { letter-spacing: var(--track-display); }
+  :root:not([data-style="editorial"]) .ov-big { font-size: clamp(56px, 8vw, 104px); }
+  :root:not([data-style="editorial"]) .hero-card .hero-value { font-size: 28px; }
+  :root[data-style="sport"] .hero-card .hero-value { font-size: 38px; }
+  :root[data-style="sport"] .ov-big { font-size: clamp(72px, 11vw, 140px); }
+  :root[data-style="sport"] .venue .v { font-size: 44px; }
+  @media (max-width: 600px) { :root:not([data-style="editorial"]) .venue { margin-bottom: 0; } }
 
   /* Options menu (Morph-style "+ settings") */
   .opts { position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: min(320px, calc(100vw - 32px));
@@ -324,10 +377,13 @@
     <button class="ghost" id="resolveBtn" onclick="resolveNow()" hidden>Resolve pending fills</button>
     <button class="ghost" id="optsBtn" aria-expanded="false" aria-controls="opts">+ Options</button>
     <div class="opts" id="opts" hidden>
+      <h4>Style</h4>
+      <div class="seg" data-opt="style"><button data-v="clean">Clean</button><button data-v="sport">Sport</button><button data-v="editorial">Editorial</button></div>
       <h4>Theme</h4>
       <div class="seg" data-opt="theme"><button data-v="auto">Auto</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
       <h4>Accent</h4>
       <div class="swatches" data-opt="accent">
+        <button data-v="default" title="Style default" style="background:conic-gradient(#4262ff 0 50%, #ff6b2b 0)"></button>
         <button data-v="flare" title="Flare" style="background:#ff6b2b"></button><button data-v="cobalt" title="Cobalt" style="background:#4262ff"></button>
         <button data-v="moss" title="Moss" style="background:#3e7d5b"></button><button data-v="brass" title="Brass" style="background:#b39469"></button>
       </div>
@@ -1915,13 +1971,14 @@ const SECTIONS = [['overview', 'Overview'], ['calendar', 'Calendar'], ['bankroll
   ['breakdown', 'Breakdown'], ['underdog', 'Underdog'], ['open', 'Open positions'], ['extremes', 'Biggest wins & losses'],
   ['recent', 'Recent bets'], ['accounts', 'Accounts check']];
 const OPT_KEY = 'betTrackerOptions';
-let OPTS = {theme: 'auto', accent: 'flare', density: 'comfortable', hidden: []};
+let OPTS = {style: 'clean', theme: 'auto', accent: 'default', density: 'comfortable', hidden: []};
 try { OPTS = {...OPTS, ...JSON.parse(localStorage.getItem(OPT_KEY) || '{}')}; } catch (e) { /* private window: defaults */ }
 function saveOpts() { try { localStorage.setItem(OPT_KEY, JSON.stringify(OPTS)); } catch (e) { /* not saved */ } }
 function applyOpts() {
   const root = document.documentElement;
   if (OPTS.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = OPTS.theme;
-  if (OPTS.accent === 'flare') delete root.dataset.accent; else root.dataset.accent = OPTS.accent;
+  if (OPTS.style === 'clean') delete root.dataset.style; else root.dataset.style = OPTS.style;
+  if (OPTS.accent === 'default') delete root.dataset.accent; else root.dataset.accent = OPTS.accent;
   root.dataset.density = OPTS.density;
   for (const g of document.querySelectorAll('#opts [data-opt]'))
     for (const b of g.querySelectorAll('[data-v]')) b.classList.toggle('on', b.dataset.v === OPTS[g.dataset.opt]);
