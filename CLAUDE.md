@@ -5080,3 +5080,20 @@ menu: theme (auto/light/dark), accent (flare/cobalt/moss/brass), density,
 and show/hide per section (saved in localStorage, `betTrackerOptions`).
 Money now reads "+$1,359.01". Checked light, dark and 390px with no page
 errors or sideways scroll.
+
+**48 more ladder series in the all-Kalshi scanner, watch-only — 2026-10-21**
+(Michael: "find more niche but liquid market and build more arbitrage just
+keep adding more markets"). Picked from a survey of EVERY open Kalshi market
+(use `mve_filter=exclude` on /markets - without it there are 1.5M+ "KXMVE"
+custom-parlay markets; a first survey that kept all market objects in memory
+was OOM-killed at 1.4 GB - tally per page instead). `EXTRA_LADDERS`: crypto
+daily price ladders (KXBTCD/ETHD/BNBD/XRPD - the most-traded ladders), NBA/
+NHL/soccer (UCL, J-League, La Liga, EPL)/ATP game ladders, gas/diesel/oil,
+CPI, Rotten Tomatoes, YouTube views, album sales, SpaceX launches, shipping-
+lane counts. `generic_ladder_combos()` groups rungs by (ticker minus last
+segment, strike type, rules text with numbers blanked) - two rungs pair ONLY
+when Kalshi's rules sentence is identical apart from the threshold, so a
+different team/player/asset can never pair; "less" ladders pair YES(higher
+cap) + NO(lower cap). Watch-only unless KALSHI_COMBO_EXTRA_LIVE=1 (props:
+KALSHI_COMBO_PROPS_LIVE). Scanner now ~13,650 markets / ~151,600 pairs,
+~126 MB, ~18% CPU, loop lag 0.6 ms median, no keepalive drops.
