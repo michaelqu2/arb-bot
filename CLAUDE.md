@@ -5005,3 +5005,27 @@ verified). Sightings logged like any other; orders ONLY with
 Also found 2026-10-21: Kalshi splits cash into exchange-index pools -
 football uses index 0, MLB/tennis index 3; index 0 hit $0 and every football
 order was refused "insufficient_balance" until Michael added $100 there.
+
+**Latency measurement + play-feed probe — 2026-10-21** (Michael: "are you
+sure we tried our best with the speed", then "can we not do the method of
+these fastest trader where they see the play"). Both read-only.
+`bot/latency.py`: Kalshi stamps every delta/trade with `ts_ms` (+
+`sending_ts_ms`), Polymarket every update with `transactTime`; the server
+clock is AWS Time Sync (sub-microsecond), so feed delay is exact. Records
+feed delay, per-message handling time, event-loop lag, and all-Kalshi
+trigger/recheck/order times; summaries every 5 min to
+data/latency_<process>_<date>.jsonl (LATENCY_METRICS=0 turns off). First
+quiet-hours read: Kalshi feed 13 ms median, handling 0.3 ms/message, loop
+lag <1 ms - our own processing is not the bottleneck at idle. Polymarket's
+first snapshot after subscribing carries an old transactTime, so only its
+median is meaningful.
+`bot/play_probe.py` (systemd `arb-play-probe`, log logs/play_probe.log):
+polls free score feeds every 1s - ESPN scoreboard for NBA/NFL/CFB (cdn.nba.com
+returns 403 to AWS) and MLB Stats API linescores - and logs every score
+change with our receipt time, plus every Kalshi game-winner top-of-book
+change with Kalshi's timestamp (data/play_probe_{scores,kalshi}_<date>.jsonl,
+~180 MB/day of Kalshi ticks - data/ is NOT log-rotated). `python -m
+bot.play_probe --report [YYYYMMDD]`: for each score change, lead = first
+>=3c move of that game's home-team winner mid within +-30s minus our receipt
+time; positive = the free feed was first. Unmatched team codes are skipped,
+never guessed (ALIASES map ESPN codes to Kalshi's).
