@@ -30,6 +30,7 @@ import collections
 import json
 import logging
 import os
+import re
 import time
 
 from . import config, kalshi_client
@@ -70,19 +71,44 @@ def build_structure(list_markets=None):
                 if g:
                     for b in ms:
                         combos.append((s + "+ML", c, g, "yes", b["ticker"], "no"))
-    for s in PROP_LADDERS:
-        groups = collections.defaultdict(list)
-        for m in lm(series_ticker=s):
-            if m.get("strike_type") != "greater" or m.get("floor_strike") is None:
-                continue
-            groups[prop_ladder_key(m)].append(m)
-        for ms in groups.values():
-            ms.sort(key=lambda m: m["floor_strike"])
-            for i, a in enumerate(ms):
-                for b in ms[i + 1:]:
-                    if b["floor_strike"] > a["floor_strike"]:
-                        combos.append((s, PROP_FEE_COEF, a["ticker"], "yes", b["ticker"], "no"))
+    for s in PROP_LADDERS + EXTRA_LADDERS:
+        combos += generic_ladder_combos(s, lm(series_ticker=s))
     return combos
+
+
+def rules_template(m) -> str:
+    """The market's rules text with every number blanked out. Two rungs are
+    only paired when this matches exactly - same subject, same stat, same
+    event, only the threshold differs (2026-10-21 guard for every non-game-
+    line ladder: a mis-keyed pair would look like free money and isn't)."""
+    return re.sub(r"\d[\d,]*(?:\.\d+)?", "#", m.get("rules_primary") or "").strip()
+
+
+def generic_ladder_combos(series: str, markets) -> list:
+    """Ladder pairs for one series of '<subject>-<line>' tickers.
+      greater (YES = value > floor): YES(lower floor) + NO(higher floor)
+      less    (YES = value < cap):   YES(higher cap)  + NO(lower cap)
+    Either pair pays >= $1 whatever the value. Markets are grouped by
+    (ticker minus its last segment, strike type, rules template)."""
+    groups = collections.defaultdict(list)
+    for m in markets:
+        st = m.get("strike_type")
+        strike = m.get("floor_strike") if st == "greater" else m.get("cap_strike") if st == "less" else None
+        if strike is None or not m.get("rules_primary"):
+            continue
+        groups[(prop_ladder_key(m), st, rules_template(m))].append((float(strike), m))
+    out = []
+    for (_, st, _), ms in groups.items():
+        ms.sort(key=lambda x: x[0])
+        for i, (sa, a) in enumerate(ms):
+            for sb, b in ms[i + 1:]:
+                if sb <= sa:
+                    continue
+                if st == "greater":
+                    out.append((series, PROP_FEE_COEF, a["ticker"], "yes", b["ticker"], "no"))
+                else:
+                    out.append((series, PROP_FEE_COEF, b["ticker"], "yes", a["ticker"], "no"))
+    return out
 
 
 # Player-prop ladders (2026-10-21, Michael: "what if we try more niche market
@@ -93,7 +119,7 @@ def build_structure(list_markets=None):
 # ladder and pair different players' lines. Props are keyed by everything
 # before the line, i.e. one ladder per player per stat. The "...PROT" twins
 # of these series carry identical rules text and are left out.
-PROP_LADDERS = ["KXNFLRECYDS", "KXNFLPASSYDS", "KXNFLREC", "KXNFLPASSTDS", "KXNFLTD",
+PROP_LADDERS = ["KXNFLRECYDS", "KXNFLPASSYDS", "KXNFLRSHYDS", "KXNFLREC", "KXNFLPASSTDS", "KXNFLTD",
                 "KXNBAPTS", "KXNBAREB", "KXNBAAST", "KXNBA3PT", "KXNBAPRA",
                 "KXMLBHIT", "KXMLBHR", "KXMLBKS", "KXMLBHRR"]
 # Prop fee multipliers aren't verified per series: price every prop at the
@@ -105,8 +131,37 @@ def prop_ladder_key(m):
     return m["ticker"].rsplit("-", 1)[0]
 
 
+# Non-sports and other-sport ladders found by surveying every open Kalshi
+# market for liquid ladder series (2026-10-21, Michael: "find more niche but
+# liquid market... keep adding more markets"). Watch-only unless
+# KALSHI_COMBO_EXTRA_LIVE=1. Same full 0.07 fee as props.
+EXTRA_LADDERS = [
+    # crypto daily price ladders (24/7, the most-traded ladders on Kalshi)
+    "KXBTCD", "KXETHD", "KXBNBD", "KXXRPD",
+    # NBA game lines (season opens 2026-10-21), soccer, tennis game ladders
+    "KXNBASPREAD", "KXNBATOTAL", "KXNBA1HSPREAD", "KXNBA1HTOTAL", "KXNBATEAMTOTAL",
+    "KXUCLTOTAL", "KXUCLSPREAD", "KXUCLTEAMTOTAL", "KXUCL1HSPREAD", "KXUCL1HTOTAL",
+    "KXJLEAGUETOTAL", "KXJLEAGUESPREAD", "KXJLEAGUE1HTOTAL", "KXJ2LEAGUETOTAL",
+    "KXLALIGASPREAD", "KXLALIGATOTAL", "KXEPLSPREAD", "KXEPLTOTAL",
+    "KXATPGSPREAD", "KXATPGTOTAL", "KXNHLTOTAL", "KXNHLSPREAD",
+    # economics, commodities, weather, culture
+    "KXAAAGASW", "KXAAAGASM", "KXAAAGASMINM", "KXAAAGASMAXM", "KXDIESELW", "KXDIESELMON",
+    "KXWTI", "KXBRENTD", "KXCPI", "KXCPIYOY", "KXRAIN", "KXRT", "KXYTVIEWSHIGH",
+    "KXALBUMEQUIV", "KXSPACEXCOUNT", "KXMC", "KXEOWEEK", "KXBWAYATTENDANCE",
+    "KXHORMUZWEEKLY", "KXSUEZWEEKLY", "KXPANAMAWEEKLY", "KXBABELMANDEBWEEKLY",
+]
+
+
 def is_prop(kind: str) -> bool:
     return kind in PROP_LADDERS
+
+
+def watch_only(kind: str) -> bool:
+    if kind in PROP_LADDERS:
+        return not config.KALSHI_COMBO_PROPS_LIVE
+    if kind in EXTRA_LADDERS:
+        return not config.KALSHI_COMBO_EXTRA_LIVE
+    return False
 
 
 def book_ask(book, side: str):
@@ -176,8 +231,8 @@ class LiveComboScanner:
         self.sightings += 1
         self._record(cb, edge, pa, sa, pb, sb)
         if edge >= config.KALSHI_COMBO_MIN_EDGE and self.trader is not None:
-            if is_prop(cb[0]) and not config.KALSHI_COMBO_PROPS_LIVE:
-                return      # props are watch-only until KALSHI_COMBO_PROPS_LIVE=1
+            if watch_only(cb[0]):
+                return      # new market types stay watch-only until switched on
             self._dispatch(cb)
 
     def _record(self, cb, edge, pa, sa, pb, sb):

@@ -98,8 +98,15 @@ def test_unchanged_best_ask_is_not_re_priced(monkeypatch):
 PEV = "KXNFLRECYDS-26OCT25DENARI"
 HIG40, HIG50 = f"{PEV}-ARIEHIGGINS84-40", f"{PEV}-ARIEHIGGINS84-50"
 FRA40, FRA50 = f"{PEV}-DENTFRANKLIN11-40", f"{PEV}-DENTFRANKLIN11-50"
-PROP_BOOKS = {"KXNFLRECYDS": [_m(HIG40, PEV, 39.5), _m(HIG50, PEV, 49.5),
-                              _m(FRA40, PEV, 39.5), _m(FRA50, PEV, 49.5)]}
+def _pm(ticker, floor, who):
+    m = _m(ticker, PEV, floor)
+    m["rules_primary"] = (f"If {who} records {int(floor + 0.5)}+ receiving yards in the Denver vs "
+                          "Arizona Pro Football game originally scheduled for Oct 25, 2026, then the market resolves to Yes.")
+    return m
+
+
+PROP_BOOKS = {"KXNFLRECYDS": [_pm(HIG40, 39.5, "Marvin Harrison"), _pm(HIG50, 49.5, "Marvin Harrison"),
+                              _pm(FRA40, 39.5, "Troy Franklin"), _pm(FRA50, 49.5, "Troy Franklin")]}
 
 
 def _plm(series_ticker):
@@ -125,3 +132,19 @@ def test_prop_sightings_are_watch_only_unless_switched_on(monkeypatch, tmp_path)
     sc2 = klc.LiveComboScanner(klc.build_structure(_plm), tr)
     _run(sc2, [_book(HIG40, yes_ask_c=60), _book(HIG50, no_ask_c=30)])
     assert [(c[1], c[3]) for c in tr.calls] == [(HIG40, HIG50)]
+
+
+
+def test_ladder_guard_refuses_rungs_whose_rules_differ_beyond_the_number():
+    a = _pm(HIG40, 39.5, "Marvin Harrison")
+    b = _pm(HIG50, 49.5, "Someone Else")          # same ticker stem, different subject
+    assert klc.generic_ladder_combos("KXNFLRECYDS", [a, b]) == []
+
+
+def test_less_than_ladder_pairs_yes_higher_cap_with_no_lower_cap():
+    ev = "KXHIGHNY-26OCT21"
+    def m(t, cap):
+        return {"ticker": f"{ev}-{t}", "event_ticker": ev, "strike_type": "less", "cap_strike": cap,
+                "rules_primary": f"If the high temperature in NYC is below {cap} degrees on Oct 21, 2026, Yes."}
+    combos = klc.generic_ladder_combos("KXHIGHNY", [m("T60", 60), m("T65", 65)])
+    assert [(c[2], c[3], c[4], c[5]) for c in combos] == [(f"{ev}-T65", "yes", f"{ev}-T60", "no")]
