@@ -711,6 +711,8 @@ KALSHI_COMBO_PROPS_LIVE = os.environ.get("KALSHI_COMBO_PROPS_LIVE", "0") == "1"
 # never changes behavior). Summaries every LATENCY_REPORT_S seconds.
 LATENCY_METRICS = os.environ.get("LATENCY_METRICS", "1") == "1"
 LATENCY_REPORT_S = float(os.environ.get("LATENCY_REPORT_S", "300"))
+# bot/play_probe.py: how often the free score feeds are polled (read-only probe).
+PLAY_PROBE_POLL_S = float(os.environ.get("PLAY_PROBE_POLL_S", "1.0"))
 KALSHI_LIVE_COMBO_LOG_EVERY_S = float(os.environ.get("KALSHI_LIVE_COMBO_LOG_EVERY_S", "5"))
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill
                                       # before treating it as a leg failure
