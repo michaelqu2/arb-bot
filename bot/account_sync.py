@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 13
+API_VERSION = 14
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -639,9 +639,27 @@ def cash_summary(cash: list[dict]) -> dict:
     tot = Counter()
     for c in done:
         tot[c["kind"]] += c["amount"]
+    # "transfer" = money Polymarket credits you itself - Michael 2026-10-21:
+    # "polymarket sometimes crash and they give some money back". So bonuses
+    # and transfers are PROFIT (credits), not money he put in. `net_in` stays
+    # the raw cash flow the balance reconciliation needs.
     return {"deposits": tot["deposit"], "withdrawals": tot["withdrawal"],
             "bonuses": tot["bonus"], "transfers": tot["transfer"],
+            "credits": tot["bonus"] + tot["transfer"],
+            "your_money_in": tot["deposit"] - tot["withdrawal"],
             "net_in": tot["deposit"] - tot["withdrawal"] + tot["bonus"] + tot["transfer"]}
+
+
+def credits_in_view(cash: list[dict], days: int | None, origin: str | None, venue: str | None,
+                    sport: str | None, dates: set[str] | None) -> float:
+    """Polymarket credits (bonuses, outage refunds) that fall inside the
+    page's filters - they belong to no bet, so a sport/bot filter drops them."""
+    if (venue and venue != POLY) or origin == "bot" or sport:
+        return 0.0
+    cutoff = time.time() - days * 86400 if days else None
+    return sum(c["amount"] for c in cash
+               if c["venue"] == POLY and c["status"] == "completed" and c["kind"] in ("bonus", "transfer")
+               and (not cutoff or c["ts"] >= cutoff) and (not dates or _local_day(c["ts"]) in dates))
 
 
 def reconcile_polymarket(rows: list[dict], cash: list[dict], reported: float | None,
@@ -801,6 +819,7 @@ def api_data(days: int | None = None, origin: str | None = None,
         "open": open_rows,
         "open_at_risk": sum(r["at_risk"] for r in open_rows),
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
+        "credits": credits_in_view(cash, days, origin, venue, sport, dates),
         "reconcile_polymarket": {**(reconcile_polymarket(all_rows, cash, pm_bal, pm_margin) or {}),
                                  "positions_value": pm_note.get("positions_value")} if pm_bal is not None else None,
         "sports": sorted({r["sport"] for r in all_rows}),

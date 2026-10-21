@@ -1664,7 +1664,8 @@ function renderAccounts(d) {
   $('accHero').innerHTML =
     heroClick('placed', heroCard('Bets placed', String(pl.total), '', `${[['kalshi', 'Kalshi'], ['polymarket_us', 'Polymarket'], ['underdog', 'Underdog']]
       .filter(([k]) => pl.by_venue[k]).map(([k, n]) => `${pl.by_venue[k]} ${n}`).join(' · ')}${pl.by_venue.underdog ? ` (${pl.underdog_legs} legs)` : ''} · ${pl.open} open`)) +
-    heroClick('finished', heroCard('Realized PnL', money(s.pnl, true), cls(s.pnl), `${s.bets} finished bets`)) +
+    heroClick('finished', heroCard('Realized PnL', money(s.pnl + (d.credits || 0), true), cls(s.pnl + (d.credits || 0)),
+      d.credits ? `bets ${money(s.pnl, true)} + Polymarket refunds & bonuses ${money(d.credits, true)} · ${s.bets} finished bets` : `${s.bets} finished bets`)) +
     heroCard('At kickoff prices', last ? money(last.cumulative_clv_implied, true) : '—', last ? cls(last.cumulative_clv_implied) : 'muted', 'what the bets were worth at the kickoff line') +
     heroCard('ROI', pct(s.roi), s.roi == null ? 'muted' : cls(s.roi), `${money(s.staked)} staked · ${money(s.fees)} fees`) +
     heroCard('Win rate', s.win_rate == null ? '—' : pctPlain(s.win_rate, 1), 'muted', `${s.wins}-${s.losses}-${s.pushes}`) +
@@ -1758,20 +1759,20 @@ function renderAccounts(d) {
   const up = acctValue == null ? null : acctValue - deposited;
   $('accCash').innerHTML = `<div class="cards"><div class="card"><h3>The account</h3>
       ${acctValue == null ? '' : `<div class="row"><span class="label">Worth now</span><span>${money(acctValue)} <span class="muted">(cash ${money(rec.reported)} + open positions ${money(rec.positions_value)})</span></span></div>`}
-      <div class="row"><span class="label">You deposited − withdrew</span><span>${money(cash.deposits)} − ${money(cash.withdrawals)} = ${money(deposited)}</span></div>
+      <div class="row"><span class="label">Your money in (deposited − withdrew)</span><span>${money(cash.deposits)} − ${money(cash.withdrawals)} = ${money(deposited)}</span></div>
       ${up == null ? '' : `<div class="row"><span class="label"><b>Up on the account</b></span><span class="${cls(up)}"><b>${money(up, true)}</b></span></div>`}
     </div><div class="card"><h3>Where it came from</h3>
       <div class="row"><span class="label">Trading (settled, after fees)</span><span class="${cls(pmTrade)}">${money(pmTrade, true)}</span></div>
       <div class="row"><span class="label">Bonuses</span><span>${money(cash.bonuses, true)}</span></div>
-      <div class="row"><span class="label">Transfers in <span class="muted">(Polymarket gives no reason)</span></span><span>${money(cash.transfers, true)}</span></div>
+      <div class="row"><span class="label">Refunds from Polymarket <span class="muted">(outage payouts)</span></span><span>${money(cash.transfers, true)}</span></div>
       ${up == null ? '' : `<div class="row"><span class="label">Open positions vs. what they cost, and the rest</span><span>${money(up - pmTrade - cash.bonuses - cash.transfers, true)}</span></div>`}
     </div></div>` +
     (rec ? `<div class="note">Check: money in + every trade = ${money(rec.implied)}; Polymarket reports a balance of ${money(rec.reported)} (difference ${money(rec.gap, true)}).
       ${money(rec.margin)} of that balance is held as collateral for open short positions - it's still your money.
-      "Trading" counts transfers as money you put in; if they were rewards or payouts from Polymarket rather than your own money, they're profit too.</div>` : '');
+      Bonuses and refunds are money Polymarket paid you, so they count as profit (in the Realized PnL card too), not as money you put in.</div>` : '');
 }
 
-const PAGE_API_VERSION = 13;
+const PAGE_API_VERSION = 14;
 
 const TABLE_ROWS = 50;
 function fitTables() {

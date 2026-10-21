@@ -299,3 +299,15 @@ def test_placed_counts_count_entries_once_and_include_open_bets():
     assert c["underdog_legs"] == 3 and c["fills"] == 5 and c["open"] == 1
     days = a.placed_daily(rows)
     assert sum(d["total"] for d in days.values()) == 3
+
+
+def test_polymarket_credits_are_profit_not_money_in():
+    cash = [{"venue": "polymarket_us", "kind": "deposit", "amount": 100, "status": "completed", "ts": 1.0},
+            {"venue": "polymarket_us", "kind": "transfer", "amount": 25, "status": "completed", "ts": 1.0},
+            {"venue": "polymarket_us", "kind": "bonus", "amount": 20, "status": "completed", "ts": 1.0},
+            {"venue": "polymarket_us", "kind": "transfer", "amount": 99, "status": "rejected", "ts": 1.0}]
+    c = a.cash_summary(cash)
+    assert c["credits"] == 45 and c["your_money_in"] == 100 and c["net_in"] == 145
+    assert a.credits_in_view(cash, None, None, None, None, None) == 45
+    assert a.credits_in_view(cash, None, None, "kalshi", None, None) == 0      # not a Kalshi credit
+    assert a.credits_in_view(cash, None, "bot", None, None, None) == 0

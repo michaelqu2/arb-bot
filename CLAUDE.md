@@ -5046,3 +5046,9 @@ now (cash + positions) - (deposits - withdrawals) = up $544.78, made of
 trading +$53 after $448 fees, bonuses +$120, seven "transfers" +$389.16
 (Polymarket gives no reason code for them - Michael to say whether they
 were his own money or rewards), open positions -$17.
+Follow-up the same day - Michael: the transfers are refunds Polymarket pays
+when it crashes. So `cash_summary` now splits `credits` (bonuses +
+transfers: profit) from `your_money_in` (deposits - withdrawals);
+`credits_in_view` adds the credits inside the page's filters to the
+Realized PnL card (dropped under a Kalshi/Underdog/bot/sport filter);
+`net_in` stays the raw cash flow for the balance check.
