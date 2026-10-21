@@ -401,7 +401,7 @@
   </div>
 
   <div class="panel section">
-    <h2>🏦 Polymarket US money in / out</h2>
+    <h2>🏦 Whole-account check — what each account is worth vs. the money you put in</h2>
     <div id="accCash"></div>
   </div>
 </div>
@@ -1757,7 +1757,17 @@ function renderAccounts(d) {
   const acctValue = rec && rec.positions_value != null ? rec.reported + rec.positions_value : null;
   const deposited = cash.deposits - cash.withdrawals;
   const up = acctValue == null ? null : acctValue - deposited;
-  $('accCash').innerHTML = `<div class="cards"><div class="card"><h3>The account</h3>
+  const ka = d.kalshi_account, kTrade = (d.by_venue.find(g => g.group === 'kalshi') || {}).pnl;
+  const kalshiHtml = ka ? `<div class="cards" style="margin-bottom:12px"><div class="card"><h3>Kalshi account</h3>
+      <div class="row"><span class="label">Worth now</span><span>${money(ka.worth)} <span class="muted">(cash ${money(ka.cash)} + open positions ${money(ka.positions_value || 0)})</span></span></div>
+      <div class="row"><span class="label">Your money in (deposited − withdrew)</span><span>${money(ka.deposits)} − ${money(ka.withdrawals)} = ${money(ka.money_in)}</span></div>
+      <div class="row"><span class="label"><b>Up on the account</b></span><span class="${cls(ka.up)}"><b>${money(ka.up, true)}</b></span></div>
+    </div><div class="card"><h3>Matches the bets?</h3>
+      <div class="row"><span class="label">Settled bets (this page)</span><span class="${cls(kTrade)}">${money(kTrade, true)}</span></div>
+      <div class="row"><span class="label">Open positions and the rest</span><span>${money(ka.up - kTrade, true)}</span></div>
+      <div class="note" style="margin-top:6px">Kalshi's settlement history alone reads lower: when you hold YES and NO on one market it pays $1 per pair at once, and leaves those pairs out of the settlement. The account numbers above include it.</div>
+    </div></div>` : '';
+  $('accCash').innerHTML = kalshiHtml + `<h3 style="margin:4px 0 8px">Polymarket US</h3><div class="cards"><div class="card"><h3>The account</h3>
       ${acctValue == null ? '' : `<div class="row"><span class="label">Worth now</span><span>${money(acctValue)} <span class="muted">(cash ${money(rec.reported)} + open positions ${money(rec.positions_value)})</span></span></div>`}
       <div class="row"><span class="label">Your money in (deposited − withdrew)</span><span>${money(cash.deposits)} − ${money(cash.withdrawals)} = ${money(deposited)}</span></div>
       ${up == null ? '' : `<div class="row"><span class="label"><b>Up on the account</b></span><span class="${cls(up)}"><b>${money(up, true)}</b></span></div>`}
@@ -1772,7 +1782,7 @@ function renderAccounts(d) {
       Bonuses and refunds are money Polymarket paid you, so they count as profit (in the Realized PnL card too), not as money you put in.</div>` : '');
 }
 
-const PAGE_API_VERSION = 14;
+const PAGE_API_VERSION = 15;
 
 const TABLE_ROWS = 50;
 function fitTables() {

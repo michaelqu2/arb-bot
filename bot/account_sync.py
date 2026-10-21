@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 14
+API_VERSION = 15
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -157,6 +157,20 @@ def classify(venue: str, market: str) -> tuple[str, str]:
 
 
 # --- Kalshi -----------------------------------------------------------------
+
+def _kalshi_cash_total(path: str, key: str) -> float:
+    """Sum of applied deposits or withdrawals, dollars."""
+    total, cursor = 0.0, None
+    for _ in range(50):
+        params = {"limit": 200, **({"cursor": cursor} if cursor else {})}
+        resp = _kalshi_get(path, params)
+        items = resp.get(key) or []
+        total += sum(x.get("amount_cents") or 0 for x in items if x.get("status") == "applied") / 100
+        cursor = resp.get("cursor")
+        if not cursor or not items:
+            break
+    return total
+
 
 def _kalshi_get(path: str, params: dict) -> dict:
     full = "/trade-api/v2" + path
@@ -253,13 +267,22 @@ def sync_kalshi() -> dict:
             f["origin"] = prev[f["fill_id"]]
     settlements = [normalize_kalshi_settlement(s)
                    for s in _kalshi_all("/portfolio/settlements", "settlements", 1000)]
-    balance = None
+    balance, note = None, {}
     try:
-        balance = float(_kalshi_get("/portfolio/balance", {}).get("balance_dollars"))
+        b = _kalshi_get("/portfolio/balance", {})
+        balance = float(b.get("balance_dollars"))
+        note["positions_value"] = (b.get("portfolio_value") or 0) / 100
     except Exception as e:  # noqa: BLE001
         log.warning("Kalshi balance unavailable: %s", e)
+    # Money in and out (2026-10-21, Michael: "kalshi total profit is wrong"):
+    # lets the page check the bets' P&L against the account itself.
+    try:
+        note["deposits"] = _kalshi_cash_total("/portfolio/deposits", "deposits")
+        note["withdrawals"] = _kalshi_cash_total("/portfolio/withdrawals", "withdrawals")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Kalshi deposits/withdrawals unavailable: %s", e)
     db.upsert_acct_rows(fills=fills, settlements=settlements)
-    db.record_acct_sync(KALSHI, balance)
+    db.record_acct_sync(KALSHI, balance, json.dumps(note))
     return {"fills": len(fills), "settlements": len(settlements), "balance": balance}
 
 
@@ -679,6 +702,22 @@ def reconcile_polymarket(rows: list[dict], cash: list[dict], reported: float | N
             "gap": reported - implied}
 
 
+def _kalshi_account(st: dict | None) -> dict | None:
+    """Kalshi's whole account: cash + open positions - (deposits - withdrawals)."""
+    if not st or st.get("balance") is None:
+        return None
+    try:
+        note = json.loads(st.get("note") or "{}")
+    except ValueError:
+        return None
+    if note.get("deposits") is None:
+        return None
+    worth = st["balance"] + (note.get("positions_value") or 0)
+    money_in = note["deposits"] - note.get("withdrawals", 0)
+    return {"cash": st["balance"], "positions_value": note.get("positions_value"), "deposits": note["deposits"],
+            "withdrawals": note.get("withdrawals", 0), "worth": worth, "money_in": money_in, "up": worth - money_in}
+
+
 def placed_counts(rows: list[dict]) -> dict:
     """How many bets were actually PLACED (Michael 2026-10-20): one per
     Kalshi/Polymarket position or Underdog entry - an entry's legs are listed
@@ -820,6 +859,7 @@ def api_data(days: int | None = None, origin: str | None = None,
         "open_at_risk": sum(r["at_risk"] for r in open_rows),
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
         "credits": credits_in_view(cash, days, origin, venue, sport, dates),
+        "kalshi_account": _kalshi_account(state.get(KALSHI)),
         "reconcile_polymarket": {**(reconcile_polymarket(all_rows, cash, pm_bal, pm_margin) or {}),
                                  "positions_value": pm_note.get("positions_value")} if pm_bal is not None else None,
         "sports": sorted({r["sport"] for r in all_rows}),

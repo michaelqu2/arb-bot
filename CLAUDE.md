@@ -5052,3 +5052,14 @@ transfers: profit) from `your_money_in` (deposits - withdrawals);
 `credits_in_view` adds the credits inside the page's filters to the
 Realized PnL card (dropped under a Kalshi/Underdog/bot/sport filter);
 `net_in` stays the raw cash flow for the balance check.
+
+**Kalshi whole-account check - 2026-10-21** (Michael: "kalshi total profit
+is wrong too"). Checked against Kalshi's own money records
+(`/portfolio/deposits`, `/portfolio/withdrawals`, `/portfolio/balance`
+incl. `portfolio_value`): deposits $1,450 - withdrawals $1,350 = $100 in;
+worth $342.02 cash + $19.67 positions = $361.69 -> up $261.69, vs the
+tracker's +$259.13 settled (the $2.55 is the open position). Account
+opened Aug 22; no older history missing (`/historical/fills` empty). The
+Kalshi sync now stores deposits/withdrawals/positions value in its sync
+note and the page shows a Kalshi account card next to Polymarket's
+(`api_data()["kalshi_account"]`).
