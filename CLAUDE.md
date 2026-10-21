@@ -4992,3 +4992,16 @@ Pikkit's comparison; "same book" uses the raw posted odds. The payout's cost
 stays in expected profit (entry level, real multiplier) and the leg's
 `breakeven` is shown under its odds. Result: Underdog legs beat the kickoff
 line 79/104 (76%), avg +4.3 pts; expected profit unchanged (+$198).
+
+**Player props added to the all-Kalshi scanner, watch-only — 2026-10-21**
+(Michael: "what if we try more niche market like player"). `bot/
+kalshi_live_combo.py` `PROP_LADDERS` (NFL rec/pass yds, receptions, pass TDs,
+TDs; NBA pts/reb/ast/3PT/PRA; MLB hits/HR/Ks/H+R+RBI). Prop tickers are
+`<series>-<event>-<PLAYER>-<line>`, so props are keyed by `prop_ladder_key`
+(everything before the line) - the game-line `ladder_key` would have paired
+different players' lines. Priced at the full 0.07 fee (prop multipliers not
+verified). Sightings logged like any other; orders ONLY with
+`KALSHI_COMBO_PROPS_LIVE=1` (not set). The "...PROT" twin series are skipped.
+Also found 2026-10-21: Kalshi splits cash into exchange-index pools -
+football uses index 0, MLB/tennis index 3; index 0 hit $0 and every football
+order was refused "insufficient_balance" until Michael added $100 there.
