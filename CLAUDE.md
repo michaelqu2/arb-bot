@@ -5063,3 +5063,20 @@ opened Aug 22; no older history missing (`/historical/fills` empty). The
 Kalshi sync now stores deposits/withdrawals/positions value in its sync
 note and the page shows a Kalshi account card next to Polymarket's
 (`api_data()["kalshi_account"]`).
+
+**Tracker UI revamp - 2026-10-21** (Michael: "make the bet tracker lot
+more organized. top should be overall profit... completely revamp the whole
+ui", using his Modulify-heavy swipe file artifact as the reference). Look:
+warm bone (light) / ink (dark) backgrounds, Instrument Serif for headline
+numbers, Inter for text, JetBrains Mono for small uppercase labels, thin
+see-through borders, pill tabs/buttons, one accent - all via CSS tokens in
+`bot/dashboard_static/index.html`, so every existing component re-skinned
+without changing its code. All-bets tab is now ten numbered sections,
+Novair-style "(01) OVERVIEW": Overview (total profit = bets + Polymarket
+credits, per-venue cards with account-level "up", summary strip),
+Calendar, Bankroll, Closing line value, Breakdown, Underdog, Open
+positions, Biggest wins & losses, Recent bets, Accounts check. "+ Options"
+menu: theme (auto/light/dark), accent (flare/cobalt/moss/brass), density,
+and show/hide per section (saved in localStorage, `betTrackerOptions`).
+Money now reads "+$1,359.01". Checked light, dark and 390px with no page
+errors or sideways scroll.

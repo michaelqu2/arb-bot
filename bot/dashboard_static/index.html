@@ -3,28 +3,50 @@
 <head>
 <meta charset="utf-8">
 <title>Bet Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
+  /* Design (2026-10-21, Michael: "completely revamp the whole ui", after his
+     Modulify swipe file): warm bone or ink background, Instrument Serif for
+     the big numbers, Inter for text, JetBrains Mono for small labels, thin
+     see-through borders, one accent. Theme / accent / density are options
+     (data-theme / data-accent / data-density on <html>). */
   :root {
-    --bg: #0b0d12; --bg-alt: #12151c; --panel: #171a22; --panel-2: #1c202a;
-    --border: #262b38; --text: #e8eaf0; --muted: #8891a6; --muted-2: #5c6479;
-    --green: #34d399; --green-dim: #1a5c47; --red: #f5657a; --red-dim: #5c1c28;
-    --accent: #5b9dff; --accent-dim: #1e3a63; --gold: #f4c15c;
+    --bg: #ebe7df; --bg-alt: #f3f0ea; --panel: #f5f2ec; --panel-2: #efebe3; --track: #e2ddd3;
+    --border: rgba(22,20,16,.13); --text: #16140f; --muted: #67625a; --muted-2: #8b857a;
+    --green: #1d7a4b; --green-dim: #b9dcc8; --red: #c23a2c; --red-dim: #efc2bb;
+    --gold: #a3720f; --accent: #ff6b2b; --on-accent: #fff;
+    --serif: "Instrument Serif", Georgia, serif; --sans: "Inter", -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    --radius: 6px; --pad: 20px; --gap: 18px; color-scheme: light;
   }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #0c0c0b; --bg-alt: #121210; --panel: #151513; --panel-2: #1b1a17; --track: #24231f;
+    --border: rgba(235,230,221,.13); --text: #ece7de; --muted: #a39d91; --muted-2: #716b61;
+    --green: #45c487; --green-dim: #1d4a35; --red: #ff6f61; --red-dim: #4e211c; --gold: #e2b65c; color-scheme: dark; } }
+  :root[data-theme="dark"] {
+    --bg: #0c0c0b; --bg-alt: #121210; --panel: #151513; --panel-2: #1b1a17; --track: #24231f;
+    --border: rgba(235,230,221,.13); --text: #ece7de; --muted: #a39d91; --muted-2: #716b61;
+    --green: #45c487; --green-dim: #1d4a35; --red: #ff6f61; --red-dim: #4e211c; --gold: #e2b65c; color-scheme: dark; }
+  :root[data-accent="cobalt"] { --accent: #4262ff; }
+  :root[data-accent="moss"] { --accent: #3e7d5b; }
+  :root[data-accent="brass"] { --accent: #b39469; }
+  :root[data-density="compact"] { --pad: 14px; --gap: 12px; }
+  :root { --accent-dim: color-mix(in srgb, var(--accent) 16%, transparent); }
   * { box-sizing: border-box; }
   html, body { background: var(--bg); }
   body {
-    margin: 0; padding: 28px; color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    font-size: 14px; line-height: 1.4;
-    background: radial-gradient(ellipse 1200px 500px at 20% -10%, rgba(91,157,255,0.08), transparent),
-               radial-gradient(ellipse 1000px 500px at 100% 0%, rgba(52,211,153,0.06), transparent),
-               var(--bg);
+    margin: 0 auto; max-width: 1440px; padding: 28px clamp(16px, 3vw, 40px) 60px; color: var(--text);
+    font-family: var(--sans); font-size: 14px; line-height: 1.45; background: var(--bg);
   }
-  h1 { font-size: 21px; margin: 0 0 2px; letter-spacing: -0.01em; }
+  h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(40px, 5vw, 60px); line-height: .95; margin: 0; letter-spacing: -0.02em; }
+  h1 i { color: var(--accent); font-style: italic; }
   h2 {
-    font-size: 13px; margin: 0 0 14px; color: var(--muted); font-weight: 700;
-    text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 11px; margin: 0 0 12px; color: var(--muted); font-weight: 500;
+    text-transform: uppercase; letter-spacing: 0.1em; display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
   }
+  h2 .muted { font-family: var(--sans); letter-spacing: 0; }
   h3 { margin: 0; }
   .sub { color: var(--muted); font-size: 12px; }
   .topbar {
@@ -32,36 +54,31 @@
     margin-bottom: 22px; flex-wrap: wrap; gap: 12px;
   }
   button {
-    background: linear-gradient(180deg, #6aa8ff, var(--accent)); color: #fff; border: none;
-    padding: 9px 16px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
-    box-shadow: 0 2px 8px rgba(91,157,255,0.25);
+    background: var(--text); color: var(--bg); border: 1px solid var(--text);
+    padding: 8px 14px; border-radius: 999px; cursor: pointer; font: 500 13px var(--sans);
   }
+  button:hover { filter: brightness(1.12); }
   button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
-  button.ghost {
-    background: var(--panel-2); border: 1px solid var(--border); color: var(--text); box-shadow: none;
-  }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button.ghost:hover { background: var(--panel-2); filter: none; }
   .section { margin-bottom: 26px; }
-  .panel {
-    background: linear-gradient(180deg, var(--panel), var(--bg-alt));
-    border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
-  }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--pad); }
   .banner {
     padding: 12px 18px; border-radius: 10px; font-weight: 600; margin-bottom: 22px;
     display: flex; align-items: center; gap: 8px;
   }
-  .banner.ok { background: rgba(52,211,153,0.1); color: var(--green); border: 1px solid rgba(52,211,153,0.28); }
-  .banner.bad { background: rgba(245,101,122,0.1); color: var(--red); border: 1px solid rgba(245,101,122,0.28); }
+  .banner.ok { background: var(--green-dim); color: var(--green); border: 1px solid var(--green); }
+  .banner.bad { background: var(--red-dim); color: var(--red); border: 1px solid var(--red); }
 
   /* Hero stats */
-  .hero-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 22px; }
-  .hero-card {
-    background: linear-gradient(160deg, var(--panel-2), var(--panel));
-    border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
-  }
+  .hero-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; margin-bottom: 22px;
+    border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
+  .hero-card { background: transparent; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    padding: 14px 16px; }
   .hero-card.click { cursor: pointer; }
   .hero-card.click:hover, .hero-card.sel { border-color: var(--accent); }
-  .hero-card .hero-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
-  .hero-card .hero-value { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .hero-card .hero-label { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
+  .hero-card .hero-value { font-family: var(--serif); font-size: 34px; font-weight: 400; letter-spacing: -0.01em; line-height: 1.05; }
   .hero-card .hero-sub { font-size: 11.5px; color: var(--muted-2); margin-top: 4px; }
 
   .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
@@ -70,8 +87,8 @@
 
   .pos { color: var(--green); } .neg { color: var(--red); } .muted { color: var(--muted); }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
-  .card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
-  .card h3 { margin: 0 0 10px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+  .card h3 { margin: 0 0 10px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 500; }
   .card .row { display: flex; justify-content: space-between; margin: 5px 0; font-size: 13px; gap: 10px; }
   .card .row .label { color: var(--muted); }
 
@@ -89,19 +106,19 @@
     .table-wrap td.wrap { display: block; text-align: left; font-weight: 600; }
     .table-wrap td.wrap::before { display: none; }
   }
-  th { color: var(--muted); font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; }
-  tr:hover td { background: rgba(255,255,255,0.025); }
+  th { color: var(--muted); font-family: var(--mono); font-weight: 500; font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; }
+  tr:hover td { background: var(--accent-dim); }
   .table-wrap { overflow-x: auto; }
 
   .bucket-row { display: grid; grid-template-columns: 120px 1fr 100px; align-items: center; gap: 10px; margin: 7px 0; font-size: 12.5px; }
-  .bucket-bar-bg { background: #1a1e28; border-radius: 5px; height: 18px; position: relative; overflow: hidden; }
+  .bucket-bar-bg { background: var(--track); border-radius: 5px; height: 18px; position: relative; overflow: hidden; }
   .bucket-bar { height: 100%; border-radius: 5px; }
-  .bucket-bar.pos { background: linear-gradient(90deg, var(--green-dim), var(--green)); }
-  .bucket-bar.neg { background: linear-gradient(90deg, var(--red-dim), var(--red)); }
+  .bucket-bar.pos { background: var(--green); }
+  .bucket-bar.neg { background: var(--red); }
   .empty { color: var(--muted-2); font-style: italic; padding: 10px 0; font-size: 12.5px; }
   .flex-gap { display: flex; gap: 18px; flex-wrap: wrap; }
   .flex-gap > .panel { flex: 1; min-width: min(100%, 520px); }
-  code { color: var(--accent); background: rgba(91,157,255,0.08); padding: 1px 5px; border-radius: 4px; font-size: 11.5px; }
+  code { color: var(--accent); background: var(--accent-dim); padding: 1px 5px; border-radius: 4px; font-size: 11.5px; }
 
   /* Chart */
   .chart-svg { width: 100%; height: auto; overflow: visible; }
@@ -124,14 +141,14 @@
   .cal-weekday-header span { font-size: 9px; color: var(--muted-2); text-align: center; }
   .cal-cell {
     width: 26px; height: 26px; border-radius: 6px; display: flex; align-items: center;
-    justify-content: center; font-size: 9.5px; color: var(--muted); background: #171a22;
+    justify-content: center; font-size: 9.5px; color: var(--muted); background: var(--panel-2);
     border: 1px solid var(--border);
   }
   .cal-cell.empty-cell { background: transparent; border: none; }
   .cal-cell.cal-nodata { opacity: 0.35; }
-  .cal-cell.cal-pos { background: var(--green); color: #04150c; font-weight: 700; border-color: transparent; }
-  .cal-cell.cal-neg { background: var(--red); color: #24040a; font-weight: 700; border-color: transparent; }
-  .cal-cell.cal-flat { background: var(--muted-2); color: #0b0d12; border-color: transparent; }
+  .cal-cell.cal-pos { background: var(--green); color: #fff; font-weight: 700; border-color: transparent; }
+  .cal-cell.cal-neg { background: var(--red); color: #fff; font-weight: 700; border-color: transparent; }
+  .cal-cell.cal-flat { background: var(--muted-2); color: var(--bg); border-color: transparent; }
   .cal-legend { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11px; color: var(--muted); }
   .cal-legend .cal-cell { width: 14px; height: 14px; border-radius: 3px; }
 
@@ -161,10 +178,10 @@
   .acal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(0, 1.15fr); gap: 3px; }
   .acal-wd { font-size: 10px; color: var(--muted-2); text-align: center; padding-bottom: 2px; }
   .acal-day, .acal-wk { height: 46px; border-radius: 7px; padding: 4px 5px; display: flex; flex-direction: column;
-    justify-content: space-between; border: 1px solid var(--border); background: #171a22; overflow: hidden; }
+    justify-content: space-between; border: 1px solid var(--border); background: var(--panel); overflow: hidden; }
   .acal-day { cursor: pointer; touch-action: none; }
   .acal-day .d { font-size: 10px; color: var(--muted); }
-  .acal-day .v, .acal-wk .v { font-size: 11px; font-weight: 700; text-align: right; white-space: nowrap; }
+  .acal-day .v, .acal-wk .v { font-family: var(--mono); font-size: 10.5px; font-weight: 500; text-align: right; white-space: nowrap; }
   .acal-day.nodata { opacity: 0.45; }
   .acal-day.future { opacity: 0.2; cursor: default; }
   .acal-day.blank { visibility: hidden; }
@@ -180,86 +197,155 @@
   .acal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
   .acal-weekdays > div { border: 1px solid var(--border); border-radius: 8px; padding: 6px 7px; font-size: 11px; cursor: pointer; }
   .acal-weekdays > div:hover { border-color: var(--accent); }
-  .acal-weekdays b { display: block; font-size: 12.5px; }
+  .acal-weekdays b { display: block; font-family: var(--serif); font-weight: 400; font-size: 20px; }
   @media (max-width: 760px) { .acal-day, .acal-wk { height: 40px; padding: 3px; } .acal-day .v, .acal-wk .v { font-size: 9.5px; }
     .acal-weekdays { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
   /* Tabs + filters (added 2026-10-13 with the all-accounts tracker) */
-  .tabs { display: flex; gap: 6px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
-  .tab { background: none; box-shadow: none; color: var(--muted); border-radius: 8px 8px 0 0; padding: 10px 16px;
-         border: 1px solid transparent; border-bottom: none; margin-bottom: -1px; font-weight: 600; }
-  .tab.active { color: var(--text); background: var(--panel); border-color: var(--border); }
-  .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
-  .filters label { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
-  select { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); padding: 7px 10px;
-           border-radius: 8px; font-size: 13px; }
+  .tabs { display: inline-flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); }
+  .tab { background: none; color: var(--muted); border: 0; border-radius: 999px; padding: 7px 16px; font-weight: 500; }
+  .tab:hover { color: var(--text); filter: none; }
+  .tab.active { color: var(--bg); background: var(--text); }
+  .filters { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: center; margin: 0 0 22px; padding: 10px 0;
+    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 20; background: var(--bg); }
+  .filters label { color: var(--muted); font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+    display: flex; gap: 6px; align-items: center; }
+  select { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 6px 10px;
+           border-radius: 999px; font: 13px var(--sans); text-transform: none; letter-spacing: 0; }
   .pill { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
-  .pill.bot { color: var(--accent); border-color: rgba(91,157,255,0.45); }
-  .pill.manual { color: var(--gold); border-color: rgba(244,193,92,0.45); }
+  .pill.bot { color: var(--accent); border-color: var(--accent); }
+  .pill.manual { color: var(--gold); border-color: var(--gold); }
   .pill.bonus { color: var(--gold); }
   td.wrap { white-space: normal; min-width: 150px; }
   .num { text-align: right; }
   .pair-bars { display: grid; gap: 3px; }
   .pair-bars .bucket-bar-bg { height: 9px; }
-  .bucket-bar.implied { background: #3a4152; }
-  .bucket-bar.actual { background: linear-gradient(90deg, var(--accent-dim), var(--accent)); }
+  .bucket-bar.implied { background: var(--muted-2); }
+  .bucket-bar.actual { background: var(--accent); }
   .chart-line-clvacc { stroke: var(--gold); stroke-width: 1.75; stroke-dasharray: 5,4; }
   .chart-dot-clvacc { fill: var(--gold); }
   .note { color: var(--muted-2); font-size: 11.5px; margin-top: 10px; line-height: 1.5; }
-  .err { background: rgba(245,101,122,0.1); color: var(--red); border: 1px solid rgba(245,101,122,0.28);
+  .err { background: var(--red-dim); color: var(--red); border: 1px solid var(--red);
          padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; font-size: 13px; }
   @media (max-width: 600px) { body { padding: 16px; } .bucket-row { grid-template-columns: 90px 1fr 80px; } }
   .click { cursor: pointer; }
-  tr.click:hover td, .cal-cell.click:hover, .bucket-row.click:hover { background: rgba(91,157,255,0.08); }
-  .hero-card.click:hover, .card.click:hover { border-color: var(--accent-dim); }
-  .modal { position: fixed; inset: 0; background: rgba(5,7,10,0.72); z-index: 50; display: flex;
+  tr.click:hover td, .cal-cell.click:hover, .bucket-row.click:hover { background: var(--accent-dim); }
+  .hero-card.click:hover, .card.click:hover { background: var(--accent-dim); }
+  .modal { position: fixed; inset: 0; background: rgba(10,9,8,0.55); z-index: 50; display: flex;
            align-items: flex-start; justify-content: center; padding: 40px 16px; overflow-y: auto; }
   .modal[hidden] { display: none; }
-  .modal-box { background: var(--bg-alt); border: 1px solid var(--border); border-radius: 16px; width: min(1000px, 100%);
-               padding: 20px 22px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+  .modal-box { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); width: min(1000px, 100%);
+               padding: 22px 24px; box-shadow: 0 20px 60px rgba(0,0,0,0.25); }
   .modal-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 16px; }
-  .modal-head h3 { font-size: 17px; line-height: 1.35; }
-  .modal-close { background: var(--panel-2); border: 1px solid var(--border); box-shadow: none; padding: 6px 12px; }
-  .verdict { border-radius: 14px; padding: 16px 18px; border: 1px solid var(--border); background: var(--panel-2); }
+  .modal-head h3 { font-family: var(--serif); font-weight: 400; font-size: 28px; line-height: 1.1; }
+  .modal-close { background: transparent; color: var(--text); border: 1px solid var(--border); padding: 6px 12px; }
+  .verdict { border-radius: var(--radius); padding: 16px 18px; border: 1px solid var(--border); background: var(--panel-2); }
   .verdict h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 8px; }
-  .verdict .big { font-size: 24px; font-weight: 700; margin: 2px 0 6px; }
+  .verdict .big { font-family: var(--serif); font-size: 32px; font-weight: 400; margin: 2px 0 6px; }
   .verdict .call { font-weight: 600; font-size: 13px; margin-bottom: 10px; }
-  .verdict.beating { border-color: rgba(52,211,153,0.45); } .verdict.beating .call { color: var(--green); }
-  .verdict.losing { border-color: rgba(245,101,122,0.45); } .verdict.losing .call { color: var(--red); }
+  .verdict.beating { border-color: var(--green); } .verdict.beating .call { color: var(--green); }
+  .verdict.losing { border-color: var(--red); } .verdict.losing .call { color: var(--red); }
   .verdict.unclear .call, .verdict.too_early .call { color: var(--gold); }
   .verdict .row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; margin: 4px 0; }
   .verdict .row .label { color: var(--muted); }
   .verdict-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-  .range { position: relative; height: 8px; background: #1a1e28; border-radius: 4px; margin: 6px 0 2px; }
+  .range { position: relative; height: 8px; background: var(--track); border-radius: 4px; margin: 6px 0 2px; }
   .range .zero { position: absolute; top: -3px; width: 1px; height: 14px; background: var(--muted); }
   .range .bar { position: absolute; height: 8px; border-radius: 4px; }
   .range .dot { position: absolute; top: -2px; width: 12px; height: 12px; border-radius: 6px; margin-left: -6px; background: var(--text); }
-  .seg { display: inline-flex; background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 3px; gap: 2px; }
-  .seg button { background: none; box-shadow: none; color: var(--muted); padding: 6px 12px; border-radius: 7px; font-weight: 600; font-size: 12.5px; }
-  .seg button.on { background: var(--accent-dim); color: var(--text); }
-  .bench { height: 10px; background: #1a1e28; border-radius: 5px; position: relative; overflow: hidden; }
+  .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 3px; gap: 2px; }
+  .seg button { background: none; border: 0; color: var(--muted); padding: 5px 12px; border-radius: 999px; font-weight: 500; font-size: 12.5px; }
+  .seg button:hover { color: var(--text); filter: none; }
+  .seg button.on { background: var(--text); color: var(--bg); }
+  .bench { height: 10px; background: var(--track); border-radius: 5px; position: relative; overflow: hidden; }
   .bench i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 5px; }
   .bench b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
   .beat-yes { color: var(--green); font-weight: 700; } .beat-no { color: var(--red); font-weight: 700; }
+  .acal-nav button, .acal-quick button, .acal-strip button, .acal-sel button, .more-btn { border-radius: 999px; }
+  .acal-sel.on { background: var(--accent-dim); }
+
+  /* Header */
+  .topbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+  .topbar .sub { font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; margin-top: 10px; }
+  .top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; position: relative; }
+  .navrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+
+  /* Numbered sections, Novair-style: (01) LABEL ---- description */
+  .sec { margin-bottom: 44px; }
+  .sec-head { display: flex; align-items: baseline; gap: 12px; padding-top: 12px; margin-bottom: 18px;
+    border-top: 1px solid var(--border); flex-wrap: wrap; }
+  .sec-no { font-family: var(--mono); font-size: 11px; color: var(--accent); }
+  .sec-title { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+  .sec-desc { margin-left: auto; color: var(--muted); font-size: 13px; max-width: 520px; text-align: right; }
+  .sec[hidden] { display: none; }
+
+  /* Overview */
+  .ov { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px; align-items: end; margin-bottom: 26px; }
+  .ov-label { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .ov-big { font-family: var(--serif); font-size: clamp(64px, 9vw, 128px); line-height: .9; letter-spacing: -0.03em; margin: 6px 0 10px; }
+  .ov-line { color: var(--muted); font-size: 14px; max-width: 46ch; }
+  .ov-line b { color: var(--text); font-weight: 600; }
+  .venues { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border); }
+  .venue { padding: 12px 14px 4px 0; border-right: 1px solid var(--border); margin-right: 14px; }
+  .venue:last-child { border-right: 0; margin-right: 0; }
+  .venue .ov-label { margin-bottom: 4px; }
+  .venue .v { font-family: var(--serif); font-size: 36px; line-height: 1; }
+  .venue .r { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .venue .r b { color: var(--text); font-weight: 500; }
+  @media (max-width: 700px) { .filters { position: static; } }
+  @media (max-width: 900px) { .ov { grid-template-columns: 1fr; } .sec-desc { margin-left: 0; text-align: left; } }
+  @media (max-width: 600px) { .venues { grid-template-columns: 1fr; } .venue { border-right: 0; margin-right: 0; border-bottom: 1px solid var(--border); padding-bottom: 10px; } }
+
+  /* Options menu (Morph-style "+ settings") */
+  .opts { position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: min(320px, calc(100vw - 32px));
+    background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px;
+    box-shadow: 0 16px 40px rgba(0,0,0,.18); }
+  .opts[hidden] { display: none; }
+  .opts h4 { font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+    font-weight: 500; margin: 14px 0 8px; }
+  .opts h4:first-child { margin-top: 0; }
+  .swatches { display: flex; gap: 8px; }
+  .swatches button { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+  .swatches button.on { border-color: var(--text); }
+  .opts label { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; cursor: pointer; }
+  .opts .seg { flex-wrap: wrap; }
 </style>
 </head>
 <body>
 
 <div class="topbar">
   <div>
-    <h1>📊 Bet Tracker</h1>
+    <h1>Bet<i>/</i>Tracker</h1>
     <div class="sub" id="lastUpdated">loading…</div>
   </div>
-  <div>
-    <button class="ghost" id="syncBtn" onclick="syncNow()">⟳ Sync Kalshi · Polymarket · Underdog</button>
+  <div class="top-actions">
+    <button class="ghost" id="syncBtn" onclick="syncNow()">Sync accounts</button>
     <button class="ghost" id="resolveBtn" onclick="resolveNow()" hidden>Resolve pending fills</button>
+    <button class="ghost" id="optsBtn" aria-expanded="false" aria-controls="opts">+ Options</button>
+    <div class="opts" id="opts" hidden>
+      <h4>Theme</h4>
+      <div class="seg" data-opt="theme"><button data-v="auto">Auto</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
+      <h4>Accent</h4>
+      <div class="swatches" data-opt="accent">
+        <button data-v="flare" title="Flare" style="background:#ff6b2b"></button><button data-v="cobalt" title="Cobalt" style="background:#4262ff"></button>
+        <button data-v="moss" title="Moss" style="background:#3e7d5b"></button><button data-v="brass" title="Brass" style="background:#b39469"></button>
+      </div>
+      <h4>Density</h4>
+      <div class="seg" data-opt="density"><button data-v="comfortable">Comfortable</button><button data-v="compact">Compact</button></div>
+      <h4>Show sections</h4>
+      <div id="optSections"></div>
+    </div>
   </div>
 </div>
 
-<div class="tabs">
-  <button class="tab active" data-tab="all" onclick="showTab('all')">All bets</button>
-  <button class="tab" data-tab="arb" onclick="showTab('arb')">Arb bot</button>
-  <button class="tab" data-tab="ev" onclick="showTab('ev')">+EV bot</button>
+<div class="navrow">
+  <div class="tabs">
+    <button class="tab active" data-tab="all" onclick="showTab('all')">All bets</button>
+    <button class="tab" data-tab="arb" onclick="showTab('arb')">Arb bot</button>
+    <button class="tab" data-tab="ev" onclick="showTab('ev')">+EV bot</button>
+  </div>
+  <span class="sub" id="syncInfo" style="font-family:var(--mono);font-size:11px"></span>
 </div>
 
 <div id="tab-all">
@@ -275,18 +361,34 @@
       <option value="polymarket_us">Polymarket US</option><option value="underdog">Underdog</option></select></label>
     <label>Sport <select id="fSport"><option value="">All</option></select></label>
     <span id="selChip"></span>
-    <span class="sub" id="syncInfo"></span>
   </div>
 
-  <div class="panel section" id="accCalPanel">
-    <h2 style="margin-bottom:4px">📅 Calendar</h2>
-    <div class="sub" style="margin-bottom:10px">Drag across days to see just those days · Ctrl/⌘-click adds or removes one day · Shift-click extends</div>
+  <section class="sec" data-sec="overview">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Overview</span><span class="sec-desc">Everything you’ve won or lost, all accounts together.</span></div>
+    <div class="ov">
+      <div><div class="ov-label" id="ovLabel">Total profit</div><div class="ov-big" id="ovBig">—</div><div class="ov-line" id="ovLine"></div></div>
+      <div class="venues" id="ovVenues"></div>
+    </div>
+    <div class="hero-grid" id="accHero"></div>
+  </section>
+
+  <section class="sec" data-sec="calendar" id="accCalPanel">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Calendar</span><span class="sec-desc">Drag across days to see just those days · Ctrl/⌘-click adds or removes one day · Shift-click extends.</span></div>
     <div id="accCalendar"></div>
-  </div>
+  </section>
 
-  <div class="panel section" id="clvFocus">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
-      <h2>📈 CLV — did you beat the line right before kickoff?</h2>
+  <section class="sec" data-sec="bankroll">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Bankroll</span><span class="sec-desc">Actual profit against what your bets were worth at the kickoff line. The gap between the lines is luck.</span></div>
+    <div id="accChart"></div>
+    <div class="chart-legend">
+      <span><span class="swatch" style="background:var(--accent)"></span>Actual</span>
+      <span><span class="swatch" style="background:var(--gold)"></span>At kickoff-line prices (after fees)</span>
+    </div>
+  </section>
+
+  <section class="sec" data-sec="clv" id="clvFocus">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Closing line value</span><span class="sec-desc">Did you beat the line right before kickoff? The best long-run sign of skill.</span></div>
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">
       <div class="seg" id="clvMethod">
         <button data-m="novig" class="on" title="Remove the market's margin from the kickoff line (fair odds)">No-vig fair odds</button>
         <button data-m="book" title="Compare with the kickoff price at the book you bet at, margin included">Same book</button>
@@ -328,10 +430,24 @@
     <h2>Bets <span class="muted" style="text-transform:none;font-weight:400">(click one for details)</span></h2>
     <div class="table-wrap" id="pkBets"></div>
     <div class="note" id="pkNote"></div>
-  </div>
+  </section>
 
-  <div class="panel section" id="udPanel">
-    <h2>🐶 Underdog Pick'em</h2>
+  <section class="sec" data-sec="breakdown">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Breakdown</span><span class="sec-desc">Results by account and by who placed the bet, by price paid, and by sport.</span></div>
+    <div class="cards" id="accCards" style="margin-bottom:var(--gap)"></div>
+    <div class="flex-gap">
+      <div class="panel">
+        <h2>Price paid vs. how often it won</h2>
+        <div id="priceBuckets"></div>
+        <div class="note">Straight bets held to settlement. Grey = the win rate the price implied, accent = how often they
+          actually won. You only profit where the accent bar beats grey by more than fees.</div>
+      </div>
+      <div class="panel"><h2>ROI by sport</h2><div id="sportBars"></div></div>
+    </div>
+  </section>
+
+  <section class="sec" data-sec="underdog" id="udPanel">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Underdog</span><span class="sec-desc">Pick’em entries split into legs, each against its kickoff line.</span></div>
     <div class="hero-grid" id="udHero" style="margin-bottom:12px"></div>
     <div class="sub" id="udBreakeven"></div>
     <h2 style="margin-top:14px">Kickoff line: Pinnacle vs. Kalshi vs. Underdog</h2>
@@ -346,70 +462,41 @@
       <div style="flex:1.4;min-width:320px"><h2>Legs by stat</h2><div class="table-wrap" id="udLegStat"></div></div>
       <div style="flex:1;min-width:260px"><h2>Higher vs. lower</h2><div class="table-wrap" id="udLegSide"></div></div>
     </div>
-    <div class="note">CLV per leg = the kickoff line (margin removed) minus your price (the leg's share of the payout: 53.5% on a 3.5x two-pick).
+    <div class="note">CLV per leg = the kickoff line (margin removed) minus Underdog's own odds on your pick (margin removed).
       Pinnacle is used when it has your exact line, then Kalshi, then Underdog's own board; when only a different number exists,
-      the leg is judged by whether your number was better. Click any row for its entry.</div>
-  </div>
+      the price is converted to your number (marked "est."). Click any row for its entry.</div>
+  </section>
 
-  <div class="section"><div class="hero-grid" id="accHero"></div></div>
-
-  <div class="section">
-    <div class="panel">
-      <h2>💰 Bankroll — actual vs. kickoff-line value</h2>
-      <div id="accChart"></div>
-      <div class="chart-legend">
-        <span><span class="swatch" style="background:var(--accent)"></span>Realized</span>
-        <span><span class="swatch" style="background:var(--gold);border-bottom:2px dashed var(--gold)"></span>At kickoff-line prices</span>
-      </div>
-      <div class="note">The gold line values every bet at the kickoff line (the last price before the game, after fees) instead of its result.
-        Over time, real skill shows up in the gold line; the gap between the two lines is luck.</div>
-    </div>
-  </div>
-
-  <div class="section">
-    <h2 style="margin-bottom:10px">Results breakdown</h2>
-    <div class="cards" id="accCards"></div>
-  </div>
-
-
-  <div class="section flex-gap">
-    <div class="panel">
-      <h2>Price paid vs. how often it won</h2>
-      <div id="priceBuckets"></div>
-      <div class="note">Straight bets held to settlement. Grey = the win rate the price implied, blue = how often they
-        actually won. You only profit where blue beats grey by more than fees.</div>
-    </div>
-    <div class="panel"><h2>ROI by sport</h2><div id="sportBars"></div></div>
-  </div>
-
-
-  <div class="panel section">
-    <h2>🎯 Open positions</h2>
+  <section class="sec" data-sec="open">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Open positions</span><span class="sec-desc">Bets that haven’t settled yet.</span></div>
     <div class="sub" id="accOpenInfo" style="margin-bottom:10px"></div>
     <div class="table-wrap" id="accOpen"></div>
-  </div>
+  </section>
 
+  <section class="sec" data-sec="extremes">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Biggest wins & losses</span><span class="sec-desc">Your largest single results.</span></div>
+    <div class="flex-gap">
+      <div class="panel"><h2>Biggest wins</h2><div class="table-wrap" id="accWins"></div></div>
+      <div class="panel"><h2>Biggest losses</h2><div class="table-wrap" id="accLosses"></div></div>
+    </div>
+  </section>
 
-  <div class="section flex-gap">
-    <div class="panel"><h2>Biggest wins</h2><div class="table-wrap" id="accWins"></div></div>
-    <div class="panel"><h2>Biggest losses</h2><div class="table-wrap" id="accLosses"></div></div>
-  </div>
-
-  <div class="panel section">
-    <h2>🕘 Recent bets</h2>
+  <section class="sec" data-sec="recent">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Recent bets</span><span class="sec-desc">The latest settled bets.</span></div>
     <div class="table-wrap" id="accRecent"></div>
-  </div>
+  </section>
 
-  <div class="panel section">
-    <h2>🏦 Whole-account check — what each account is worth vs. the money you put in</h2>
+  <section class="sec" data-sec="accounts">
+    <div class="sec-head"><span class="sec-no"></span><span class="sec-title">Accounts check</span><span class="sec-desc">What each account is worth against the money you put in.</span></div>
     <div id="accCash"></div>
-  </div>
+  </section>
+
 </div>
 
 <div id="tab-arb" hidden>
   <div id="arbErrors"></div>
   <div class="panel section" id="arbPanel">
-    <h2>🤖 Arb bot — Kalshi ↔ Polymarket hedged pairs</h2>
+    <h2>Arb bot — Kalshi ↔ Polymarket hedged pairs</h2>
     <div class="sub" id="arbSync" style="margin-bottom:12px"></div>
     <div class="hero-grid" id="arbHero" style="margin-bottom:14px"></div>
     <div class="flex-gap">
@@ -438,7 +525,7 @@
 
 <div class="section two-col">
   <div class="panel">
-    <h2>💰 Bankroll — realized vs. expected vs. CLV-implied</h2>
+    <h2>Bankroll — realized vs. expected vs. CLV-implied</h2>
     <div id="chart"></div>
     <div class="chart-legend">
       <span><span class="swatch" style="background:var(--accent)"></span>Realized</span>
@@ -447,7 +534,7 @@
     </div>
   </div>
   <div class="panel">
-    <h2>📅 Calendar</h2>
+    <h2>Calendar</h2>
     <div id="calendar"></div>
     <div class="cal-legend">
       <span class="cal-cell cal-neg"></span><span>loss day</span>
@@ -459,7 +546,7 @@
 </div>
 
 <div class="panel section" id="openPanel">
-  <h2>🎯 Open positions</h2>
+  <h2>Open positions</h2>
   <div id="openBudget" class="sub" style="margin-bottom:10px"></div>
   <div class="table-wrap"><table id="openTable"><thead>
     <tr><th>Match</th><th>Outcome</th><th>Venue</th><th>Size</th><th>Fair prob</th><th>Edge</th><th>Source</th><th>Age</th></tr>
@@ -483,7 +570,7 @@
 </div>
 
 <div class="panel section" id="liveDriftPanel">
-  <h2>⚡ Live short-horizon drift (replaces CLV for live bets)</h2>
+  <h2>Live short-horizon drift (replaces CLV for live bets)</h2>
   <div class="sub" style="margin-bottom:12px">Pregame CLV = closing line right before kickoff. Live bets use a
     different, honest metric instead: how the market moved at several fixed delays after
     the bet — "did it move toward my side", not "who won". Brier score (in the Real —
@@ -493,7 +580,7 @@
 </div>
 
 <div class="panel section">
-  <h2>⏱️ Live bets by game-time-elapsed at decision</h2>
+  <h2>Live bets by game-time-elapsed at decision</h2>
   <div class="sub" style="margin-bottom:12px">Early-game bets have little "convergence contamination" (the market
     catching up to the final result rather than genuine skill); late-game bets have a
     lot. If edge/calibration is concentrated early/mid rather than late, that's more
@@ -502,19 +589,19 @@
 </div>
 
 <div class="panel section">
-  <h2>🏆 Results by sport / family</h2>
+  <h2>Results by sport / family</h2>
   <div class="table-wrap"><table id="breakdownTable"><thead>
     <tr><th>Sport</th><th>Family</th><th>N</th><th>W-L</th><th>Win%</th><th>Staked</th><th>Realized</th><th>ROI</th><th>Brier</th><th>Expected edge</th></tr>
   </thead><tbody></tbody></table></div>
 </div>
 
 <div class="panel section" id="dynamicPanel">
-  <h2>🎛️ Dynamic (self-tuning) parameters</h2>
+  <h2>Dynamic (self-tuning) parameters</h2>
   <div id="dynamicList"></div>
 </div>
 
 <div class="panel section">
-  <h2>🕘 Recent real fills</h2>
+  <h2>Recent real fills</h2>
   <div class="table-wrap"><table id="recentTable"><thead>
     <tr><th>Match</th><th>Outcome</th><th>Fam</th><th>Src</th><th>Size</th><th>Ask</th><th>Fair</th><th>Odds</th><th>Edge</th><th>Result</th><th>PnL</th><th>CLV / Drift</th></tr>
   </thead><tbody></tbody></table></div>
@@ -533,8 +620,8 @@ const REFRESH_MS = 15000;
 
 function money(x, signed) {
   if (x === null || x === undefined) return '—';
-  const s = (signed && x >= 0 ? '+' : '') + x.toFixed(2);
-  return '$' + s;
+  const sign = x < 0 ? '−' : signed ? '+' : '';
+  return sign + '$' + Math.abs(x).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 function moneyShort(x, signed) {
   if (x === null || x === undefined) return '—';
@@ -1076,8 +1163,9 @@ function sumPlaced(list) {
 function calTint(v, max) {
   if (!v) return '';
   const a = (0.18 + 0.6 * Math.min(1, Math.abs(v) / max)).toFixed(2);
-  if (COUNT_METRIC(CAL.metric)) return `background:rgba(91,157,255,${a})`;
-  return `background:${v > 0 ? `rgba(52,211,153,${a})` : `rgba(245,101,122,${a})`}`;
+  const pc = Math.round(a * 100);
+  if (COUNT_METRIC(CAL.metric)) return `background:color-mix(in srgb, var(--accent) ${pc}%, var(--panel))`;
+  return `background:color-mix(in srgb, var(${v > 0 ? '--green' : '--red'}) ${pc}%, var(--panel))`;
 }
 
 function accCalendar() {
@@ -1664,8 +1752,6 @@ function renderAccounts(d) {
   $('accHero').innerHTML =
     heroClick('placed', heroCard('Bets placed', String(pl.total), '', `${[['kalshi', 'Kalshi'], ['polymarket_us', 'Polymarket'], ['underdog', 'Underdog']]
       .filter(([k]) => pl.by_venue[k]).map(([k, n]) => `${pl.by_venue[k]} ${n}`).join(' · ')}${pl.by_venue.underdog ? ` (${pl.underdog_legs} legs)` : ''} · ${pl.open} open`)) +
-    heroClick('finished', heroCard('Realized PnL', money(s.pnl + (d.credits || 0), true), cls(s.pnl + (d.credits || 0)),
-      d.credits ? `bets ${money(s.pnl, true)} + Polymarket refunds & bonuses ${money(d.credits, true)} · ${s.bets} finished bets` : `${s.bets} finished bets`)) +
     heroCard('At kickoff prices', last ? money(last.cumulative_clv_implied, true) : '—', last ? cls(last.cumulative_clv_implied) : 'muted', 'what the bets were worth at the kickoff line') +
     heroCard('ROI', pct(s.roi), s.roi == null ? 'muted' : cls(s.roi), `${money(s.staked)} staked · ${money(s.fees)} fees`) +
     heroCard('Win rate', s.win_rate == null ? '—' : pctPlain(s.win_rate, 1), 'muted', `${s.wins}-${s.losses}-${s.pushes}`) +
@@ -1673,6 +1759,7 @@ function renderAccounts(d) {
     heroClick('open', heroCard('Open', money(d.open_at_risk), 'muted', `${d.open.length} positions at risk`)) +
     heroCard('Max drawdown', money(d.max_drawdown, true), cls(d.max_drawdown), `streak now: ${esc(st.current || '—')}`);
 
+  renderOverview(d);
   accChart(days);
   accCalendar();
 
@@ -1690,6 +1777,7 @@ function renderAccounts(d) {
   const u = d.underdog, us = u.summary, ue = u.ev, um = u.market, uc = (d.clv_focus && d.clv_focus.underdog) || {};
   const hasUd = us.bets || ue.entries;
   $('udPanel').hidden = !hasUd;
+  numberSections();
   if (hasUd) {
     $('udHero').innerHTML =
       heroCard('Underdog P&L', money(us.pnl, true), cls(us.pnl), `${us.bets} settled · ${money(us.staked)} in fees`) +
@@ -1784,6 +1872,92 @@ function renderAccounts(d) {
 
 const PAGE_API_VERSION = 15;
 
+// --- Overview (01): the big number first (Michael 2026-10-21: "top should be
+// overall profit and stuff") --------------------------------------------
+function renderOverview(d) {
+  const s = d.summary, credits = d.credits || 0, total = s.pnl + credits, $ = id => document.getElementById(id);
+  const venue = document.getElementById('fVenue').value, days = document.getElementById('fDays').value;
+  const scope = SEL.dates.size ? ` · ${SEL.dates.size === 1 ? 'the picked day' : SEL.dates.size + ' picked days'}`
+    : days ? ` · last ${days} days` : ' · all time';
+  $('ovLabel').textContent = (venue ? `${venueName(venue)} profit` : 'Total profit') + scope;
+  const big = $('ovBig');
+  big.innerHTML = money(total, true);
+  big.className = 'ov-big click ' + cls(total);
+  big.dataset.hero = 'finished';
+  big.title = 'Every finished bet';
+  const first = d.bets.length ? Math.min(...d.bets.map(b => b.first_ts || Infinity)) : null;
+  const pl = d.placed || {total: 0};
+  $('ovLine').innerHTML = `<b>${pl.total.toLocaleString()}</b> bets placed${first && isFinite(first) ? ` since ${new Date(first * 1000).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}` : ''}
+    · ROI <b class="${s.roi == null ? '' : cls(s.roi)}">${pct(s.roi)}</b> on ${money(s.staked)} · ${money(s.fees)} in fees` +
+    (credits ? ` · includes ${money(credits)} of Polymarket refunds &amp; bonuses` : '');
+  const byV = Object.fromEntries(d.by_venue.map(g => [g.group, g]));
+  const ka = d.kalshi_account, rec = d.reconcile_polymarket, cash = d.cash || {};
+  const pmUp = rec && rec.positions_value != null ? rec.reported + rec.positions_value - (cash.your_money_in ?? (cash.deposits - cash.withdrawals)) : null;
+  const fund = Object.fromEntries(((d.underdog || {}).by_funding || []).map(g => [g.group, g]));
+  const row = (label, v, signed = true) => v == null ? '' : `<div class="r"><span>${label}</span><b class="${signed ? cls(v) : ''}">${money(v, signed)}</b></div>`;
+  const card = (key, name, rows) => {
+    const g = byV[key];
+    if (!g) return '';
+    return `<div class="venue click" data-field="venue" data-value="${key}" data-title="${esc(name)}">
+      <div class="ov-label">${name}</div><div class="v ${cls(g.pnl)}">${money(g.pnl, true)}</div>
+      <div class="r"><span>${g.bets} settled · ROI</span><b class="${g.roi == null ? '' : cls(g.roi)}">${pct(g.roi)}</b></div>${rows}</div>`;
+  };
+  $('ovVenues').innerHTML =
+    card('kalshi', 'Kalshi', ka && !SEL.dates.size && !days ? row('Account up (all time)', ka.up) : '') +
+    card('polymarket_us', 'Polymarket', row('Refunds & bonuses', credits || null) +
+      (pmUp != null && !SEL.dates.size && !days ? row('Account up (all time)', pmUp) : '')) +
+    card('underdog', 'Underdog', (fund.cash ? row('Cash entries', fund.cash.pnl) : '') + (fund.bonus ? row('Bonus entries', fund.bonus.pnl) : ''));
+  numberSections();
+}
+
+// --- section numbers, options menu (theme / accent / density / sections) ----
+const SECTIONS = [['overview', 'Overview'], ['calendar', 'Calendar'], ['bankroll', 'Bankroll'], ['clv', 'Closing line value'],
+  ['breakdown', 'Breakdown'], ['underdog', 'Underdog'], ['open', 'Open positions'], ['extremes', 'Biggest wins & losses'],
+  ['recent', 'Recent bets'], ['accounts', 'Accounts check']];
+const OPT_KEY = 'betTrackerOptions';
+let OPTS = {theme: 'auto', accent: 'flare', density: 'comfortable', hidden: []};
+try { OPTS = {...OPTS, ...JSON.parse(localStorage.getItem(OPT_KEY) || '{}')}; } catch (e) { /* private window: defaults */ }
+function saveOpts() { try { localStorage.setItem(OPT_KEY, JSON.stringify(OPTS)); } catch (e) { /* not saved */ } }
+function applyOpts() {
+  const root = document.documentElement;
+  if (OPTS.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = OPTS.theme;
+  if (OPTS.accent === 'flare') delete root.dataset.accent; else root.dataset.accent = OPTS.accent;
+  root.dataset.density = OPTS.density;
+  for (const g of document.querySelectorAll('#opts [data-opt]'))
+    for (const b of g.querySelectorAll('[data-v]')) b.classList.toggle('on', b.dataset.v === OPTS[g.dataset.opt]);
+  for (const sec of document.querySelectorAll('#tab-all .sec[data-sec]'))
+    sec.dataset.userHidden = OPTS.hidden.includes(sec.dataset.sec) ? '1' : '';
+  document.getElementById('optSections').innerHTML = SECTIONS.map(([k, n]) =>
+    `<label><input type="checkbox" data-secopt="${k}" ${OPTS.hidden.includes(k) ? '' : 'checked'}> ${n}</label>`).join('');
+  numberSections();
+}
+function numberSections() {
+  let n = 0;
+  for (const sec of document.querySelectorAll('#tab-all .sec[data-sec]')) {
+    const off = sec.dataset.userHidden === '1';
+    sec.style.display = off ? 'none' : '';
+    if (off || sec.hidden) { sec.querySelector('.sec-no').textContent = ''; continue; }
+    sec.querySelector('.sec-no').textContent = `(${String(++n).padStart(2, '0')})`;
+  }
+}
+document.getElementById('optsBtn').addEventListener('click', e => {
+  const box = document.getElementById('opts'), open = box.hidden;
+  box.hidden = !open; e.currentTarget.setAttribute('aria-expanded', String(open));
+});
+document.addEventListener('click', e => {
+  const box = document.getElementById('opts');
+  if (!box.hidden && !e.target.closest('#opts, #optsBtn')) { box.hidden = true; document.getElementById('optsBtn').setAttribute('aria-expanded', 'false'); }
+  const b = e.target.closest('#opts [data-opt] [data-v]');
+  if (b) { OPTS[b.closest('[data-opt]').dataset.opt] = b.dataset.v; saveOpts(); applyOpts(); if (ACC) renderAccounts(ACC); }
+});
+document.addEventListener('change', e => {
+  const c = e.target.closest('[data-secopt]');
+  if (!c) return;
+  OPTS.hidden = OPTS.hidden.filter(k => k !== c.dataset.secopt).concat(c.checked ? [] : [c.dataset.secopt]);
+  saveOpts(); applyOpts();
+});
+applyOpts();
+
 const TABLE_ROWS = 50;
 function fitTables() {
   for (const t of document.querySelectorAll('.table-wrap table')) {
@@ -1829,7 +2003,7 @@ async function syncNow() {
   try { await fetch('/api/accounts/sync', {method: 'POST'}); }
   finally {
     btn.disabled = false;
-    btn.textContent = '⟳ Sync Kalshi · Polymarket · Underdog';
+    btn.textContent = 'Sync accounts';
     refreshAccounts();
   }
 }
