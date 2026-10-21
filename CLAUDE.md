@@ -5104,3 +5104,54 @@ labels, rounded shadowed cards, cobalt accent). Options -> Style adds
 **Sport** (Bebas Neue scoreboard numbers) and **Editorial** (the
 bone/serif look). Style tokens: `--display`/`--dw`; per-style overrides
 are `:root[data-style=...]` blocks; accent "default" follows the style.
+
+## +EV paper test on Pinnacle's free feed — 2026-10-21
+
+Michael asked whether SportsGameOdds ($500) is worth buying; the +EV bot
+never placed a single bet (ev_fills empty) in the month it had real
+sharp data, and the trial key is dead. Built a free, pre-game-only paper
+test first (Michael: "lets just build the pregame version first. but i am
+likely going to buy sportsgameodds api soon").
+- `bot/pinnacle_sharp.py` turns Pinnacle's guest feed (the key its site
+  ships, `bot/pinnacle_props.py`) into the same NormalizedSharp* records
+  `bot/sharp_ingest.py` builds, so matching/fees are reused unchanged.
+  Full game only, half-point lines only (a whole line pushes at Pinnacle
+  but loses on Kalshi), pre-game only, power devig, n_books=1.
+  Measured live: the feed is a CDN cache, ~5-15 min old (max-age 333-904,
+  responses 500-750s old); polling faster re-reads the same copy. It
+  answers from the PC but returns 403 to the AWS server, so this runs on
+  the PC. Circa has no public lines; BetOnline's odds API needs a token;
+  Bookmaker's lines.bookmaker.eu is public (not wired in yet, freshness
+  unmeasured).
+- `bot/ev_paper.py` (`python -m bot.ev_paper [--once|--report]`) logs a
+  paper bet when a Kalshi/Polymarket side's edge after fees clears
+  `EV_PAPER_MIN_EDGE` (1%), keeps refreshing its sharp price until the
+  start (= kickoff line), grades CLV, and settles Kalshi bets from Kalshi.
+  It imports no order code (a test checks this) - config.EV_DRY_RUN is
+  False. `EV_PAPER_SOURCE=sgo` switches to SportsGameOdds once a key is
+  active. DB `data/ev_paper.db`. Auto-starts at login via
+  `tools/start_ev_paper.ps1` (Startup entry `arb-bot-ev-paper.cmd`), log
+  `logs/ev_paper.log`. A cycle takes ~3.5 min (Polymarket prices paced 2s).
+- REAL BUG fixed in the live +EV path: Polymarket spread records use the
+  unsigned "TEAM wins by more than L" shape (since the 2026-10-09 wording
+  change) while sharp lines are signed, so the favorite never matched and
+  "dog|6.5" (dog wins by MORE than 6.5) matched sharp "dog +6.5 covers".
+  `ev_spread_reconstruct.sign_polymarket_spreads()` now converts them
+  (TEAM -L same sides; OTHER +L sides swapped, cover_is_long flipped),
+  wired into ev_registry's NFL/CFB/MLB spread wrappers.
+- First full cycle (Oct 21, Wed morning): 941 matched sides; Kalshi sits a
+  steady 0.5-1.3 pts above Pinnacle's no-vig price (median edge about -2%
+  after fees in every family, no lopsided outliers = no side/sign bug);
+  best +1.5%. Polymarket listed only moneylines at that hour (it posts
+  spreads/totals closer to game time). 1,862 tests.
+Second follow-up - Michael: "this is not yet at all. old one is sooo much
+better... find more modulify design that is cool". Went through all 11
+saved Modulify templates; new default style **Studio**, from Novair (his
+coolest save): warm black with a faint orange top glow (or Novair's bone in
+light), Archivo at font-stretch 125% / 800 for every number and section
+title, Instrument Serif italic taglines, JetBrains Mono labels with
+"01 / " counters (Novair's "RESULTS / 02"), the big total with "+$" in the
+accent and small raised cents (Novair's "45%"), camera-frame corner
+brackets around the overview, numbered tabs ("01 All bets"). Styles are
+now always explicit (`<html data-style>`): studio (default), clean, sport,
+editorial.
