@@ -37,6 +37,7 @@ import websockets
 
 from . import config
 from .kalshi_auth import KalshiAuthError, auth_headers, load_private_key
+from . import latency
 from .kalshi_orderbook import OrderBook, SequenceGap
 
 log = logging.getLogger("kalshi_ws")
@@ -263,6 +264,7 @@ class KalshiOrderBookStream:
 
         book.apply_delta(_translate_delta(raw), seq, ts=time.time(),
                          check_seq=False)
+        _note_exchange_time(book, raw)
         self._emit(book, "delta")
 
     def _on_trade(self, m: dict) -> None:
@@ -283,15 +285,26 @@ class KalshiOrderBookStream:
             return
         price = raw.get("yes_price_dollars")
         book.record_trade(time.time(), round(float(price), 4) if price is not None else None)
+        _note_exchange_time(book, raw)
         self._emit(book, "trade")
 
     def _emit(self, book: OrderBook, event: str) -> None:
         if self.on_change is None:
             return
         try:
-            self.on_change(book, event)
+            with latency.timed("kalshi_handle_ms"):
+                self.on_change(book, event)
         except Exception:  # noqa: BLE001 - a bad callback must not kill the stream
             log.exception("on_change callback raised")
+
+
+def _note_exchange_time(book, raw: dict) -> None:
+    """Kalshi stamps every delta/trade with its own event time (`ts_ms`,
+    confirmed live 2026-10-21). Kept on the book so a later decision can be
+    timed from the exchange event, and recorded as feed delay."""
+    ts_ms = raw.get("ts_ms")
+    book.exchange_ts_ms = ts_ms
+    latency.record("kalshi_feed_ms", latency.since_epoch_ms(ts_ms))
 
 
 # --- observer entrypoint -------------------------------------------------

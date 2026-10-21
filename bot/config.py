@@ -707,6 +707,10 @@ KALSHI_LIVE_COMBO_MAX_TICKERS = int(os.environ.get("KALSHI_LIVE_COMBO_MAX_TICKER
 # Player-prop ladders are scanned and logged, but only traded with this on
 # (2026-10-21: watch-only first, to see whether prop gaps last longer).
 KALSHI_COMBO_PROPS_LIVE = os.environ.get("KALSHI_COMBO_PROPS_LIVE", "0") == "1"
+# bot/latency.py: time the feeds, our own processing and orders (read-only,
+# never changes behavior). Summaries every LATENCY_REPORT_S seconds.
+LATENCY_METRICS = os.environ.get("LATENCY_METRICS", "1") == "1"
+LATENCY_REPORT_S = float(os.environ.get("LATENCY_REPORT_S", "300"))
 KALSHI_LIVE_COMBO_LOG_EVERY_S = float(os.environ.get("KALSHI_LIVE_COMBO_LOG_EVERY_S", "5"))
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill
                                       # before treating it as a leg failure

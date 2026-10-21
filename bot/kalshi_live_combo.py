@@ -145,6 +145,7 @@ class LiveComboScanner:
 
     def on_change(self, book, event=None):
         t = book.market_ticker
+        self._event_ms = getattr(book, "exchange_ts_ms", None)
         for side in ("yes", "no"):
             if (t, side) not in self.by_leg:
                 continue
@@ -204,6 +205,8 @@ class LiveComboScanner:
         if key in self._pending:
             return
         self._pending.add(key)
+        from . import latency
+        latency.record("combo_trigger_ms", latency.since_epoch_ms(getattr(self, "_event_ms", None)))
         loop = asyncio.get_running_loop()
 
         def run():
@@ -228,6 +231,8 @@ def _sighting_path():
 async def run_forever() -> None:
     from .kalshi_ws import KalshiOrderBookStream
     trader = KalshiComboTrader()
+    from . import latency
+    latency_tasks = latency.start("kalshi_combo")  # noqa: F841 - read-only timing
     log.warning("all-Kalshi LIVE combo scanner started: real orders %s (min edge %.3f, 1 contract/leg)",
                 "ON" if config.KALSHI_COMBO_LIVE and not config.DRY_RUN else "OFF",
                 config.KALSHI_COMBO_MIN_EDGE)

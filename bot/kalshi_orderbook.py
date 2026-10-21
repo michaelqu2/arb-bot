@@ -78,6 +78,7 @@ class OrderBook:
         # was 11 hours old); this lets callers tell "quoted" apart from
         # "actually being traded right now".
         self.last_trade_ts: float | None = None
+        self.exchange_ts_ms = None   # Kalshi's own time for the last update (bot/latency.py)
         # the traded price (dollars, this ticker's own yes side) from that
         # SAME trade - lets a caller check not just recency but whether the
         # trade happened anywhere near the currently quoted ask, catching a

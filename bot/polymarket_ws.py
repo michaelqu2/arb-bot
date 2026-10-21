@@ -32,7 +32,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable
 
-from . import config
+from . import config, latency
 from .polymarket_orderbook import OrderBook
 
 log = logging.getLogger("polymarket_ws")
@@ -117,10 +117,12 @@ class PolymarketOrderBookStream:
         if book is None:
             return
         book.apply(md, ts=time.time())
+        latency.record("pm_feed_ms", latency.since_iso(md.get("transactTime")))
         if self.on_change is None:
             return
         try:
-            self.on_change(book)
+            with latency.timed("pm_handle_ms"):
+                self.on_change(book)
         except Exception:  # noqa: BLE001 - a bad callback must not kill the stream
             log.exception("on_change callback raised")
 

@@ -3728,6 +3728,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                 if config.MEMDIAG:
                     _memdiag()
         paper_task = asyncio.ensure_future(_paper_summary())
+        from . import latency as _latency
+        _latency_tasks = _latency.start("live_detector")  # noqa: F841 - read-only timing
     fill_stream = fill_task = backstop_task = release_task = warm_task = None
     if risk_manager is not None:
         started_at = time.time()

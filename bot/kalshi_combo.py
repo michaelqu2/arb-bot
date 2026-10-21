@@ -36,7 +36,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import config, executor, kalshi_auth
+from . import config, executor, kalshi_auth, latency
 from .risk_manager import RiskManager
 
 log = logging.getLogger("arb_bot.kalshi_combo")
@@ -128,6 +128,7 @@ class KalshiComboTrader:
         # the single-market endpoint lagged the book too during fast moves
         # (BYU wins read 0.67 there while the book said 0.38), and the first
         # real combo fired on a stale 0.36 for its other leg, which missed.
+        t_check = time.perf_counter()
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 fa = pool.submit(self._quote, a, a_side)
@@ -136,6 +137,7 @@ class KalshiComboTrader:
         except Exception as e:  # noqa: BLE001
             log.warning("combo %s / %s: fresh order-book read failed (%s)", a, b, e)
             return None
+        latency.record("combo_recheck_ms", (time.perf_counter() - t_check) * 1000.0)
         pa, sa = qa if qa else (None, 0.0)
         pb, sb = qb if qb else (None, 0.0)
         why = None
@@ -176,6 +178,7 @@ class KalshiComboTrader:
                "a_result": ra["state"], "b_result": rb["state"],
                "a_fill_px": ra.get("fill_price"), "b_fill_px": rb.get("fill_price"),
                "seconds": round(time.time() - t0, 3)}
+        latency.record("combo_order_ms", rec["seconds"] * 1000.0)
         rec["outcome"] = self._settle(kind, rec, ra, rb, coef)
         _log_attempt(rec)
         return rec
