@@ -1752,19 +1752,26 @@ function renderAccounts(d) {
   renderArb(d.arb);
 
   const cash = d.cash, rec = d.reconcile_polymarket;
-  $('accCash').innerHTML = `<div class="cards"><div class="card">
-      <div class="row"><span class="label">Deposits</span><span>${money(cash.deposits)}</span></div>
-      <div class="row"><span class="label">Withdrawals</span><span>${money(cash.withdrawals)}</span></div>
-      <div class="row"><span class="label">Bonuses</span><span>${money(cash.bonuses)}</span></div>
-      <div class="row"><span class="label">Transfers</span><span>${money(cash.transfers)}</span></div>
-      <div class="row"><span class="label">Net money in</span><span>${money(cash.net_in)}</span></div></div></div>` +
-    (rec ? `<div class="note">Check: money in + every trade = ${money(rec.implied)}. Polymarket reports ${money(rec.reported)}, which includes
-      ${money(rec.margin)} held as collateral for open short positions, so its cash is ${money(rec.reported - rec.margin)}.
-      Difference: ${money(rec.gap, true)} — a fixed amount that doesn't change as you trade (it was −$150 on Oct 13, matching
-      one of your two $150 deposits on Jul 5 / Jul 7), so it's a one-off cash item Polymarket's activity feed doesn't show, not a trade.</div>` : '');
+  const pmTrade = (d.by_venue.find(g => g.group === 'polymarket_us') || {}).pnl;
+  const acctValue = rec && rec.positions_value != null ? rec.reported + rec.positions_value : null;
+  const deposited = cash.deposits - cash.withdrawals;
+  const up = acctValue == null ? null : acctValue - deposited;
+  $('accCash').innerHTML = `<div class="cards"><div class="card"><h3>The account</h3>
+      ${acctValue == null ? '' : `<div class="row"><span class="label">Worth now</span><span>${money(acctValue)} <span class="muted">(cash ${money(rec.reported)} + open positions ${money(rec.positions_value)})</span></span></div>`}
+      <div class="row"><span class="label">You deposited − withdrew</span><span>${money(cash.deposits)} − ${money(cash.withdrawals)} = ${money(deposited)}</span></div>
+      ${up == null ? '' : `<div class="row"><span class="label"><b>Up on the account</b></span><span class="${cls(up)}"><b>${money(up, true)}</b></span></div>`}
+    </div><div class="card"><h3>Where it came from</h3>
+      <div class="row"><span class="label">Trading (settled, after fees)</span><span class="${cls(pmTrade)}">${money(pmTrade, true)}</span></div>
+      <div class="row"><span class="label">Bonuses</span><span>${money(cash.bonuses, true)}</span></div>
+      <div class="row"><span class="label">Transfers in <span class="muted">(Polymarket gives no reason)</span></span><span>${money(cash.transfers, true)}</span></div>
+      ${up == null ? '' : `<div class="row"><span class="label">Open positions vs. what they cost, and the rest</span><span>${money(up - pmTrade - cash.bonuses - cash.transfers, true)}</span></div>`}
+    </div></div>` +
+    (rec ? `<div class="note">Check: money in + every trade = ${money(rec.implied)}; Polymarket reports a balance of ${money(rec.reported)} (difference ${money(rec.gap, true)}).
+      ${money(rec.margin)} of that balance is held as collateral for open short positions - it's still your money.
+      "Trading" counts transfers as money you put in; if they were rewards or payouts from Polymarket rather than your own money, they're profit too.</div>` : '');
 }
 
-const PAGE_API_VERSION = 12;
+const PAGE_API_VERSION = 13;
 
 const TABLE_ROWS = 50;
 function fitTables() {

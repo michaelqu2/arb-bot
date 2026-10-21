@@ -5029,3 +5029,20 @@ bot.play_probe --report [YYYYMMDD]`: for each score change, lead = first
 >=3c move of that game's home-team winner mid within +-30s minus our receipt
 time; positive = the free feed was first. Unmatched team codes are skipped,
 never guessed (ALIASES map ESPN codes to Kalshi's).
+
+**Actual profit verified per venue + Polymarket account view - 2026-10-21**
+(Michael: "are you sure the actual profit is accurate", then "why is
+polymarket one so off. i should be up"). Every venue matches its own
+records: Kalshi to the cent on all 727 settled markets (Kalshi's settlement
+`revenue` leaves out the $1 it pays at trade time for each matched YES+NO
+pair - $460.83 here - so its settlements alone read -$201.70 vs the true
++$259.13), Underdog = payouts - fees on all 93 entries, Polymarket ledger =
+currentBalance within 13 cents. CORRECTION: the earlier "-$150 constant gap"
+was my error - `reconcile_polymarket` subtracted marginRequirement, but
+that collateral is a hold inside currentBalance, not missing money. The
+Polymarket sync now also stores the open positions' cashValue
+(`positions_value`), and the money panel shows the whole account: worth
+now (cash + positions) - (deposits - withdrawals) = up $544.78, made of
+trading +$53 after $448 fees, bonuses +$120, seven "transfers" +$389.16
+(Polymarket gives no reason code for them - Michael to say whether they
+were his own money or rewards), open positions -$17.

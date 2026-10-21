@@ -254,6 +254,9 @@ def test_reconcile_polymarket():
             {"venue": "polymarket_us", "kind": "deposit", "amount": 50, "status": "rejected"}]
     rec = a.reconcile_polymarket(rows, cash, 104.0)
     assert rec["implied"] == pytest.approx(105.0) and rec["gap"] == pytest.approx(-1.0)
+    # the collateral held against open shorts is part of the reported balance,
+    # not missing money (the first version subtracted it: a false -$150 gap)
+    assert a.reconcile_polymarket(rows, cash, 104.0, margin=150.0)["gap"] == pytest.approx(-1.0)
 
 
 # --- sync (stored in the per-test temp DB, see conftest.py) -------------------
