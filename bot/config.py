@@ -703,7 +703,10 @@ KALSHI_COMBO_RISK_STATE_PATH = os.environ.get("KALSHI_COMBO_RISK_STATE_PATH",
 # bot/kalshi_live_combo.py: prices combos from the live WebSocket book (the
 # bulk /markets list lags in-play by 2-17c). Structure rebuilt this often:
 KALSHI_LIVE_COMBO_RESCAN_S = float(os.environ.get("KALSHI_LIVE_COMBO_RESCAN_S", "600"))
-KALSHI_LIVE_COMBO_MAX_TICKERS = int(os.environ.get("KALSHI_LIVE_COMBO_MAX_TICKERS", "8000"))
+KALSHI_LIVE_COMBO_MAX_TICKERS = int(os.environ.get("KALSHI_LIVE_COMBO_MAX_TICKERS", "12000"))
+# Player-prop ladders are scanned and logged, but only traded with this on
+# (2026-10-21: watch-only first, to see whether prop gaps last longer).
+KALSHI_COMBO_PROPS_LIVE = os.environ.get("KALSHI_COMBO_PROPS_LIVE", "0") == "1"
 KALSHI_LIVE_COMBO_LOG_EVERY_S = float(os.environ.get("KALSHI_LIVE_COMBO_LOG_EVERY_S", "5"))
 LEG_FILL_TIMEOUT_SECONDS = 5         # how long to wait for the 2nd leg to fill
                                       # before treating it as a leg failure

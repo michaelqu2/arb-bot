@@ -92,3 +92,36 @@ def test_unchanged_best_ask_is_not_re_priced(monkeypatch):
     sc = klc.LiveComboScanner(klc.build_structure(_lm), Trader())
     _run(sc, [_book(GAME, yes_ask_c=60), _book(SP2, no_ask_c=30), _book(SP2, no_ask_c=30)])
     assert sc.sightings == 1
+
+
+# ------------------------------------------------------------- player props
+PEV = "KXNFLRECYDS-26OCT25DENARI"
+HIG40, HIG50 = f"{PEV}-ARIEHIGGINS84-40", f"{PEV}-ARIEHIGGINS84-50"
+FRA40, FRA50 = f"{PEV}-DENTFRANKLIN11-40", f"{PEV}-DENTFRANKLIN11-50"
+PROP_BOOKS = {"KXNFLRECYDS": [_m(HIG40, PEV, 39.5), _m(HIG50, PEV, 49.5),
+                              _m(FRA40, PEV, 39.5), _m(FRA50, PEV, 49.5)]}
+
+
+def _plm(series_ticker):
+    return PROP_BOOKS.get(series_ticker, [])
+
+
+def test_prop_ladders_never_pair_two_players():
+    combos = klc.build_structure(_plm)
+    pairs = {(c[2], c[4]) for c in combos}
+    assert pairs == {(HIG40, HIG50), (FRA40, FRA50)}
+    assert all(c[3] == "yes" and c[5] == "no" and c[1] == 0.07 for c in combos)
+
+
+def test_prop_sightings_are_watch_only_unless_switched_on(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "KALSHI_COMBO_MIN_EDGE", 0.01)
+    monkeypatch.setattr(config, "KALSHI_COMBO_PROPS_LIVE", False)
+    tr = Trader()
+    p = tmp_path / "s.jsonl"
+    sc = klc.LiveComboScanner(klc.build_structure(_plm), tr, log_path=lambda: str(p))
+    _run(sc, [_book(HIG40, yes_ask_c=60), _book(HIG50, no_ask_c=30)])
+    assert tr.calls == [] and sc.sightings == 1 and p.read_text().strip()
+    monkeypatch.setattr(config, "KALSHI_COMBO_PROPS_LIVE", True)
+    sc2 = klc.LiveComboScanner(klc.build_structure(_plm), tr)
+    _run(sc2, [_book(HIG40, yes_ask_c=60), _book(HIG50, no_ask_c=30)])
+    assert [(c[1], c[3]) for c in tr.calls] == [(HIG40, HIG50)]

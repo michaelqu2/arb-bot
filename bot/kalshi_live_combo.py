@@ -70,7 +70,43 @@ def build_structure(list_markets=None):
                 if g:
                     for b in ms:
                         combos.append((s + "+ML", c, g, "yes", b["ticker"], "no"))
+    for s in PROP_LADDERS:
+        groups = collections.defaultdict(list)
+        for m in lm(series_ticker=s):
+            if m.get("strike_type") != "greater" or m.get("floor_strike") is None:
+                continue
+            groups[prop_ladder_key(m)].append(m)
+        for ms in groups.values():
+            ms.sort(key=lambda m: m["floor_strike"])
+            for i, a in enumerate(ms):
+                for b in ms[i + 1:]:
+                    if b["floor_strike"] > a["floor_strike"]:
+                        combos.append((s, PROP_FEE_COEF, a["ticker"], "yes", b["ticker"], "no"))
     return combos
+
+
+# Player-prop ladders (2026-10-21, Michael: "what if we try more niche market
+# like player"). Ticker shape <series>-<event>-<PLAYER>-<line>, e.g.
+# KXNFLRECYDS-26OCT25DENARI-ARIEHIGGINS84-40 (40+ receiving yards). The
+# game-line key (`ladder_key`) strips digits from the LAST segment, which for
+# props is just the line - it would lump every player in a game into one
+# ladder and pair different players' lines. Props are keyed by everything
+# before the line, i.e. one ladder per player per stat. The "...PROT" twins
+# of these series carry identical rules text and are left out.
+PROP_LADDERS = ["KXNFLRECYDS", "KXNFLPASSYDS", "KXNFLREC", "KXNFLPASSTDS", "KXNFLTD",
+                "KXNBAPTS", "KXNBAREB", "KXNBAAST", "KXNBA3PT", "KXNBAPRA",
+                "KXMLBHIT", "KXMLBHR", "KXMLBKS", "KXMLBHRR"]
+# Prop fee multipliers aren't verified per series: price every prop at the
+# full 0.07 base (the higher fee - it can only make a combo look worse).
+PROP_FEE_COEF = 0.07
+
+
+def prop_ladder_key(m):
+    return m["ticker"].rsplit("-", 1)[0]
+
+
+def is_prop(kind: str) -> bool:
+    return kind in PROP_LADDERS
 
 
 def book_ask(book, side: str):
@@ -139,6 +175,8 @@ class LiveComboScanner:
         self.sightings += 1
         self._record(cb, edge, pa, sa, pb, sb)
         if edge >= config.KALSHI_COMBO_MIN_EDGE and self.trader is not None:
+            if is_prop(cb[0]) and not config.KALSHI_COMBO_PROPS_LIVE:
+                return      # props are watch-only until KALSHI_COMBO_PROPS_LIVE=1
             self._dispatch(cb)
 
     def _record(self, cb, edge, pa, sa, pb, sb):
