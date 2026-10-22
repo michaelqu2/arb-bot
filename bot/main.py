@@ -372,6 +372,8 @@ def _process_matched_game(game, risk_manager, cycle_ts):
             opp["leg_2"], opp["leg_2_price"],
             opp["combined_cost"], opp["est_fees"], opp["net_edge"],
         )
+        if not config.CROSS_VENUE_LIVE:
+            continue        # cross-venue orders paused (2026-10-22) - logged only
         # LegFailure / SystemExit propagate to poll_once, which stops the
         # cycle (leg failure) or the whole bot (kill switch).
         executor.execute_matched_opportunity(

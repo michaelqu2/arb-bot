@@ -2323,7 +2323,74 @@ def _maybe_execute(live, combo: dict, risk_manager, now: float) -> None:
     if last is not None and now - last < config.ARB_RETRY_COOLDOWN_S:
         return
     live.last_exec_attempt = now
+    if not config.CROSS_VENUE_LIVE:
+        _schedule_pm_book_probe(live, combo)
+        return
     _attempt_real_execution(live, combo, risk_manager)
+
+
+_PM_PROBE = {"last": 0.0, "busy": False, "backoff_until": 0.0}
+
+
+def _schedule_pm_book_probe(live, combo: dict) -> None:
+    """Cross-venue paused: instead of trading, read Polymarket's REST order
+    book for the leg we would have bought and log it next to what our
+    WebSocket view showed (2026-10-22). Answers whether the cheap
+    Polymarket price was really there or our feed was behind. Read-only,
+    rate-limited, never on the event loop."""
+    if not config.PM_BOOK_PROBE:
+        return
+    now = time.time()
+    if _PM_PROBE["busy"] or now < _PM_PROBE["backoff_until"] or now - _PM_PROBE["last"] < config.PM_BOOK_PROBE_GAP_S:
+        return
+    pm_map = (getattr(live, "exec_map", None) or {}).get("pm") or {}
+    side = combo["leg_2"].split(":", 1)[1]
+    if side not in pm_map:
+        return
+    slug, physical = pm_map[side]
+    p = live.matched.polymarket.sides[side]
+    meta = getattr(live, "pm_meta", None)
+    rec = {"game_key": live.matched.game_key, "slug": slug, "physical": physical,
+           "edge": combo.get("net_edge"), "stream_ask": p.ask, "stream_size": p.ask_size,
+           "stream_seen_age_s": round(now - meta[0], 3) if meta else None,
+           "stream_tx": meta[2] if meta else None, "kalshi_ask": combo.get("leg_1_price")}
+    _PM_PROBE["last"], _PM_PROBE["busy"] = now, True
+    try:
+        asyncio.get_running_loop().run_in_executor(None, _pm_book_probe, rec, now)
+    except RuntimeError:
+        _PM_PROBE["busy"] = False      # no running loop (tests call recompute directly)
+
+
+def _pm_book_probe(rec: dict, t_decide: float) -> None:
+    from .polymarket_orderbook import OrderBook as PMBook
+    try:
+        client = executor._polymarket_client()
+        try:
+            t0 = time.time()
+            resp = client.markets.book(rec["slug"])
+            t1 = time.time()
+        finally:
+            executor._pm_release(client)
+        md = resp.get("marketData") or resp
+        book = PMBook(rec["slug"])
+        book.apply(md, ts=t1)
+        q = book.long_ask() if rec["physical"] == "long" else book.short_ask()
+        rec.update({"rest_ask": q[0] if q else None, "rest_size": q[1] if q else None,
+                    "rest_tx": md.get("transactTime"), "rest_fetch_s": round(t1 - t0, 3),
+                    "decide_to_rest_s": round(t1 - t_decide, 3)})
+        if rec["stream_ask"] is not None and q:
+            rec["still_there"] = q[0] <= rec["stream_ask"] + 1e-9 and q[1] >= 1
+        log.info("PM BOOK PROBE %s %s stream %s x%s -> REST %s x%s", rec["game_key"], rec["physical"],
+                 rec["stream_ask"], rec["stream_size"], rec.get("rest_ask"), rec.get("rest_size"))
+        folder = os.path.dirname(os.path.abspath(config.DB_PATH))
+        with open(os.path.join(folder, time.strftime("pm_book_probe_%Y%m%d.jsonl")), "a") as f:
+            f.write(json.dumps({"t": round(t_decide, 3), **rec}) + "\n")
+    except Exception as e:  # noqa: BLE001 - diagnostics only
+        if "rate" in str(e).lower() or "429" in str(e):
+            _PM_PROBE["backoff_until"] = time.time() + 300
+        log.warning("PM book probe failed (%s)", type(e).__name__)
+    finally:
+        _PM_PROBE["busy"] = False
 
 
 def _attempt_real_execution(live, combo: dict, risk_manager) -> None:

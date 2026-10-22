@@ -663,6 +663,15 @@ MIN_ARB_EDGE = 0.03
 # run-to-live fills confirm the mechanics work as expected, the same
 # "look at the account, only raise if not losing" standing policy.
 DRY_RUN = False
+# Cross-venue (Kalshi + Polymarket) real orders, both the live bot and the
+# MLB REST loop (2026-10-22, Michael paused it: 1 of 77 Polymarket legs ever
+# filled). Off -> no cross-venue orders; the all-Kalshi trader is unaffected.
+CROSS_VENUE_LIVE = os.environ.get("CROSS_VENUE_LIVE", "1") == "1"
+# While cross-venue is paused, compare our live Polymarket price with
+# Polymarket's own REST order book at the moment we WOULD have traded
+# (bot/live_detector._pm_book_probe), at most once per PM_BOOK_PROBE_GAP_S.
+PM_BOOK_PROBE = os.environ.get("PM_BOOK_PROBE", "1") == "1"
+PM_BOOK_PROBE_GAP_S = float(os.environ.get("PM_BOOK_PROBE_GAP_S", "10"))
 
 # --- Risk limits (all hard caps, enforced in risk_manager.py) ---
 MAX_TRADE_SIZE_DOLLARS = 10.0         # per individual arb trade (both legs combined) - shrunk from 25.0 for the first live cutover
