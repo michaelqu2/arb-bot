@@ -62,6 +62,29 @@ def test_match_flags_when_kalshi_drops_the_two_week_window():
     assert any("two-week" in f for f in flags)
 
 
+# Polymarket's real match-winner text from 2026-10-21 on.
+_NEW_POLY_MATCH_DESC = (
+    "This market will settle to the winner of the Alexander Ritschard vs Raul "
+    "Brancaccio ATP match scheduled for October 21, 2026 at 5:00AM ET (as of "
+    "the listing of the event's first instrument). If the match does not "
+    "begin due to a walkover, withdrawal, or cancellation, the market will "
+    "settle to the last fair market price. If a player retires or is "
+    "disqualified during the match, the market will settle to the official "
+    "winner of the match. If the match is delayed, postponed, suspended or "
+    "otherwise rescheduled to a date and time not within two days of the "
+    "originally scheduled date and time, the market will settle to the last "
+    "fair market price. Outcome sourced from ATP.")
+
+
+def test_reworded_retirement_rule_is_accepted_but_the_two_day_window_is_flagged():
+    k = _match("kalshi", {"markets": [{"rules_primary": "x",
+                                       "rules_secondary": _GOOD_KALSHI_MATCH_SECONDARY}]})
+    p = _match("polymarket_us", {"market": {"description": _NEW_POLY_MATCH_DESC}})
+    flags = match_resolution_flags(k, p)
+    assert not any("opponent wins" in f for f in flags)
+    assert len(flags) == 1 and "2+ days" in flags[0]
+
+
 _GOOD_POLY_TOTAL_DESC = (
     "This market will settle to Yes if over 47.5 games are played. If the "
     "match does not begin due to a walkover, withdrawal, or cancellation, "

@@ -91,9 +91,20 @@ import re
 
 _LFP_RE = re.compile(r"(?:fair market price|fair price)", re.I)
 _TWO_WEEK_RE = re.compile(r"within two weeks", re.I)
+# Polymarket reworded this 2026-10-21: "If a player retires or is
+# disqualified during the match, the market will settle to the official
+# winner of the match." In tennis the official winner after a retirement is
+# the opponent, so both wordings mean the same thing.
 _RETIRE_OPPONENT_WINS_RE = re.compile(
-    r"if a player retires during the match,\s*the opponent will be "
-    r"recorded as the winner", re.I)
+    r"if a player retires(?: or is disqualified)? during the match,\s*"
+    r"(?:the opponent will be recorded as the winner"
+    r"|the market will settle to the official winner of the match)", re.I)
+# Added by Polymarket in the same 2026-10-21 rewording: a match moved more
+# than two days settles at fair price there, while Kalshi keeps the market
+# open up to two weeks and settles on the real result. Flagged (blocks
+# trading) until Michael accepts it, like the NFL/MLB window gaps were.
+_POLY_TWO_DAY_RESCHEDULE_RE = re.compile(
+    r"rescheduled to a date and time not within two days", re.I)
 _RETIRE_DISCRETION_RE = re.compile(
     r"retires? due to injury or other circumstance.*?"
     r"(?:last fair price|sole discretion of the Exchange)", re.I | re.S)
@@ -132,6 +143,10 @@ def match_resolution_flags(kalshi_match, polymarket_match) -> list:
                         "'opponent wins on retirement' rule - re-verify the "
                         "match-winner retirement mismatch finding is still "
                         "accurate (see this module's docstring)")
+        if _POLY_TWO_DAY_RESCHEDULE_RE.search(poly_text):
+            flags.append("Polymarket US settles a match moved 2+ days at "
+                        "fair price, Kalshi waits up to two weeks for the "
+                        "real result - replay-window gap not yet accepted")
 
     # Kalshi's own contract_url for match winner is broken (see docstring)
     # so there is no live per-market text confirming its retirement rule
