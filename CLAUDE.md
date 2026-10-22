@@ -5165,3 +5165,24 @@ bonus entry costs $0, a win counts its whole payout, a loss/refund $0 -
 and `credits_in_view(..., bonus=True)` adds Polymarket's bonuses. CLV
 (`pikkit_clv`) always uses the unmodified rows: it judges prices, not
 funding. 2026-10-21 read: total +$1,571.69 off / +$2,636.69 on.
+
+## Cross-venue paused + Polymarket book probe + tennis rule change — 2026-10-22
+
+Michael: "yes" to pausing cross-venue (Polymarket filled 4 of 77 legs, losses
+all sell-backs). `config.CROSS_VENUE_LIVE` (server .env = 0) stops every
+cross-venue order in both `live_detector` and `bot/main.py`; the all-Kalshi
+trader is unaffected. Instead, when a cross-venue trade WOULD have been sent,
+`live_detector._pm_book_probe` reads Polymarket's REST order book for that
+leg (at most every `PM_BOOK_PROBE_GAP_S`, 10s) and logs it next to our
+WebSocket view in data/pm_book_probe_<date>.jsonl (`still_there` = was the
+price we saw really available). Purpose: tell "the price vanished" apart
+from "our Polymarket feed was behind".
+Tennis: from 2026-10-21 every Polymarket match-winner market was flagged
+"no longer states the opponent-wins-on-retirement rule". Polymarket reworded
+it to "If a player retires or is disqualified during the match, the market
+will settle to the official winner" - same result, now accepted. In the same
+rewording it ADDED: a match moved more than two days settles at last fair
+market price, while Kalshi keeps the market open up to two weeks. That gap is
+flagged (blocks trading) until Michael accepts it. Other tennis families'
+texts are unchanged. Also seen 2026-10-22 ~11:30 UTC: Polymarket's API
+returned 500s and only 8 open events platform-wide - an outage on their side.
