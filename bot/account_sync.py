@@ -62,7 +62,7 @@ from . import config, db, kalshi_auth
 
 log = logging.getLogger("arb_bot.account_sync")
 
-API_VERSION = 15
+API_VERSION = 16
 KALSHI = "kalshi"
 POLY = "polymarket_us"
 
@@ -674,14 +674,16 @@ def cash_summary(cash: list[dict]) -> dict:
 
 
 def credits_in_view(cash: list[dict], days: int | None, origin: str | None, venue: str | None,
-                    sport: str | None, dates: set[str] | None) -> float:
-    """Polymarket credits (bonuses, outage refunds) that fall inside the
-    page's filters - they belong to no bet, so a sport/bot filter drops them."""
+                    sport: str | None, dates: set[str] | None, bonus: bool = True) -> float:
+    """Polymarket credits that fall inside the page's filters - outage
+    refunds always, bonuses only when bonus money counts (bonus=True). They
+    belong to no bet, so a sport/bot filter drops them."""
     if (venue and venue != POLY) or origin == "bot" or sport:
         return 0.0
     cutoff = time.time() - days * 86400 if days else None
     return sum(c["amount"] for c in cash
-               if c["venue"] == POLY and c["status"] == "completed" and c["kind"] in ("bonus", "transfer")
+               if c["venue"] == POLY and c["status"] == "completed"
+               and c["kind"] in (("bonus", "transfer") if bonus else ("transfer",))
                and (not cutoff or c["ts"] >= cutoff) and (not dates or _local_day(c["ts"]) in dates))
 
 
@@ -801,13 +803,27 @@ def bet_detail(venue: str, market: str) -> dict | None:
     return {"bet": row, "fills": fills, "settlement": settle, "close": clv, "arb_trades": arb}
 
 
+def bonus_as_free(r: dict) -> dict:
+    """A bonus-funded Underdog entry when bonus money counts as free
+    (Michael 2026-10-21: "add option to include bonus money too"): nothing
+    staked, a win counts its whole payout, a loss or refund counts $0."""
+    if r.get("venue") != "underdog" or r.get("funding") != "bonus" or r.get("status") == "open":
+        return r
+    payout = (r.get("payout") or 0) if r.get("result") == "win" else 0.0
+    return {**r, "cost": 0.0, "pnl": payout, "bonus_free": True}
+
+
 def api_data(days: int | None = None, origin: str | None = None,
              venue: str | None = None, sport: str | None = None,
-             dates: set[str] | None = None) -> dict:
-    """Everything the dashboard's accounts page and the CLI report show."""
+             dates: set[str] | None = None, bonus: bool = False) -> dict:
+    """Everything the dashboard's accounts page and the CLI report show.
+    bonus=True counts bonus money as free: Underdog bonus entries cost
+    nothing (bonus_as_free) and Polymarket's bonuses count as profit."""
     from . import account_clv as clv, arb_sync, underdog_clv, underdog_sync as ud
-    all_rows = all_ledger_rows()
+    raw_rows = all_ledger_rows()
+    all_rows = [bonus_as_free(r) for r in raw_rows] if bonus else raw_rows
     rows = filter_rows(all_rows, days, origin, venue, sport, dates)
+    clv_rows = filter_rows(raw_rows, days, origin, venue, sport, dates)     # CLV judges prices, not funding
     ud_rows = [r for r in rows if r["venue"] == ud.UNDERDOG]
     ud_ev = [r for r in ud_rows if r.get("close_ev") is not None]
     with_clv = [r for r in rows if r.get("clv_pts") is not None]
@@ -858,7 +874,8 @@ def api_data(days: int | None = None, origin: str | None = None,
         "open": open_rows,
         "open_at_risk": sum(r["at_risk"] for r in open_rows),
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
-        "credits": credits_in_view(cash, days, origin, venue, sport, dates),
+        "credits": credits_in_view(cash, days, origin, venue, sport, dates, bonus),
+        "bonus_free": bonus,
         "kalshi_account": _kalshi_account(state.get(KALSHI)),
         "reconcile_polymarket": {**(reconcile_polymarket(all_rows, cash, pm_bal, pm_margin) or {}),
                                  "positions_value": pm_note.get("positions_value")} if pm_bal is not None else None,
@@ -882,7 +899,7 @@ def api_data(days: int | None = None, origin: str | None = None,
         },
         # The headline (Michael 2026-10-13: "the most important i am looking at
         # is only the clv"): one verdict per kind of bet, with confidence.
-        "pikkit_clv": clv.pikkit_rows(rows),
+        "pikkit_clv": clv.pikkit_rows(clv_rows),
         "clv_excluded_live": sum(1 for r in rows if r.get("clv_kind") == "live"),
         "clv_focus": {
             "mine_pregame": clv.clv_verdict([r for r in rows if r["origin"] == "manual" and r.get("clv_kind") == "pregame"]),

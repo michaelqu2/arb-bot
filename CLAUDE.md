@@ -5155,3 +5155,13 @@ accent and small raised cents (Novair's "45%"), camera-frame corner
 brackets around the overview, numbered tabs ("01 All bets"). Styles are
 now always explicit (`<html data-style>`): studio (default), clean, sport,
 editorial.
+
+**Bonus money switch - 2026-10-21** (Michael: "add option to include
+bonus money too"). Filter bar "Bonus money" (also in Options; saved as
+`OPTS.bonus`, sent as `/api/accounts?bonus=1`). Off (default): Underdog
+bonus entries cost their bonus stake, Polymarket bonuses aren't profit
+(outage refunds always are). On: `account_sync.bonus_as_free()` - a
+bonus entry costs $0, a win counts its whole payout, a loss/refund $0 -
+and `credits_in_view(..., bonus=True)` adds Polymarket's bonuses. CLV
+(`pikkit_clv`) always uses the unmodified rows: it judges prices, not
+funding. 2026-10-21 read: total +$1,571.69 off / +$2,636.69 on.

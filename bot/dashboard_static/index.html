@@ -448,6 +448,8 @@
         <button data-v="flare" title="Flare" style="background:#ff6b2b"></button><button data-v="cobalt" title="Cobalt" style="background:#4262ff"></button>
         <button data-v="moss" title="Moss" style="background:#3e7d5b"></button><button data-v="brass" title="Brass" style="background:#b39469"></button>
       </div>
+      <h4>Bonus money</h4>
+      <div class="seg" data-opt="bonusmode"><button data-v="off">Not profit</button><button data-v="on">Free money</button></div>
       <h4>Density</h4>
       <div class="seg" data-opt="density"><button data-v="comfortable">Comfortable</button><button data-v="compact">Compact</button></div>
       <h4>Show sections</h4>
@@ -477,6 +479,8 @@
       <option value="">All</option><option value="kalshi">Kalshi</option>
       <option value="polymarket_us">Polymarket US</option><option value="underdog">Underdog</option></select></label>
     <label>Sport <select id="fSport"><option value="">All</option></select></label>
+    <label title="Off: bonus money counts like your own (Underdog bonus entries cost their bonus; Polymarket bonuses aren't profit). On: bonus money is free (bonus entries cost nothing and count what they paid; Polymarket bonuses count as profit). Outage refunds always count.">Bonus money
+      <select id="fBonus"><option value="">Not counted as profit</option><option value="1">Count as free money</option></select></label>
     <span id="selChip"></span>
   </div>
 
@@ -1142,6 +1146,7 @@ function accQuery() {
     if (v && !(k === 'days' && SEL.dates.size)) p.set(k, v);
   }
   if (SEL.dates.size) p.set('dates', [...SEL.dates].sort().join(','));
+  if (OPTS.bonus) p.set('bonus', '1');
   return p.toString();
 }
 
@@ -1987,7 +1992,7 @@ function renderAccounts(d) {
       Bonuses and refunds are money Polymarket paid you, so they count as profit (in the Realized PnL card too), not as money you put in.</div>` : '');
 }
 
-const PAGE_API_VERSION = 15;
+const PAGE_API_VERSION = 16;
 
 // --- Overview (01): the big number first (Michael 2026-10-21: "top should be
 // overall profit and stuff") --------------------------------------------
@@ -2007,7 +2012,8 @@ function renderOverview(d) {
   const pl = d.placed || {total: 0};
   $('ovLine').innerHTML = `<b>${pl.total.toLocaleString()}</b> bets placed${first && isFinite(first) ? ` since ${new Date(first * 1000).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}` : ''}
     · ROI <b class="${s.roi == null ? '' : cls(s.roi)}">${pct(s.roi)}</b> on ${money(s.staked)} · ${money(s.fees)} in fees` +
-    (credits ? ` · includes ${money(credits)} of Polymarket refunds &amp; bonuses` : '');
+    (credits ? ` · includes ${money(credits)} of Polymarket ${d.bonus_free ? 'refunds &amp; bonuses' : 'outage refunds'}` : '') +
+    ` · bonus money <b>${d.bonus_free ? 'counted as free' : 'not counted as profit'}</b>`;
   const byV = Object.fromEntries(d.by_venue.map(g => [g.group, g]));
   const ka = d.kalshi_account, rec = d.reconcile_polymarket, cash = d.cash || {};
   const pmUp = rec && rec.positions_value != null ? rec.reported + rec.positions_value - (cash.your_money_in ?? (cash.deposits - cash.withdrawals)) : null;
@@ -2022,7 +2028,7 @@ function renderOverview(d) {
   };
   $('ovVenues').innerHTML =
     card('kalshi', 'Kalshi', ka && !SEL.dates.size && !days ? row('Account up (all time)', ka.up) : '') +
-    card('polymarket_us', 'Polymarket', row('Refunds & bonuses', credits || null) +
+    card('polymarket_us', 'Polymarket', row(d.bonus_free ? 'Refunds & bonuses' : 'Outage refunds', credits || null) +
       (pmUp != null && !SEL.dates.size && !days ? row('Account up (all time)', pmUp) : '')) +
     card('underdog', 'Underdog', (fund.cash ? row('Cash entries', fund.cash.pnl) : '') + (fund.bonus ? row('Bonus entries', fund.bonus.pnl) : ''));
   numberSections();
@@ -2033,7 +2039,7 @@ const SECTIONS = [['overview', 'Overview'], ['calendar', 'Calendar'], ['bankroll
   ['breakdown', 'Breakdown'], ['underdog', 'Underdog'], ['open', 'Open positions'], ['extremes', 'Biggest wins & losses'],
   ['recent', 'Recent bets'], ['accounts', 'Accounts check']];
 const OPT_KEY = 'betTrackerOptions';
-let OPTS = {style: 'studio', theme: 'auto', accent: 'default', density: 'comfortable', hidden: []};
+let OPTS = {style: 'studio', theme: 'auto', accent: 'default', density: 'comfortable', bonus: false, hidden: []};
 try { OPTS = {...OPTS, ...JSON.parse(localStorage.getItem(OPT_KEY) || '{}')}; } catch (e) { /* private window: defaults */ }
 function saveOpts() { try { localStorage.setItem(OPT_KEY, JSON.stringify(OPTS)); } catch (e) { /* not saved */ } }
 function applyOpts() {
@@ -2042,6 +2048,9 @@ function applyOpts() {
   root.dataset.style = OPTS.style || 'studio';
   if (OPTS.accent === 'default') delete root.dataset.accent; else root.dataset.accent = OPTS.accent;
   root.dataset.density = OPTS.density;
+  OPTS.bonusmode = OPTS.bonus ? 'on' : 'off';
+  const fb = document.getElementById('fBonus');
+  if (fb) fb.value = OPTS.bonus ? '1' : '';
   for (const g of document.querySelectorAll('#opts [data-opt]'))
     for (const b of g.querySelectorAll('[data-v]')) b.classList.toggle('on', b.dataset.v === OPTS[g.dataset.opt]);
   for (const sec of document.querySelectorAll('#tab-all .sec[data-sec]'))
@@ -2067,7 +2076,11 @@ document.addEventListener('click', e => {
   const box = document.getElementById('opts');
   if (!box.hidden && !e.target.closest('#opts, #optsBtn')) { box.hidden = true; document.getElementById('optsBtn').setAttribute('aria-expanded', 'false'); }
   const b = e.target.closest('#opts [data-opt] [data-v]');
-  if (b) { OPTS[b.closest('[data-opt]').dataset.opt] = b.dataset.v; saveOpts(); applyOpts(); if (ACC) renderAccounts(ACC); }
+  if (b) {
+    const key = b.closest('[data-opt]').dataset.opt;
+    if (key === 'bonusmode') { OPTS.bonus = b.dataset.v === 'on'; saveOpts(); applyOpts(); refreshAccounts(); return; }
+    OPTS[key] = b.dataset.v; saveOpts(); applyOpts(); if (ACC) renderAccounts(ACC);
+  }
 });
 document.addEventListener('change', e => {
   const c = e.target.closest('[data-secopt]');
@@ -2138,6 +2151,7 @@ function showTab(t) {
   (t === 'ev' ? refresh : refreshAccounts)();
 }
 for (const id of ['fOrigin', 'fVenue', 'fSport']) document.getElementById(id).addEventListener('change', refreshAccounts);
+document.getElementById('fBonus').addEventListener('change', e => { OPTS.bonus = e.target.value === '1'; saveOpts(); applyOpts(); refreshAccounts(); });
 document.getElementById('fDays').addEventListener('change', () => { SEL.dates.clear(); refreshAccounts(); });
 
 

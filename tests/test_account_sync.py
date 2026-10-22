@@ -311,3 +311,18 @@ def test_polymarket_credits_are_profit_not_money_in():
     assert a.credits_in_view(cash, None, None, None, None, None) == 45
     assert a.credits_in_view(cash, None, None, "kalshi", None, None) == 0      # not a Kalshi credit
     assert a.credits_in_view(cash, None, "bot", None, None, None) == 0
+
+
+def test_bonus_money_as_free():
+    base = {"venue": "underdog", "funding": "bonus", "status": "settled", "cost": 25.0}
+    win = a.bonus_as_free({**base, "result": "win", "payout": 62.5, "pnl": 37.5})
+    loss = a.bonus_as_free({**base, "result": "loss", "payout": 0.0, "pnl": -25.0})
+    push = a.bonus_as_free({**base, "result": "push", "payout": 25.0, "pnl": 0.0})   # bonus handed back
+    assert (win["pnl"], win["cost"]) == (62.5, 0.0)
+    assert loss["pnl"] == 0.0 and push["pnl"] == 0.0
+    cash_entry = {**base, "funding": "cash", "result": "loss", "pnl": -25.0}
+    assert a.bonus_as_free(cash_entry) is cash_entry
+    cash = [{"venue": "polymarket_us", "kind": "bonus", "amount": 20, "status": "completed", "ts": 1.0},
+            {"venue": "polymarket_us", "kind": "transfer", "amount": 25, "status": "completed", "ts": 1.0}]
+    assert a.credits_in_view(cash, None, None, None, None, None, bonus=False) == 25    # refunds always count
+    assert a.credits_in_view(cash, None, None, None, None, None, bonus=True) == 45

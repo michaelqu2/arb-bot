@@ -84,7 +84,7 @@ def _account_filters(query: str) -> dict:
     dates = {d for d in (q.get("dates") or "").split(",") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)}
     return {"days": int(days) if days and days.isdigit() else None,
             "origin": q.get("origin"), "venue": q.get("venue"), "sport": q.get("sport"),
-            "dates": dates or None}
+            "dates": dates or None, "bonus": q.get("bonus") == "1"}
 
 
 class _Handler(BaseHTTPRequestHandler):
