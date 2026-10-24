@@ -190,6 +190,13 @@ def kalshi_ticker_for(rec: dict, tickers) -> str | None:
     al = ALIASES.get(rec["sport"], {})
     away, home = al.get(rec["away"], rec["away"]), al.get(rec["home"], rec["home"])
     hits = [t for t in tickers if t.rsplit("-", 1)[-1] == home and t.split("-")[1].endswith(away + home)]
+    if len(hits) > 1:
+        # same teams on several days (a playoff series): keep the one whose
+        # ticker date ("26OCT23...") is the play's date in Eastern time
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        day = datetime.fromtimestamp(rec["t"], ZoneInfo("America/New_York")).strftime("%y%b%d").upper()
+        hits = [t for t in hits if t.split("-")[1].startswith(day)]
     return hits[0] if len(hits) == 1 else None
 
 

@@ -42,3 +42,11 @@ def test_observe_logs_only_changes(monkeypatch):
     assert p.observe([(*row, (0, 0), "11:40", 1)]) == []          # no change
     (rec,) = p.observe([(*row, (2, 0), "11:20", 1)])
     assert rec["old"] == [0, 0] and rec["new"] == [2, 0] and logged == [rec]
+
+
+def test_same_teams_on_two_days_picks_the_plays_date():
+    # World Series games 1 and 2 were both TB@MIL; a run at 00:30 UTC Oct 24
+    # is 8:30pm ET Oct 23 -> game 1's ticker
+    tickers = ["KXMLBGAME-26OCT232000TBMIL-MIL", "KXMLBGAME-26OCT242000TBMIL-MIL"]
+    rec = {"sport": "mlb", "away": "TB", "home": "MIL", "t": 1792801847.0}
+    assert pp.kalshi_ticker_for(rec, tickers) == "KXMLBGAME-26OCT232000TBMIL-MIL"
