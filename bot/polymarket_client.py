@@ -450,6 +450,73 @@ _events_cache: dict[str, tuple[float, list]] = {}
 _events_last_good: dict[str, tuple[float, list]] = {}
 
 
+# Found 2026-10-24: Polymarket's events.list() now returns ONLY each game's
+# winner market; its spreads/totals/team totals/etc. appear only in the full
+# event (events.retrieve_by_slug). From about 2026-10-16 every Polymarket
+# spread/total family here silently ingested 0 markets (CFB 2,097 Kalshi
+# spreads vs 0 Polymarket). markets.list's eventSlug filter is ignored by
+# the server (returns unrelated futures), so the full event is fetched per
+# game. Opt-in per process (live_detector, the process that trades), because
+# every fetch spends the cross-process _pace() budget; cached per event for
+# POLYMARKET_EVENT_DETAIL_TTL_S; only games starting within
+# POLYMARKET_EVENT_DETAIL_HOURS_AHEAD. Any failure keeps the last good full
+# copy, else the listed markets - the winner market is never lost.
+_full_event_markets_enabled = False
+_event_detail_cache: dict[str, tuple[float, list]] = {}
+
+
+def enable_full_event_markets() -> None:
+    global _full_event_markets_enabled
+    _full_event_markets_enabled = True
+
+
+def _is_game_event(event: dict) -> bool:
+    types = [str(m.get("sportsMarketType") or "") for m in event.get("markets", [])]
+    return bool(types) and all("winner" in t for t in types)
+
+
+def _starts_soon(event: dict) -> bool:
+    raw = event.get("startTime") or event.get("startDate")
+    if not raw:
+        return False
+    try:
+        start = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    hours = (start - datetime.now(timezone.utc)).total_seconds() / 3600
+    return -12 <= hours <= config.POLYMARKET_EVENT_DETAIL_HOURS_AHEAD
+
+
+def _with_all_markets(client, event: dict) -> dict:
+    global _circuit_open_until
+    slug = event.get("slug")
+    if not slug or not _is_game_event(event) or not _starts_soon(event):
+        return event
+    cached = _event_detail_cache.get(slug)
+    if cached is not None and time.time() - cached[0] < config.POLYMARKET_EVENT_DETAIL_TTL_S:
+        return {**event, "markets": cached[1]}
+    fallback = {**event, "markets": cached[1]} if cached else event
+    if time.time() < max(_circuit_open_until, _shared_circuit_until()):
+        return fallback
+    _pace()
+    try:
+        full = client.events.retrieve_by_slug(slug)
+        full = full.get("event", full)
+        markets = full.get("markets") or []
+    except RateLimitError as e:
+        retry_after = _retry_after_seconds(e)
+        _trip_circuit(config.POLYMARKET_CIRCUIT_COOLDOWN_S, retry_after)
+        log.warning("Polymarket US rate limit hit (event detail %s) - pausing all calls", slug)
+        return fallback
+    except Exception:
+        return fallback
+    listed = {m.get("slug") for m in event.get("markets", [])}
+    if not listed <= {m.get("slug") for m in markets}:
+        return fallback    # full event doesn't contain what the list showed: don't trust it
+    _event_detail_cache[slug] = (time.time(), markets)
+    return {**event, "markets": markets}
+
+
 def _stale_events(cache_key: str | None) -> list[dict]:
     if cache_key is None:
         return []
@@ -479,6 +546,8 @@ def _events_list(client, params: dict, cache_key: str | None = None) -> list[dic
     _pace()
     try:
         events = client.events.list(params).get("events", [])
+        if _full_event_markets_enabled and cache_key is not None:
+            events = [_with_all_markets(client, e) for e in events]
         if cache_key is not None:
             _events_cache[cache_key] = (time.time(), events)
             _events_last_good[cache_key] = (time.time(), events)

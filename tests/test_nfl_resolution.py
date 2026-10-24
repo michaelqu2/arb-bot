@@ -401,21 +401,21 @@ def test_first_half_team_total_template_match_is_silent():
     assert first_half_team_total_resolution_mismatch_flags(k, p) == []
 
 
-def test_first_half_team_total_two_day_window_is_flagged_as_drift():
-    # NFL expects "two weeks" since 2026-10-09 (see bot/nfl_resolution.py)
+def test_first_half_team_total_unreviewed_window_is_flagged_as_drift():
+    # two days or two weeks both pass since 2026-10-24; anything else flags
     k = NormalizedFirstHalfTeamTotal(
         venue="kalshi", sport="nfl", game_date=None, away="a", home="b",
         team="b", line=10.5, event_ref="k", sides={}, match_key="k",
         game_key="k",
         raw=_kalshi_single_raw_with_primary(_GOOD_1H_TEAM_TOTAL_PRIMARY))
-    wrong_desc = _GOOD_1H_TEAM_TOTAL_DESC.replace("two weeks", "two days")
+    wrong_desc = _GOOD_1H_TEAM_TOTAL_DESC.replace("two weeks", "three weeks")
     p = NormalizedFirstHalfTeamTotal(
         venue="polymarket_us", sport="nfl", game_date=None, away="a",
         home="b", team="b", line=10.5, event_ref="p", sides={},
         match_key="p", game_key="p",
         raw={"market": {"description": wrong_desc}})
     flags = first_half_team_total_resolution_mismatch_flags(k, p)
-    assert any("2-week replay window" in f for f in flags)
+    assert any("replay window" in f for f in flags)
 
 
 # --- 1st half combined total (added after correcting the original
@@ -458,3 +458,17 @@ def test_first_half_total_flags_when_payout_phrasing_changes():
         game_key="p", raw={"market": {"description": _GOOD_1H_TOTAL_DESC}})
     flags = first_half_total_resolution_mismatch_flags(k, p)
     assert any("payout phrasing" in f for f in flags)
+
+
+def test_first_half_team_total_two_day_window_now_passes():
+    k = NormalizedFirstHalfTeamTotal(
+        venue="kalshi", sport="nfl", game_date=None, away="a", home="b",
+        team="b", line=10.5, event_ref="k", sides={}, match_key="k",
+        game_key="k",
+        raw=_kalshi_single_raw_with_primary(_GOOD_1H_TEAM_TOTAL_PRIMARY))
+    p = NormalizedFirstHalfTeamTotal(
+        venue="polymarket_us", sport="nfl", game_date=None, away="a",
+        home="b", team="b", line=10.5, event_ref="p", sides={},
+        match_key="p", game_key="p",
+        raw={"market": {"description": _GOOD_1H_TEAM_TOTAL_DESC.replace("two weeks", "two days")}})
+    assert first_half_team_total_resolution_mismatch_flags(k, p) == []

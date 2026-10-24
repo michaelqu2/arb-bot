@@ -1087,7 +1087,7 @@ def _poly_winner_expected(period: str) -> dict:
         "tie -> settle to Tie": re.compile(
             r"same number of points.*?settle to Tie", re.I | re.S),
         # two weeks since 2026-10-09 - see bot/nfl_resolution.py
-        "2-week replay window": re.compile(r"within two weeks", re.I),
+        "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
         "past window -> LFMP": _LFMP_RE,
     }
     if meta["overtime_excluded"]:
@@ -1113,7 +1113,7 @@ def _poly_spread_expected(period: str) -> dict:
             rf"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread "
             rf"in the {re.escape(meta['pm_phrase'])}", re.I),
         # two weeks since 2026-10-09 - see bot/nfl_resolution.py
-        "2-week replay window": re.compile(r"within two weeks", re.I),
+        "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
         "past window -> LFMP": _LFMP_RE,
     }
     if meta["overtime_excluded"]:
@@ -1140,7 +1140,7 @@ def _poly_total_expected(period: str) -> dict:
             rf"settle to yes if .+? and .+? combine for over .+? points in "
             rf"the {re.escape(meta['pm_phrase'])}", re.I),
         # two weeks since 2026-10-09 - see bot/nfl_resolution.py
-        "2-week replay window": re.compile(r"within two weeks", re.I),
+        "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
         "past window -> LFMP": _LFMP_RE,
     }
     if meta["overtime_excluded"]:

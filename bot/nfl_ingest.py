@@ -576,14 +576,14 @@ _PM_1H_WINNER_DESC_RE = re.compile(
     r"settle to the team that scores more points in the first half of the "
     r".+? vs .+? professional "
     r"football game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 _PM_1H_SPREAD_DESC_RE = re.compile(
     r"settle to Yes if (?P<team>.+?) outscores .+? by more than "
     r"(?P<line>\d+(?:\.5)?) points in the first half of the .+? vs .+? "
     r"professional football game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 # 2026-10-09: reworded live to "Team 1st Half Point Total settles Over if
@@ -594,14 +594,14 @@ _PM_1H_TEAM_TOTAL_DESC_RE = re.compile(
     r"than (?P<line>\d+(?:\.5)?) "
     r"points in the first half of the .+? vs .+? professional football "
     r"game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 _PM_1H_TOTAL_DESC_RE = re.compile(
     r"settle to Yes if .+? and .+? combine for over "
     r"(?P<line>\d+(?:\.5)?) points in the first half of the .+? vs .+? "
     r"professional football game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 
@@ -625,30 +625,32 @@ _PM_SPREAD_DESC_RE = re.compile(
     r"settle to Yes if (?P<team>.+?) wins by more than "
     r"(?P<line>\d+(?:\.5)?) in the .+? vs .+? professional football "
     r"game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 _PM_TOTAL_DESC_RE = re.compile(
     r"settle to Yes if .+? and .+? combine for over "
     r"(?P<line>\d+(?:\.5)?) points in the .+? vs .+? professional "
     r"football game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 # 2026-10-09: reworded live to "Team Point Total settles Over if <TEAM>
 # scores more than <L> points in the full game of the ..." (long = Over).
 _PM_TEAM_TOTAL_DESC_RE = re.compile(
-    r"Team Point Total settles Over if (?P<team>.+?) scores more than "
-    r"(?P<line>\d+(?:\.5)?) "
-    r"points in the full game of the .+? vs .+? professional football game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    # 2026-10-24: reworded again to "settle to Yes if <TEAM> scores over <L>
+    # points in the <A> vs <B> professional football game" (long = Over still).
+    r"(?:Team Point Total settles Over|settles? (?:to )?Yes) if (?P<team>.+?) "
+    r"scores (?:more than|over) (?P<line>\d+(?:\.5)?) "
+    r"points in the (?:full game of the )?.+? vs .+? professional football game scheduled for "
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 # 2026-10-09: "settle to Yes" became "This market settles Yes" live.
 _PM_OT_DESC_RE = re.compile(
     r"settles? (?:to )?Yes if overtime is played in .+? vs .+? professional "
     r"football game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 

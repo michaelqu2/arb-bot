@@ -375,27 +375,31 @@ _PM_OT_SLUG_RE = re.compile(
 _PM_SPREAD_DESC_RE = re.compile(
     r"settle to Yes if (?P<team>.+?) wins by more than "
     r"(?P<line>\d+(?:\.5)?) in the .+? vs .+? College Football game "
-    r"scheduled for (?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"scheduled for (?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 _PM_TOTAL_DESC_RE = re.compile(
     r"settle to Yes if .+? and .+? combine for over "
     r"(?P<line>\d+(?:\.5)?) points in the .+? vs .+? College Football "
     r"game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 _PM_TEAM_TOTAL_DESC_RE = re.compile(
-    r"settles Over if (?P<team>.+?) scores more than (?P<line>\d+(?:\.5)?) "
-    r"points in the full game of .+? vs .+? College Football game "
+    # 2026-10-24: also "settle to Yes if <TEAM> scores over <L> points in the
+    # <A> vs <B> college football game" (long = Over still).
+    r"(?:settles Over|settles? (?:to )?Yes) if (?P<team>.+?) scores "
+    r"(?:more than|over) (?P<line>\d+(?:\.5)?) "
+    r"points in the (?:full game of )?.+? vs .+? College Football game "
     r"scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 _PM_OT_DESC_RE = re.compile(
-    r"settles Yes if overtime is played in .+? vs .+? College Football "
+    # 2026-10-24: also "This market will settle to Yes if overtime is played..."
+    r"settles? (?:to )?Yes if overtime is played in .+? vs .+? College Football "
     r"game scheduled for "
-    r"(?P<month>[A-Za-z]{3}) (?P<day>\d{1,2}), (?P<year>\d{4})",
+    r"(?P<month>[A-Za-z]{3})[A-Za-z]*\.? (?P<day>\d{1,2}), (?P<year>\d{4})",
     re.I,
 )
 

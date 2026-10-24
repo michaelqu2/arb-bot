@@ -4030,6 +4030,8 @@ if __name__ == "__main__":
     # per-market REST bbo() calls were pure overhead that kept tripping the
     # shared rate-limit cooldown - see polymarket_client.disable_rest_prices().
     polymarket_client.disable_rest_prices()
+    # Spreads/totals are only in each game's full event now (2026-10-24).
+    polymarket_client.enable_full_event_markets()
     try:
         asyncio.run(run(risk_manager=RiskManager(state_path=config.RISK_STATE_PATH)))
     except KeyboardInterrupt:

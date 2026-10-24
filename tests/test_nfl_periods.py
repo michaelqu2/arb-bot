@@ -483,14 +483,16 @@ def test_spread_flags_when_payout_phrasing_changes(period):
 
 
 @pytest.mark.parametrize("period", ALL_PERIODS)
-def test_total_two_day_window_is_flagged_as_drift(period):
+def test_total_unreviewed_window_is_flagged_as_drift(period):
     k, _ = normalize_kalshi_period_total(kalshi_total_market(period), period)
     p, _ = normalize_polymarket_period_total(pm_total_entry(period), period)
-    p.raw["market"]["description"] = p.raw["market"]["description"].replace(
-        "two weeks", "two days")
+    two_days = p.raw["market"]["description"].replace("two weeks", "two days")
+    p.raw["market"]["description"] = two_days.replace("two days", "three weeks")
     flags = period_total_resolution_mismatch_flags(k, p, period)
-    # NFL expects "two weeks" since 2026-10-09; the old "two days" is drift
-    assert any("2-week replay window" in f for f in flags)
+    # two days or two weeks both pass since 2026-10-24; anything else flags
+    assert any("replay window" in f for f in flags)
+    p.raw["market"]["description"] = two_days
+    assert not any("replay window" in f for f in period_total_resolution_mismatch_flags(k, p, period))
 
 
 # --------------------------------------------------------------------------

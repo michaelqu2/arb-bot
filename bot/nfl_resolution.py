@@ -113,10 +113,13 @@ _KALSHI_GAME_EXPECTED = {
 # already accepted for MLB/CFB (see bot/mlb_resolution.py), so the
 # templates now EXPECT two weeks - a change back to "two days" (or to
 # anything else) still flags as drift. Overtime still says two days.
+# 2026-10-24: Polymarket moved most families back to "within two days"
+# (= Kalshi's 48h, live-checked on CFB+NFL spreads/totals/team totals), so
+# either reviewed window now passes; any other window still flags.
 _POLY_GAME_EXPECTED = {
     "settles to winner": re.compile(r"settle to the winner", re.I),
     "tie -> 0.50": re.compile(r"ends in a tie.*?settle to \$?0\.50", re.I | re.S),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -194,7 +197,7 @@ _KALSHI_TEAM_TOTAL_PAYOUT_EXPECTED = {
 _POLY_TOTAL_EXPECTED = {
     "settles Yes on combined points": re.compile(
         r"settle to yes if .+? combine for over", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -228,7 +231,7 @@ _POLY_SPREAD_EXPECTED = {
     "settles Yes on covering": re.compile(
         r"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread "
         r"in the (?!first|second|third|fourth)", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -262,8 +265,11 @@ def spread_resolution_mismatch_flags(kalshi_spread, polymarket_spread) -> list:
 
 _POLY_TEAM_TOTAL_EXPECTED = {
     "settles Yes on team points": re.compile(
-        r"settles over if .+? scores more than .+? points in the full game", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+        # 2026-10-24: also "settle to Yes if <TEAM> scores over <L> points in
+        # the <A> vs <B> professional football game" (overtime included)
+        r"(?:settles over if .+? scores more than .+? points in the full game"
+        r"|settles? (?:to )?yes if .+? scores over .+? points in the .+? football game)", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -360,7 +366,7 @@ _POLY_1H_WINNER_EXPECTED = {
         r"settle to the team that scores more points in the first half", re.I),
     "tie -> settle to Tie": re.compile(
         r"same number of points.*?settle to Tie", re.I | re.S),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 _KALSHI_1H_SPREAD_PAYOUT_EXPECTED = {
@@ -372,7 +378,7 @@ _POLY_1H_SPREAD_EXPECTED = {
     "settles Yes on 1H covering": re.compile(
         r"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread "
         r"in the first half", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 _KALSHI_1H_TEAM_TOTAL_PAYOUT_EXPECTED = {
@@ -384,7 +390,7 @@ _POLY_1H_TEAM_TOTAL_EXPECTED = {
     "settles Yes on 1H team points": re.compile(
         r"settles over if .+? scores more than .+? points in the first half",
         re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 _KALSHI_1H_TOTAL_PAYOUT_EXPECTED = {
@@ -396,7 +402,7 @@ _POLY_1H_TOTAL_EXPECTED = {
     "settles Yes on 1H combined points": re.compile(
         r"settle to yes if .+? and .+? combine for over .+? points in "
         r"the first half", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 

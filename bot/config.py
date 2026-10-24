@@ -333,6 +333,13 @@ POLYMARKET_EVENTS_CACHE_TTL_S = float(
 # produce a stale price.
 POLYMARKET_EVENTS_STALE_MAX_AGE_S = float(
     os.environ.get("POLYMARKET_EVENTS_STALE_MAX_AGE_S", "1800"))
+# polymarket_client.enable_full_event_markets() (2026-10-24): events.list()
+# now returns only each game's winner market, so the trading process fetches
+# each game's full event for its spreads/totals - cached this long, and only
+# for games starting within this many hours.
+POLYMARKET_EVENT_DETAIL_TTL_S = float(os.environ.get("POLYMARKET_EVENT_DETAIL_TTL_S", "600"))
+POLYMARKET_EVENT_DETAIL_HOURS_AHEAD = float(
+    os.environ.get("POLYMARKET_EVENT_DETAIL_HOURS_AHEAD", "36"))
 # Added 2026-10-10: whether bot/main.py's REST loop fetches Polymarket
 # prices at all. Off by default - see main()'s comment. bot.live_detector
 # never does (it calls polymarket_client.disable_rest_prices()).

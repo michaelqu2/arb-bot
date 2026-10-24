@@ -98,7 +98,7 @@ def _check_poly_text(text: str, expected: dict, family: str) -> list:
 
 _POLY_GAME_EXPECTED = {
     "settles to winner": re.compile(r"settle to the winner", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -133,7 +133,7 @@ def resolution_mismatch_flags(kalshi_game, polymarket_game) -> list:
 _POLY_TOTAL_EXPECTED = {
     "settles Yes on combined points": re.compile(
         r"settle to yes if .+? combine for over", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -166,7 +166,7 @@ def total_resolution_mismatch_flags(kalshi_total, polymarket_total) -> list:
 _POLY_SPREAD_EXPECTED = {
     "settles Yes on covering": re.compile(
         r"settle to yes if .+? covers? an? [+-]\d+(?:\.\d+)? point spread", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -199,8 +199,9 @@ def spread_resolution_mismatch_flags(kalshi_spread, polymarket_spread) -> list:
 
 _POLY_TEAM_TOTAL_EXPECTED = {
     "settles Over on team points": re.compile(
-        r"settles over if .+? scores more than", re.I),
-    "2-week replay window": re.compile(r"within two weeks", re.I),
+        # 2026-10-24: also "settle to Yes if <TEAM> scores over <L> points"
+        r"(?:settles over|settles? (?:to )?yes) if .+? scores (?:more than|over)", re.I),
+    "2-day or 2-week replay window": re.compile(r"within two (?:days|weeks)", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
 
@@ -236,7 +237,7 @@ def team_total_resolution_mismatch_flags(kalshi_total, polymarket_total) -> list
 
 _POLY_OVERTIME_EXPECTED = {
     "settles Yes on overtime": re.compile(
-        r"settles yes if overtime is played", re.I),
+        r"settles? (?:to )?yes if overtime is played", re.I),
     "2-day replay window": re.compile(r"within two days", re.I),
     "past window -> LFMP": _LFMP_RE,
 }
