@@ -5186,3 +5186,27 @@ market price, while Kalshi keeps the market open up to two weeks. That gap is
 flagged (blocks trading) until Michael accepts it. Other tennis families'
 texts are unchanged. Also seen 2026-10-22 ~11:30 UTC: Polymarket's API
 returned 500s and only 8 open events platform-wide - an outage on their side.
+
+## Polymarket spreads/totals restored — 2026-10-24 (built, NOT yet deployed)
+
+Since ~2026-10-16 Polymarket's `events.list()` returns only each game's
+WINNER market; spreads/totals/team totals/overtime are only in the full
+event (`events.retrieve_by_slug`). Every Polymarket spread/total family
+silently ingested 0 markets (CFB 2,097 Kalshi spreads vs 0), which is why
+the live gap log shows no spread/total windows after 10-15.
+`markets.list(eventSlug=...)` is ignored by the server. Fix:
+`polymarket_client.enable_full_event_markets()` (called only in
+live_detector, since every fetch spends the shared 2s `_pace()` budget)
+fetches each game's full event, cached `POLYMARKET_EVENT_DETAIL_TTL_S`
+(600s), games starting within `POLYMARKET_EVENT_DETAIL_HOURS_AHEAD` (36h);
+any failure keeps the last good copy or the listed winner market.
+New wording handled: full month names ("October 24, 2026"), "settle to Yes
+if X scores over L" (team totals), "This market will settle to Yes if
+overtime is played", and "within two days" replay windows on most CFB/NFL
+families (= Kalshi 48h); rules checks now accept 2 days or 2 weeks.
+Live check: CFB spreads 1,568 / totals 654 / team totals 386 / OT 24, NFL
+spreads 280 / totals 125 / team totals 180 matched, 0 rules flags; prices
+agree within 1-2c. Also: cross-venue attempt log now records `leg_s`
+(each venue's round trip) and `quote_to_send_s`. Deploy + turning
+cross-venue back on (`CROSS_VENUE_LIVE=1`, `ARB_LEG_MODE=parallel`) is
+waiting on Michael's OK.
