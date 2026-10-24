@@ -1266,22 +1266,34 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
     """
     from concurrent.futures import ThreadPoolExecutor
 
+    leg_s = {}    # 2026-10-24: each venue's round trip on its first send
+
+    def _timed(venue, fn, *a, **kw):
+        t0 = time.time()
+        try:
+            return fn(*a, **kw)
+        finally:
+            leg_s.setdefault(venue, round(time.time() - t0, 3))
+
     def _k(limit):
         try:
-            r = _place_kalshi_order(kalshi_ref, kalshi_side, limit, limit, count=1)
+            r = _timed("kalshi", _place_kalshi_order, kalshi_ref, kalshi_side, limit, limit,
+                       count=1)
         except OrderRejected as e:
             log.warning("%s - Kalshi order refused, nothing placed: %s", pair, e)
             return 0, None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
     def _p(limit):
-        r = _place_polymarket_order(poly_ref, poly_side, limit, limit, count=1)
+        r = _timed("polymarket", _place_polymarket_order, poly_ref, poly_side, limit, limit,
+                   count=1)
         if r.get("status") == "unknown":
             return None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
 
     def _p_rest(limit):
-        r = _place_polymarket_resting(poly_ref, poly_side, limit, 1, config.PM_REST_SECONDS)
+        r = _timed("polymarket", _place_polymarket_resting, poly_ref, poly_side, limit, 1,
+                   config.PM_REST_SECONDS)
         if r.get("status") == "unknown":
             return None
         return int(float(r.get("fill_count") or 0) + 1e-9), r.get("fill_price")
@@ -1313,7 +1325,8 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
     if mode == "ab":   # A/B test: pick a leg order at random per attempt
         import random
         mode = random.choice([m.strip() for m in config.ARB_AB_MODES.split(",") if m.strip()])
-    liq = liquidity or {}
+    liq = dict(liquidity or {})
+    quote_t = liq.pop("quote_t", None)
     log.info("Sending %s for %s: kalshi %s @ <=%.2f (ask %s, %s available) and polymarket_us "
              "%s @ <=%.3f (ask %s, %s available), x1",
              {"pm_first": "POLYMARKET FIRST", "pm_rest": "POLYMARKET RESTING FIRST",
@@ -1322,6 +1335,8 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
              kalshi_side, kalshi_limit, liq.get("kalshi_ask"), liq.get("kalshi_size"),
              poly_side, poly_limit, liq.get("poly_ask"), liq.get("poly_size"))
     t_sent = time.time()
+    if quote_t is not None:
+        liq["quote_to_send_s"] = round(t_sent - quote_t, 3)
     retries = {"kalshi": 0, "polymarket": 0}
     if mode in ("pm_first", "pm_rest"):
         ps = _safe(_p_rest if mode == "pm_rest" else _p, poly_limit, venue="Polymarket")
@@ -1386,7 +1401,7 @@ def _parallel_one_pair(pair, risk_manager, row, fee_of, *, kalshi_ref, kalshi_si
                   "kalshi_side": kalshi_side, "kalshi_limit": kalshi_limit,
                   "poly_ref": poly_ref, "poly_side": poly_side, "poly_limit": poly_limit, **liq,
                   "kalshi_filled": k_got, "poly_filled": p_got, "kalshi_fill_px": k_px,
-                  "poly_fill_px": p_px, "retries": retries,
+                  "poly_fill_px": p_px, "retries": retries, "leg_s": leg_s,
                   "seconds": round(time.time() - t_sent, 3)})
     k_px = k_book(k_px, kalshi_limit)
     p_px = p_px or poly_limit
@@ -1564,6 +1579,7 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
     if live_quotes is not None:
         try:
             q = live_quotes()
+            q.setdefault("quote_t", time.time())
         except Exception as e:  # noqa: BLE001 - never send on a bad read
             log.error("Live quote read failed for %s: %s", pair, e)
             return None
@@ -1697,8 +1713,8 @@ def execute_matched_opportunity(matched, opportunity: dict, risk_manager,
             poly_ref=poly_ref, poly_side=poly_side, poly_limit=poly_limit,
             liquidity={"kalshi_ask": fresh_kalshi_ask, "kalshi_size": kalshi_size,
                        "poly_ask": fresh_poly_ask, "poly_size": poly_size,
-                       **{k: q[k] for k in ("poly_state", "poly_age_s", "poly_exchange_age_s")
-                          if k in q}})
+                       **{k: q[k] for k in ("poly_state", "poly_age_s", "poly_exchange_age_s",
+                                            "quote_t") if k in q}})
 
     # --- Step 2: leg in - Kalshi first, then Polymarket for EXACTLY what
     # Kalshi filled (2026-10-10). The old flow sent both legs blind and

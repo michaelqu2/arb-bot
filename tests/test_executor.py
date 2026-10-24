@@ -1587,6 +1587,9 @@ def test_parallel_attempt_logs_liquidity(monkeypatch, tmp_path):
     r = recs[0]
     assert r["kalshi_filled"] == 1 and r["poly_filled"] == 0
     assert "kalshi_size" in r and "poly_size" in r and r["kalshi_ask"] == 0.14
+    # each venue's round trip on its first send is logged (2026-10-24)
+    assert set(r["leg_s"]) == {"kalshi", "polymarket"}
+    assert all(v >= 0 for v in r["leg_s"].values())
 
 
 def test_kalshi_4xx_is_a_rejection_not_unknown_state(monkeypatch):
