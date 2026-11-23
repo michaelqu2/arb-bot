@@ -71,7 +71,9 @@ def _ev_ingest_nfl_spreads(relevant_match_keys=None):
     return nfl_ingest.SpreadsIngestResult(
         kalshi=ev_spread_reconstruct.reconstruct_kalshi_spread_covers(
             catalog.kalshi, nfl_ingest._spread_match_key, nfl_ingest._spread_game_key),
-        polymarket=catalog.polymarket, rejects=catalog.rejects,
+        polymarket=ev_spread_reconstruct.sign_polymarket_spreads(
+            catalog.polymarket, nfl_ingest._spread_match_key, nfl_ingest._spread_game_key),
+        rejects=catalog.rejects,
     )
 
 
@@ -95,7 +97,9 @@ def _ev_ingest_cfb_spreads(relevant_match_keys=None):
     return cfb_ingest.SpreadsIngestResult(
         kalshi=ev_spread_reconstruct.reconstruct_kalshi_spread_covers(
             catalog.kalshi, cfb_ingest._spread_match_key, cfb_ingest._spread_game_key),
-        polymarket=catalog.polymarket, rejects=catalog.rejects,
+        polymarket=ev_spread_reconstruct.sign_polymarket_spreads(
+            catalog.polymarket, cfb_ingest._spread_match_key, cfb_ingest._spread_game_key),
+        rejects=catalog.rejects,
     )
 
 
@@ -124,7 +128,9 @@ def _ev_ingest_mlb_spreads(relevant_match_keys=None):
     return mlb_ingest.SpreadsIngestResult(
         kalshi=ev_spread_reconstruct.reconstruct_kalshi_spread_covers(
             catalog.kalshi, mlb_ingest._spread_match_key, mlb_ingest._spread_game_key),
-        polymarket=catalog.polymarket, rejects=catalog.rejects,
+        polymarket=ev_spread_reconstruct.sign_polymarket_spreads(
+            catalog.polymarket, mlb_ingest._spread_match_key, mlb_ingest._spread_game_key),
+        rejects=catalog.rejects,
     )
 
 

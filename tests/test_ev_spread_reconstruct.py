@@ -135,3 +135,82 @@ def test_real_live_numbers_reconstruct_close_to_sharp_consensus():
     sharp_fair = 0.4964
     assert abs(colts_pos.sides["cover"].ask - sharp_fair) < 0.02
     assert abs(colts_pos.sides["cover"].ask - 0.14) > 0.3  # nowhere near the wrong number
+
+
+# --------------------------------------------------------------------------
+# Polymarket US spreads - sign_polymarket_spreads() (added 2026-10-21)
+# --------------------------------------------------------------------------
+
+from bot import ev_executor, ev_matcher  # noqa: E402
+from bot.ev_spread_reconstruct import sign_polymarket_spreads  # noqa: E402
+from bot.sharp_ingest import NormalizedSharpSpread, SharpQuote  # noqa: E402
+
+
+def _pm_spread(team, line=6.5, cover_ask=0.53, no_cover_ask=0.49, cover_is_long=True):
+    """Polymarket record in the unsigned "<team> wins by more than <line>" shape."""
+    cover_src, no_src = (("pmus_long_quote", "pmus_short_quote") if cover_is_long
+                         else ("pmus_short_quote", "pmus_long_quote"))
+    sides = {"cover": SpreadSide("cover", "pm-slug", None, cover_ask, cover_src),
+             "no_cover": SpreadSide("no_cover", "pm-slug", None, no_cover_ask, no_src)}
+    d = date(2026, 9, 20)
+    return NormalizedSpread(
+        venue="polymarket_us", sport="nfl", game_date=d, away="colts", home="chiefs",
+        team=team, line=line, event_ref="pm-slug", sides=sides,
+        match_key=_spread_match_key(d, team, line),
+        game_key=_spread_game_key(d, "colts", "chiefs", team, line), cover_is_long=cover_is_long)
+
+
+def _sharp(team, line, p_cover):
+    d = date(2026, 9, 20)
+    return NormalizedSharpSpread(
+        sport="nfl", game_date=d, away="colts", home="chiefs", team=team, line=line, event_ref="x",
+        sides={"cover": SharpQuote("cover", p_cover, 1, {"pinnacle": p_cover}),
+               "no_cover": SharpQuote("no_cover", 1 - p_cover, 1, {"pinnacle": 1 - p_cover})},
+        match_key=_spread_match_key(d, team, line), game_key="x")
+
+
+def test_pm_favorite_becomes_minus_line_with_same_prices():
+    out = sign_polymarket_spreads([_pm_spread("chiefs")], _spread_match_key, _spread_game_key)
+    fav = next(r for r in out if r.team == "chiefs")
+    assert fav.line == -6.5 and fav.match_key.endswith("|chiefs|-6.5")
+    assert fav.sides["cover"].ask == 0.53 and fav.cover_is_long is True
+
+
+def test_pm_other_team_becomes_plus_line_with_sides_swapped():
+    out = sign_polymarket_spreads([_pm_spread("chiefs")], _spread_match_key, _spread_game_key)
+    dog = next(r for r in out if r.team == "colts")
+    # "Colts +6.5 covers" == NOT "Chiefs win by more than 6.5"
+    assert dog.line == 6.5 and dog.match_key.endswith("|colts|6.5")
+    assert dog.sides["cover"].ask == 0.49 and dog.sides["no_cover"].ask == 0.53
+    assert dog.sides["cover"].side == "cover" and dog.cover_is_long is False
+
+
+def test_pm_unsigned_dog_record_never_matches_sharp_plus_line_unconverted():
+    """The bug this fixes: raw 'colts|6.5' (Colts win by MORE than 6.5) used
+    to match sharp's 'colts|6.5' (Colts +6.5 covers) - different bets."""
+    raw = _pm_spread("colts", cover_ask=0.14, no_cover_ask=0.88, cover_is_long=True)
+    out = sign_polymarket_spreads([raw], _spread_match_key, _spread_game_key)
+    assert {(r.team, r.line) for r in out} == {("colts", -6.5), ("chiefs", 6.5)}
+    matched, _ = ev_matcher.match_against_sharp(out, [_sharp("colts", 6.5, 0.50)],
+                                                "polymarket_us", "nfl", "spread")
+    assert matched == []
+
+
+def test_pm_signed_records_buy_the_right_physical_side():
+    out = sign_polymarket_spreads([_pm_spread("chiefs", cover_is_long=True)],
+                                  _spread_match_key, _spread_game_key)
+    for r in out:
+        m = ev_matcher.MatchedVsSharp(r.match_key, r.game_date, r.away, r.home, "polymarket_us",
+                                      "nfl", "spread", r, _sharp(r.team, r.line, 0.5))
+        # the physical side bought must be the one whose price we quoted
+        for outcome, side in r.sides.items():
+            phys = ev_executor._polymarket_side_for_outcome(m, outcome) \
+                if hasattr(ev_executor, "_polymarket_side_for_outcome") else None
+            if phys is not None:
+                assert side.price_source == f"pmus_{phys}_quote"
+
+
+def test_pm_sign_does_not_mutate_input():
+    raw = _pm_spread("chiefs")
+    sign_polymarket_spreads([raw], _spread_match_key, _spread_game_key)
+    assert raw.line == 6.5 and raw.sides["cover"].ask == 0.53

@@ -179,3 +179,42 @@ def _swapped_signed(rec, other, signed_line, match_key_fn, game_key_fn):
         game_key=game_key_fn(rec.game_date, rec.away, rec.home, rec.team, signed_line),
         flags=list(rec.flags) + [RECONSTRUCTED_FLAG],
     )
+
+
+# --------------------------------------------------------------------------
+# Polymarket US spreads (added 2026-10-21)
+# --------------------------------------------------------------------------
+# Same convention problem as Kalshi's ladder, found 2026-10-21 while wiring
+# the Pinnacle paper test: since the 2026-10-09 wording change every
+# Polymarket spread normalizer decodes "S covers -/+L" into this codebase's
+# UNSIGNED "<TEAM> wins by more than L" shape (bot/pm_spread_wording.py) -
+# good for arb (Kalshi uses the same shape), wrong for +EV, whose sharp
+# records are SIGNED ("team|-6.5" / "team|+6.5"). Unconverted, the favorite
+# side never matched, and "dog|6.5" (dog wins by MORE than 6.5) could match
+# sharp's "dog|+6.5" (dog loses by less than 6.5, or wins) - a different bet.
+# Unlike Kalshi, one Polymarket market already prices both teams (it is a
+# genuine two-sided cover/no-cover contract), so no second market is needed.
+
+def sign_polymarket_spreads(pm_records: list, match_key_fn, game_key_fn) -> list:
+    """Each Polymarket "TEAM wins by more than L" record becomes two signed
+    records: TEAM covers -L (same sides) and OTHER covers +L (cover/no_cover
+    swapped, cover_is_long flipped so bot/ev_executor.py buys the right
+    physical side). Returns new records; never mutates the input."""
+    out = []
+    for rec in pm_records:
+        mag = abs(rec.line)
+        other = rec.home if rec.team == rec.away else rec.away
+        if rec.team not in (rec.away, rec.home) or "cover" not in rec.sides or "no_cover" not in rec.sides:
+            continue
+        out.append(dataclasses.replace(
+            rec, line=-mag,
+            match_key=match_key_fn(rec.game_date, rec.team, -mag),
+            game_key=game_key_fn(rec.game_date, rec.away, rec.home, rec.team, -mag)))
+        flipped = None if rec.cover_is_long is None else not rec.cover_is_long
+        out.append(dataclasses.replace(
+            rec, team=other, line=mag, cover_is_long=flipped,
+            sides={"cover": dataclasses.replace(rec.sides["no_cover"], side="cover"),
+                   "no_cover": dataclasses.replace(rec.sides["cover"], side="no_cover")},
+            match_key=match_key_fn(rec.game_date, other, mag),
+            game_key=game_key_fn(rec.game_date, rec.away, rec.home, other, mag)))
+    return out

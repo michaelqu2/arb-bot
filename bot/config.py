@@ -1263,3 +1263,21 @@ LOG_PATH = "logs/arb_bot.log"
 # bot/account_sync.py - how often bot/dashboard.py re-syncs the Kalshi and
 # Polymarket US account history in the background (0 = only when asked).
 ACCOUNT_SYNC_INTERVAL_S = float(os.getenv("ACCOUNT_SYNC_INTERVAL_S", "900"))
+
+# --------------------------------------------------------------------------
+# +EV PAPER test (bot/ev_paper.py, added 2026-10-21). Never places orders.
+# --------------------------------------------------------------------------
+# Michael: "lets just build the pregame version first. but i am likely going
+# to buy sportsgameodds api soon". Sharp source: "pinnacle" (free guest
+# feed, bot/pinnacle_sharp.py - PC only, ~5-15 min cached) or "sgo"
+# (SportsGameOdds consensus via bot/sharp_ingest.py, once a key is active).
+EV_PAPER_SOURCE = os.environ.get("EV_PAPER_SOURCE", "pinnacle")
+EV_PAPER_SPORTS = tuple(s for s in os.environ.get("EV_PAPER_SPORTS", "nfl,cfb,mlb").split(",") if s)
+# Pinnacle's cache refreshes every ~5-15 min, so polling faster only
+# re-reads the same copy.
+EV_PAPER_POLL_SECONDS = int(os.environ.get("EV_PAPER_POLL_SECONDS", "180"))
+# Logged as a paper bet once its edge after fees clears this. Deliberately
+# below MIN_EV_EDGE (the real-order bar) so the report can show which edge
+# band actually beats the kickoff line.
+EV_PAPER_MIN_EDGE = float(os.environ.get("EV_PAPER_MIN_EDGE", "0.01"))
+EV_PAPER_DB_PATH = os.environ.get("EV_PAPER_DB_PATH", "data/ev_paper.db")
