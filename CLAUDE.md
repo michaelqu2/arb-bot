@@ -6026,3 +6026,7 @@ every Kalshi / Polymarket US / Crypto.com price the board shows as +EV (0-20%, a
 fails), $10 at the order book's real fill, source = 'check ok' / 'check failed'. `screener_sim.record_all()`, side keys
 start "all~". `tools/live_experiment.py --run 3` compares the groups (default report leaves side runs out). Sizes are real
 ($1k-$43k at a +EV price); most rows rest on one sharp book (Pinnacle props/team totals, ~4 min old on Owls). 2081 tests.
+
+**+EV bot's wide scan on all three exchanges — 2026-11-30** (Michael: "+ev bot should be able to bet pregame bets too").
+`ev_wide` now takes every pregame / live board row on Kalshi, Polymarket US and Crypto.com (was: only Kalshi lines from the
+feed), re-reads that exchange's own book, one bet per line at the best-EV exchange. Same bars (2%+, sharp check ok). Paper only.
