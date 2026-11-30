@@ -6030,3 +6030,10 @@ start "all~". `tools/live_experiment.py --run 3` compares the groups (default re
 **+EV bot's wide scan on all three exchanges — 2026-11-30** (Michael: "+ev bot should be able to bet pregame bets too").
 `ev_wide` now takes every pregame / live board row on Kalshi, Polymarket US and Crypto.com (was: only Kalshi lines from the
 feed), re-reads that exchange's own book, one bet per line at the best-EV exchange. Same bars (2%+, sharp check ok). Paper only.
+
+**Live reading speed: SportsGameOdds vs Owls — 2026-11-30.** SGO-era sharp price age at a live bet: 7 s on average (93% under
+10 s); 30 s after the bet the book's price had changed or gone for ~40%, sharp for 76%. Owls: ~50-60 s old, and 5-30 s readings
+repeated our 55 s cached board. Live boards are now re-read every 12 s while the budget allows (`owls_feed.live_refetch_s()`,
+~18 s in practice; back to ~55 s on 7 requests/min). Owls' own collection is the floor: FanDuel/DraftKings ~25-30 s, Pinnacle
+~60 s (one NHL game). Owls' real-time Pinnacle endpoint (`/api/v1/{sport}/realtime`, MVP+; also ps3838-realtime) was DOWN: no
+data since 09:40 UTC. SGO Pro = $299/mo "sub minute"; Owls push = $99.99/mo add-on or Hall of Fame $200 (pricing pages).

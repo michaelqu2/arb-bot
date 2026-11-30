@@ -64,6 +64,7 @@ BOOKS = {"pinnacle": "pinnacle", "circa": "circa", "betonline": "betonline", "bo
 NO_LIVE_BOOKS = {"circa", "southpoint", "wynnbet", "stationcasinos", "superbook"}
 PINNACLE_PROPS = os.getenv("OWLS_PINNACLE_PROPS", "1") != "0"   # stage 2: Pinnacle's player props
 MIN_REFETCH_S = 55          # one board read per league per screener poll at most
+LIVE_REFETCH_S = float(os.getenv("OWLS_LIVE_REFETCH_S", "12"))   # a board with games in progress
 EMPTY_RECHECK_S = 1800      # an empty league (off-season) is re-read every 30 min only
 _cache: dict = {}           # league -> (ts, events)
 _lock = threading.Lock()
@@ -201,6 +202,15 @@ def _add_market(odds: dict, book: str, m: dict, home: str, away: str, updated, s
                                       **({"deeplink": links[odd_id]} if odd_id in links else {})}
 
 
+def live_refetch_s() -> float:
+    """How often a board with games in progress is re-read: every 12 s while the request budget
+    allows (2026-11-30: at 55 s every 5-30 s reading after a live bet repeated the same saved
+    prices), stretched so live boards use at most half of it - back to ~55 s on a small budget."""
+    sports = {SPORTS[lg] for lg, (_, evs) in list(_cache.items()) if any(e["status"]["live"] for e in evs or [])}
+    need = 60 * max(1, len(sports)) / max(0.5, 0.5 * owls_client.allowed_per_minute())
+    return min(MIN_REFETCH_S, max(LIVE_REFETCH_S, need))
+
+
 def fetch_league(league: str, now: float | None = None) -> list[dict]:
     """Screener events for one league (cached; [] for leagues Owls isn't wired for yet)."""
     now = time.time() if now is None else now
@@ -209,11 +219,13 @@ def fetch_league(league: str, now: float | None = None) -> list[dict]:
         return []
     with _lock:
         ts, cached = _cache.get(league, (0.0, None))
-        fresh = MIN_REFETCH_S if cached else EMPTY_RECHECK_S
+        live = any(e["status"]["live"] for e in cached or [])
+        refetch = live_refetch_s() if live else MIN_REFETCH_S
+        fresh = refetch if cached else EMPTY_RECHECK_S
         if cached is not None and now - ts < fresh:
             return copy.deepcopy(cached)      # callers add prices in place; the cache stays clean
     try:
-        board = owls_client.get(f"/api/v1/{sport}/odds", cache_s=MIN_REFETCH_S).get("data") or {}
+        board = owls_client.get(f"/api/v1/{sport}/odds", cache_s=refetch).get("data") or {}
     except RuntimeError as e:          # budget / key: keep the last good board rather than going blank
         if cached is not None:
             log.info("owls %s: %s - using the last board (%.0fs old)", league, e, now - ts)

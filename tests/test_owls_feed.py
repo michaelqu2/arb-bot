@@ -223,3 +223,15 @@ def test_tennis_results_join_by_player_and_keep_the_boards_order():
     assert f.tennis_result(i, [dict(g, gameDate="2026-11-27T00:00:00.000Z")]) is None
     assert f.tennis_result(i, [g, dict(g, homeScore=0, awayScore=2)]) is None   # two different results
     assert f.tennis_result(i, [dict(g, homeTeam="Kuhar M./Li A.")]) is None
+
+
+def test_live_boards_refresh_fast_only_while_the_budget_allows(monkeypatch):
+    from bot import owls_feed as f
+    ev = {"status": {"live": True}}
+    monkeypatch.setattr(f, "_cache", {"NBA": (0, [ev]), "ATP": (0, [ev]), "WTA": (0, [ev]), "NFL": (0, [{"status": {"live": False}}])})
+    monkeypatch.setattr(f.owls_client, "allowed_per_minute", lambda: 70.0)
+    assert f.live_refetch_s() == 12                      # 2 boards (ATP/WTA share one)
+    monkeypatch.setattr(f.owls_client, "allowed_per_minute", lambda: 7.0)
+    assert 30 < f.live_refetch_s() <= 55
+    monkeypatch.setattr(f.owls_client, "allowed_per_minute", lambda: 2.0)
+    assert f.live_refetch_s() == 55
