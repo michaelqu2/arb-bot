@@ -16,6 +16,7 @@ Read-only. Run: nohup caffeinate -i .venv/bin/python tools/owls_live_probe.py &
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import statistics
@@ -24,10 +25,10 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from bot import devig, exchange_depth, kalshi_map, owls_client, owls_feed  # noqa: E402
+from bot import devig, exchange_depth, kalshi_map, owls_client, owls_feed, owls_realtime  # noqa: E402
 
 SPORTS = {"NBA": "nba", "NHL": "nhl", "NFL": "nfl", "NCAAB": "ncaab"}
-BOOKS = ("pinnacle", "circa", "betonline", "fanduel", "draftkings")
+BOOKS = ("pinnacle_rt", "pinnacle", "circa", "betonline", "fanduel", "draftkings")
 OUT = os.path.join(os.path.dirname(__file__), "..", "data", f"owls_live_probe_{datetime.now():%Y%m%d}.jsonl")
 
 
@@ -76,6 +77,15 @@ def run(minutes: float, every: float) -> None:
             boards = live_board()
             for lg, board in boards.items():
                 evs = [e for e in owls_feed.build_events(lg, board, t0) if e["status"]["live"]]
+                try:                        # Owls' real-time Pinnacle, when it is up (bot/owls_realtime.py)
+                    rt_body = owls_realtime.read(owls_feed.SPORTS[lg], True)
+                    rt_evs = copy.deepcopy(evs)
+                    if rt_body:
+                        owls_realtime.apply(lg, rt_evs, rt_body, time.time())
+                except Exception as e:  # noqa: BLE001
+                    rt_body, rt_evs = None, []
+                    print("realtime", e, flush=True)
+                rt_by = {e["eventID"]: e for e in rt_evs} if rt_body else {}
                 have = {k[0] for k in tickers.get(lg) or {}}
                 if any(e["eventID"] not in have for e in evs) and t0 - mapped.get(lg, 0) > 300:  # games start later too
                     mapped[lg] = t0
@@ -88,7 +98,13 @@ def run(minutes: float, every: float) -> None:
                     eid = ev["eventID"]
                     row = {"t": round(time.time(), 2), "league": lg, "event": eid, "books": {}}
                     h, a = ev["odds"].get("points-home-game-ml-home"), ev["odds"].get("points-away-game-ml-away")
-                    for bk in BOOKS:
+                    r = rt_by.get(eid)
+                    if r:
+                        rh, ra = ((r["odds"].get(f"points-{x}-game-ml-{x}") or {}).get("byBookmaker", {}).get("pinnacle") for x in ("home", "away"))
+                        if rh and ra and rh.get("realtime"):
+                            row["books"]["pinnacle_rt"] = {"p": _home_p({"home": rh["odds"], "away": ra["odds"]}),
+                                                           "upd": _ts(rh.get("lastUpdatedAt"))}
+                    for bk in BOOKS[1:]:
                         bh, ba = ((h or {}).get("byBookmaker") or {}).get(bk), ((a or {}).get("byBookmaker") or {}).get(bk)
                         if bh and ba:
                             row["books"][bk] = {"p": _home_p({"home": bh["odds"], "away": ba["odds"]}),

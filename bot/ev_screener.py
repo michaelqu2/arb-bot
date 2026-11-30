@@ -1238,6 +1238,8 @@ class Screener:
             out["kalshi_live"] = kalshi_live_books.LIVE.status()     # the arb bots' live Kalshi stream
             from . import pm_live_books
             out["pm_live"] = pm_live_books.LIVE.status()
+            from . import owls_realtime
+            out["realtime"] = owls_realtime.status(now)
             exchange_depth.attach_arbs(out["arbs"], quotes, fee_of, now)
         except Exception:  # noqa: BLE001
             log.exception("exchange depth failed")

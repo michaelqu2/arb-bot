@@ -212,7 +212,14 @@ def live_refetch_s() -> float:
 
 
 def fetch_league(league: str, now: float | None = None) -> list[dict]:
-    """Screener events for one league (cached; [] for leagues Owls isn't wired for yet)."""
+    """Screener events for one league, with Owls' real-time Pinnacle prices on top whenever that
+    feed is up (bot/owls_realtime.py)."""
+    from . import owls_realtime
+    return owls_realtime.overlay(league, _fetch_board(league, now), now)
+
+
+def _fetch_board(league: str, now: float | None = None) -> list[dict]:
+    """The normal board (cached; [] for leagues Owls isn't wired for yet)."""
     now = time.time() if now is None else now
     sport = SPORTS.get(league)
     if not sport:

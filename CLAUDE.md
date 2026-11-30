@@ -6037,3 +6037,11 @@ repeated our 55 s cached board. Live boards are now re-read every 12 s while the
 ~18 s in practice; back to ~55 s on 7 requests/min). Owls' own collection is the floor: FanDuel/DraftKings ~25-30 s, Pinnacle
 ~60 s (one NHL game). Owls' real-time Pinnacle endpoint (`/api/v1/{sport}/realtime`, MVP+; also ps3838-realtime) was DOWN: no
 data since 09:40 UTC. SGO Pro = $299/mo "sub minute"; Owls push = $99.99/mo add-on or Hall of Fame $200 (pricing pages).
+
+**Owls real-time Pinnacle connected, switches itself on — 2026-11-30** (`bot/owls_realtime.py`; OWLS_REALTIME=0 turns off).
+`owls_feed.fetch_league()` = board + `overlay()`: down -> re-checked every 5 min per sport; up -> read every 5 s in play (60 s
+pregame, slower on a small budget). Replaces Pinnacle's full-game ML/spread/total, dated by last_seen/last_update and only if
+confirmed <= 60 s ago in play; a suspended game/market removes Pinnacle's leftover board price; stalled feed / pre-match
+phase / name mismatch never used. Built from Owls' API reference while the feed was DOWN (status page: Pinnacle + PS3838
+realtime "no data", second outage in a week) - UNVERIFIED on live data; first return: check data/owls_realtime_status.jsonl and
+the probe's `pinnacle_rt` row. Owls' v2 Pinnacle also had no tennis/soccer. Screener header shows on/down. 2090 tests.
