@@ -507,10 +507,11 @@
     </details>
 
     <details class="grp" open data-only="pickem"><summary>Fair price</summary>
-      <div class="ctl"><div class="lab">When no sharp book lists the line</div><div class="seg" id="sPkFair"><button data-v="sharp">Leave it out</button><button data-v="mkt">Use the other books</button></div>
-        <div class="help">"Other books" = the average of every sportsbook at that exact line, margin removed (DraftKings, FanDuel…). Less reliable than the sharp books.</div></div>
+      <div class="ctl"><div class="lab">Compare the app's line with</div><div class="seg" id="sPkFair"><button data-v="best">Everyone</button><button data-v="sharp">Sharp only</button><button data-v="mkt">Sharp, else books</button></div>
+        <div class="help"><b>Everyone</b> = every book at the app's exact number: sharp books and regular books half each. In a test on 456 past NBA/NFL games it was as accurate as any single source. Exchanges with one real side and one empty side are left out.</div></div>
+      <div class="ctl"><div class="lab">Books at that number, at least</div><div class="seg" id="sPkMin"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
       <label class="chk"><input type="checkbox" id="fPkEst"> Also use sharp books at a nearby line (estimated)</label>
-      <div class="help">Moves a sharp price half a point or a point to the app's line with a fitted stat curve. Marked "est.".</div>
+      <div class="help">Not recommended: in the same test, a price moved from another number was worse than a coin flip. Marked "est.".</div>
       <div id="sharpBoxPk" style="margin-top:8px"></div>
     </details>
 
@@ -651,12 +652,12 @@ const DEF = {bank: 1000, kelly: 0.25, max: 100, round: 1, alert: 3, alertArb: 1,
              leagues: [], market: '', minOdds: '', maxOdds: '', hideStale: false, hideLive: true, best: false, hideCheck: true, pkTab: 'picks', pkGroup: true,
              sort: 'ev', dir: -1, demo: true, v: 2, minArb: 0.5, maxArb: 10, arbStake: 100, arbMode: 'total', asort: 'profit', adir: -1,
              window: 0, region: 'ca', noEx: false, diffBook: true, sharpOff: [], copy: true, both: true, density: 'comfortable', limit: 150,
-             pkEdge: 1, pkFair: 'sharp', pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
+             pkEdge: 1, pkFair: 'best', pkMin: 2, pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
              psort: 'edge', pdir: -1, slip: [], slipM: 3.5, bApp: 'underdog', bN: 2, slipAuto: true};
 const KEEP = ['region', 'bank', 'kelly', 'max', 'round', 'alert', 'alertArb', 'arbStake', 'arbMode', 'books', 'copy', 'both', 'density', 'limit', 'demo',
               'udN', 'udM', 'ppBe', 'slBe', 'otBe', 'pkApps', 'slip', 'slipM', 'bApp', 'bN', 'slipAuto'];
 let S = {...DEF};
-try { S = {...S, ...JSON.parse(localStorage.getItem('evScreener') || '{}')}; } catch (e) { /* defaults */ }
+try { S = {...S, ...JSON.parse(localStorage.getItem('evScreener') || '{}')}; if (!S.pkV2) { S.pkV2 = 1; S.pkFair = 'best'; S.pkEst = false; } } catch (e) { /* defaults */ }
 if (typeof S.demo !== 'boolean') S.demo = true;
 // v2 (first live data, 2026-11-26): default ceilings, since the very top of
 // both boards was always a wrong or stale price (e.g. +3995 on a 2nd-half line).
@@ -865,6 +866,7 @@ const PK_BE = () => ({underdog: Math.pow(1 / Math.max(S.udM, 1.01), 1 / Math.max
 const beOf = app => PK_BE()[app] ?? S.otBe / 100;
 const appOk = app => !S.pkApps || S.pkApps.includes(app);
 function pkFairOf(r) {
+  if (S.pkFair === 'best') return r.p_over_best == null || r.n_best < +S.pkMin ? null : {p: r.p_over_best, n: r.n_sharp && !r.estimated ? r.n_sharp : 0, nm: r.n_best, src: 'best', books: r.best_books || {}};
   const w = D.sharp_weights || {};
   const kept = (S.pkEst || !r.estimated) ? Object.entries(r.sharp_books || {}).filter(([k]) => !S.sharpOff.includes(k)) : [];
   if (kept.length) {
@@ -895,7 +897,7 @@ function pkAll() {
 function pkPasses(x) {
   if (x.edge * 100 < (S.pkEdge === '' ? -1e9 : +S.pkEdge)) return false;
   if (!appOk(x.book)) return false;
-  if (x.fsrc !== 'mkt' && x.fn < (S.sharp || 1)) return false;
+  if (x.fsrc !== 'mkt' && x.fsrc !== 'best' && x.fn < (S.sharp || 1)) return false;
   if (S.pkWarn && x.warn) return false;
   if (S.pkPart === 'game' && x.period) return false;
   if (S.pkPart === 'part' && !x.period) return false;
@@ -906,7 +908,7 @@ function pkPasses(x) {
 function pkRows() {
   const rows = pkAll().filter(pkPasses);
   const key = {edge: x => x.edge, start: x => x.start_ts || 0, pick: x => x.selection, app: x => x.book_name, fair: x => x.p,
-               be: x => x.need, sharp: x => x.fn, age: x => -(x.first_seen_ts || 0)}[S.psort] || (x => x.edge);
+               be: x => x.need, sharp: x => x.fsrc === 'best' ? x.fnm : x.fn, age: x => -(x.first_seen_ts || 0)}[S.psort] || (x => x.edge);
   return rows.sort((a, b) => { const u = key(a), v = key(b); return (u < v ? -1 : u > v ? 1 : 0) * S.pdir || b.edge - a.edge; });
 }
 function slipPicks() {
@@ -1003,7 +1005,7 @@ function renderPickem() {
     const mult = REAL_PAY.has(x.source)
       ? `<span class="pkmult ${x.mult > 1.0001 ? 'up' : x.mult < 0.9999 ? 'dn' : ''}">${x.source === 'sleeper_board' ? 'pays ' + (x.mult / SL_BE).toFixed(2) + '×' : x.mult === 1 ? 'standard payout' : '×' + +x.mult.toFixed(3) + ' payout'}</span>`
       : '<span class="pkmult">payout assumed</span>';
-    const src = x.fsrc === 'est' ? '<span class="tag">est.</span>' : x.fsrc === 'mkt' ? '<span class="tag">books</span>' : '';
+    const src = x.fsrc === 'best' && x.spread_best > 0.05 ? '<span class="tag">books split</span>' : x.fsrc === 'est' ? '<span class="tag">est.</span>' : x.fsrc === 'mkt' ? '<span class="tag">books</span>' : '';
     const evt = S.pkGroup ? '' : `<div class="sub">${esc(x.event)} · ${startText(x.start_ts, x.live)}</div>`;
     return `<tr class="bet ${open ? 'open' : ''}" data-key="${esc(x.pkey)}">
       <td class="c-ev"><span class="evp ${x.edge >= 0.05 ? 'hi' : ''}" style="${x.edge < 0 ? 'background:transparent;color:var(--muted)' : ''}">${sgn(x.edge)}%</span></td>
@@ -1029,6 +1031,10 @@ function renderPickem() {
 // The sharp books' own line for this prop, next to the app's line: same
 // number = a straight comparison; a different number is flagged.
 function pkLines(x) {
+  if (x.fsrc === 'best') {
+    const off = Object.entries(x.sharp_lines || {}).filter(([, l]) => l !== x.line).map(([bk, l]) => `<span class="pkl diff">${esc(nameOf(bk))} ${l}</span>`).join(' ');
+    return `<div>${x.fnm} books at ${x.line}${x.fn ? ` · ${x.fn} sharp` : ''}</div>${off ? `<div>${off}</div>` : ''}`;
+  }
   if (x.fsrc === 'mkt') return `<span class="sub warn">no sharp book · ${x.fnm} other books</span>`;
   const sl = x.sharp_lines || {}, used = Object.keys(x.fbooks || {});
   const parts = used.map(bk => {
@@ -1070,7 +1076,13 @@ function pkDetail(x) {
   const other = pkAll().find(o => o.key === x.key && o.side !== x.side);
   const bo = x.book_odds || {}, drop = x.sharp_dropped || {};
   const rel = [], nS = Object.keys(x.fbooks || {}).length;
-  rel.push(x.fsrc === 'mkt' ? ['no sharp book · other books only', 'warn'] : [`${nS} sharp book${nS === 1 ? '' : 's'}`, nS >= 2 ? 'ok' : 'warn']);
+  if (x.fsrc === 'best') {
+    rel.push([`${x.fnm} books at this number`, x.fnm >= 3 ? 'ok' : 'warn']);
+    if (x.spread_best != null) rel.push([`they're within ${(100 * x.spread_best).toFixed(1)} pts`, x.spread_best <= 0.05 ? 'ok' : 'warn']);
+    const off = Object.entries(x.sharp_lines || {}).filter(([, l]) => l !== x.line);
+    if (off.length) rel.push([`${off.map(([bk, l]) => `${esc(nameOf(bk))} is at ${l}`).join(', ')} (not used)`, '']);
+    for (const [bk, why] of Object.entries(x.mkt_dropped || {})) rel.push([`${esc(nameOf(bk))} left out: ${esc(why)}`, '']);
+  } else rel.push(x.fsrc === 'mkt' ? ['no sharp book · other books only', 'warn'] : [`${nS} sharp book${nS === 1 ? '' : 's'}`, nS >= 2 ? 'ok' : 'warn']);
   if (x.fsrc === 'est') rel.push(['sharp line is a different number · estimated', 'warn']);
   rel.push(REAL_PAY.has(x.source) ? [`real payout ×${+x.mult.toFixed(3)}`, 'ok'] : ['payout not known', 'warn']);
   if (x.warn) rel.push(['lopsided: may pay less', 'bad']);
@@ -1088,11 +1100,11 @@ function pkDetail(x) {
       <tr><th></th><th colspan="2" class="grp sep">Your pick · ${ouP(SIDE)} ${x.line}</th><th colspan="2" class="grp sep">Other side · ${ouP(OSIDE)} ${x.line}</th><th colspan="2" class="sep"></th></tr>
       <tr><th>Book</th><th class="r sep">Price</th><th class="r">Edge</th><th class="r sep">Price</th><th class="r">Edge</th><th class="r sep">Margin</th><th class="r">Chance</th></tr></thead><tbody>
       <tr class="you"><td>${bkc(x.book)} needs</td><td class="r m sep">${am(toAm(x.need))}</td><td class="r m ${cls(x.edge)}">${sgn(x.edge, 1)}%</td><td class="r m sep">${other ? am(toAm(other.need)) : '—'}</td><td class="r m ${other ? cls(other.edge) : ''}">${other ? sgn(other.edge, 1) + '%' : ''}</td><td class="r m sep">—</td><td class="r m">${pct(x.need)}</td></tr>
-      <tr class="fz"><td>Sharp fair</td><td class="r m sep">${am(toAm(pMe))}</td><td class="r m">0%</td><td class="r m sep">${am(toAm(pOt))}</td><td class="r m">0%</td><td class="r m sep">0%</td><td class="r m">${pct(pMe)}</td></tr>
+      <tr class="fz"><td>${x.fsrc === 'best' ? 'Fair (everyone)' : 'Sharp fair'}</td><td class="r m sep">${am(toAm(pMe))}</td><td class="r m">0%</td><td class="r m sep">${am(toAm(pOt))}</td><td class="r m">0%</td><td class="r m sep">0%</td><td class="r m">${pct(pMe)}</td></tr>
       ${rows || `<tr><td colspan="7" class="sub">No sportsbook has both sides at ${x.line}.</td></tr>`}</tbody></table>`;
   const fb = Object.entries(x.fbooks || {}).map(([bk, v]) => { const l = x.sharp_lines && x.sharp_lines[bk] != null ? x.sharp_lines[bk] : x.line;
     return `<tr><td>${esc(nameOf(bk))}</td><td class="r m ${l !== x.line ? 'warn' : ''}">${l}</td><td class="r m">${pct(flip(v))}</td></tr>`; }).join('');
-  const fair = `<div><p class="cz-cap">Fair chance of ${ouP(SIDE)} ${x.line} ${stat}</p><table class="ct"><thead><tr><th>Sharp book</th><th class="r">Line</th><th class="r">Chance</th></tr></thead><tbody>${fb}
+  const fair = `<div><p class="cz-cap">Fair chance of ${ouP(SIDE)} ${x.line} ${stat}</p><table class="ct"><thead><tr><th>${x.fsrc === 'best' ? 'Book' : 'Sharp book'}</th><th class="r">Line</th><th class="r">Chance</th></tr></thead><tbody>${fb}
       <tr class="fz"><td>Fair${x.fsrc === 'est' ? ' (estimated)' : x.fsrc === 'mkt' ? ' (other books)' : ''}</td><td class="r m">${x.line}</td><td class="r m">${pct(x.p)}</td></tr>
       ${x.p_over_mkt != null ? `<tr><td>All other books (${x.n_mkt})</td><td class="r m">${x.line}</td><td class="r m">${pct(flip(x.p_over_mkt))}</td></tr>` : ''}</tbody></table></div>`;
   const apps = Object.entries(x.apps || {}).filter(([a]) => a !== x.book);
@@ -1205,7 +1217,7 @@ function renderStats() {
       ['Best edge', rows.length ? sgn(Math.max(...rows.map(x => x.edge))) + '%' : '—', rows[0] ? `${esc(rows[0].book_name)} · ${esc(rows[0].player)}` : '', 'pos'],
       ['Underdog break-even', pct(beOf('underdog')), `${S.udN}-pick paying ${S.udM}×`],
       ['Your slip', ev == null ? '—' : sgn(ev) + '%', legs.length ? `EV of ${legs.length} picks` : 'press + Slip on a row', ev == null ? '' : cls(ev)],
-      ['Underdog board', D.demo ? 'demo' : ud.underdog_board ? (ud.underdog_rows || 0).toLocaleString() : 'off', ud.underdog_board ? 'lines matched to the sharp books' : 'using the odds feed instead'],
+      ['Underdog board', D.demo ? 'demo' : ud.underdog_board ? (ud.underdog_rows || 0).toLocaleString() : 'off', ud.underdog_board ? 'lines matched to the books' : 'using the odds feed instead'],
     ].map(stat).join('');
     return;
   }
@@ -1522,7 +1534,7 @@ function renderNotify() {
 }
 
 // --- side bar ----------------------------------------------------------------------
-const SEGS = {sPkFair: 'pkFair', sRegion: 'region', fWindow: 'window', fSharp: 'sharp', sStale: 'stale', sKelly: 'kelly', sRound: 'round', sArbMode: 'arbMode', sDensity: 'density', sLimit: 'limit'};
+const SEGS = {sPkFair: 'pkFair', sPkMin: 'pkMin', sRegion: 'region', fWindow: 'window', fSharp: 'sharp', sStale: 'stale', sKelly: 'kelly', sRound: 'round', sArbMode: 'arbMode', sDensity: 'density', sLimit: 'limit'};
 const NUMS = [['fMinEv', 'minEv', 0], ['fMaxEv', 'maxEv', ''], ['fMinArb', 'minArb', 0], ['fMaxArb', 'maxArb', ''], ['fMinOdds', 'minOdds', ''],
               ['fMaxOdds', 'maxOdds', ''], ['sBank', 'bank', 0], ['sMax', 'max', 0], ['sArb', 'arbStake', 0], ['sAlert', 'alert', 0], ['sAlertArb', 'alertArb', 0],
               ['fPkEdge', 'pkEdge', ''], ['sUdN', 'udN', 2], ['sUdM', 'udM', 3.5], ['sPpBe', 'ppBe', 54.2], ['sSlBe', 'slBe', 54.2], ['sOtBe', 'otBe', 54.2]];

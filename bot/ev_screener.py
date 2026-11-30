@@ -600,7 +600,19 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     if fairs:
         w = {k: weights.get(k, 1.0) for k in fairs}
         p_over = sum(fairs[k] * w[k] for k in fairs) / sum(w.values())
-    return {"p_over": p_over, "n_sharp": len(fairs), "estimated": estimated, "sharp_books": fairs,
+    # The best-supported price (backtest 2026-11-30, 456 NBA/NFL games, tools/prop_backtest.py): books
+    # at the app's OWN number only - the sharp books and the regular books half each (neither beat the
+    # other at the same number; the blend was level with the best). A price moved from another number
+    # carried no information (worse than calling it 50%), so it is never used here.
+    at = {**(fairs if not estimated else {}), **mkt}
+    best = None
+    if not estimated and fairs and mkt:
+        best = 0.5 * p_over + 0.5 * sum(mkt.values()) / len(mkt)
+    elif at:
+        best = sum(at.values()) / len(at)
+    return {"p_over_best": best, "n_best": len(at), "best_books": at,
+            "spread_best": max(at.values()) - min(at.values()) if len(at) >= 2 else None,
+            "p_over": p_over, "n_sharp": len(fairs), "estimated": estimated, "sharp_books": fairs,
             "sharp_dropped": dropped, "check_flags": chk["flags"],
             # every book's own over/under price at exactly this line
             "book_odds": {k: [qa[k][0], qb[k][0]] for k in qa

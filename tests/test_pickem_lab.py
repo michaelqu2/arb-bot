@@ -53,3 +53,13 @@ def test_lab_voids_a_player_with_no_stat_only_once_stats_are_in():
     assert pl.settle(10_000.0 + 9 * 3600, lambda ids: [bare]) == 0
     assert pl.settle(10_000.0 + 9 * 3600, lambda ids: [other]) == 1
     assert db._acct_select("SELECT result FROM pk_lab")[0]["result"] == "void"
+
+
+def test_best_price_blends_books_at_the_number_and_never_moves_one():
+    o = _side({"pinnacle": ("-110", 21.5), "fanduel": ("-113", 19.5), "draftkings": ("-120", 19.5)})
+    u = _side({"pinnacle": ("-110", 21.5), "fanduel": ("-113", 19.5), "draftkings": ("-105", 19.5)})
+    r = es.pickem_fair(o, u, 19.5, "points", True)
+    assert r["n_best"] == 2 and "pinnacle" not in r["best_books"] and .50 < r["p_over_best"] < .53
+    o["byBookmaker"]["pinnacle"]["overUnder"] = u["byBookmaker"]["pinnacle"]["overUnder"] = 19.5
+    r = es.pickem_fair(o, u, 19.5, "points", True)
+    assert r["n_best"] == 3 and abs(r["p_over_best"] - (.5 * .5 + .5 * r["p_over_mkt"])) < 1e-9

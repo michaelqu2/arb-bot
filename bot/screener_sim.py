@@ -228,7 +228,7 @@ def placeable_score(ev: float, n_sharp: int, age_s: float | None, held_s: float,
 
 def pickem_side(row: dict, st: dict | None = None) -> dict | None:
     """The better side of one pick'em row: {side, p, mult, be, ev}."""
-    p_over = row.get("p_over")
+    p_over = row.get("p_over_best") if "p_over_best" in row else row.get("p_over")
     if p_over is None:
         return None
     real = row.get("source") in REAL_SOURCES
@@ -278,14 +278,16 @@ def candidates(state: dict, now: float, st: dict | None = None, phase: str | Non
                     "held_s": held, "sharp_age_s": b.get("sharp_age_s"), "opp": b.get("opp"), "liq": b.get("liq")})
     for r in state.get("pickem") or []:
         ph = "live" if r.get("live") else "pregame"
-        if (phase and ph != phase) or not book_allowed(r["book"], st["ev_books"]) or r.get("estimated") or not r.get("n_sharp"):
+        if (phase and ph != phase) or not book_allowed(r["book"], st["ev_books"]) or \
+                (r["n_best"] < 2 if "n_best" in r else (r.get("estimated") or not r.get("n_sharp"))):
             continue
         ps = pickem_side(r, st)
         if not ps or ps["ev"] < st["pk_min_edge"]:
             continue
         upd = r.get("updated_ts")
         held = now - (r.get("first_seen_ts") or now)
-        score = placeable_score(ps["ev"], r.get("n_sharp", 0), now - upd if upd else None, held, None,
+        # 2026-11-30: 2+ books at the app's own number (sharp or not) are the reference for props
+        score = placeable_score(ps["ev"], r.get("n_best", r.get("n_sharp", 0)), now - upd if upd else None, held, None,
                                 r.get("stale"), ph == "live", st["ev_max_ev"])
         if r.get("source") not in REAL_SOURCES:
             score = round(score * UNKNOWN_PAYOUT_FACTOR, 1)
@@ -894,9 +896,9 @@ def pickem_fair_now(events_by_id: dict, bet: dict) -> float | None:
     if base + "over" not in odds or base + "under" not in odds:
         return None
     f = es.pickem_fair(odds[base + "over"], odds[base + "under"], bet["line"], None, True)
-    if f["p_over"] is None:
+    if f["p_over_best"] is None:
         return None
-    return f["p_over"] if side == "over" else 1 - f["p_over"]
+    return f["p_over_best"] if side == "over" else 1 - f["p_over_best"]
 
 
 def due_slot(bet: dict, marks_done: set, now: float) -> int | None:

@@ -6045,3 +6045,16 @@ confirmed <= 60 s ago in play; a suspended game/market removes Pinnacle's leftov
 phase / name mismatch never used. Built from Owls' API reference while the feed was DOWN (status page: Pinnacle + PS3838
 realtime "no data", second outage in a week) - UNVERIFIED on live data; first return: check data/owls_realtime_status.jsonl and
 the probe's `pinnacle_rt` row. Owls' v2 Pinnacle also had no tennis/soccer. Screener header shows on/down. 2090 tests.
+
+**Pick'em pricing rebuilt from a backtest — 2026-11-30.** `tools/fetch_prop_history.py` (Owls history: every recorded two-way prop
+price, last 24 h before each game, + graded stats -> data/owls_hist/, NBA 294 + NFL 161 games; MLB downloading; NHL/NCAAF: no graded
+results) and `tools/prop_backtest.py`. Findings (40,788 lines, luck per player-game): (1) same number: Pinnacle, books' average and
+blends are equally accurate (log loss .6888-.6890); (2) Pinnacle at ANOTHER number moved to the app's number is worse than 50% (z 2.8 at
+60 min, 3.0 at 10 min; not at 6 h) - when it disagreed 4-7 pts (said 56.0%, books 50.9%) it happened 50.5%; books right. May be stale
+Pinnacle (few history rows) rather than wrong. (3) FanDuel slightly better than DraftKings; their disagreements end in the middle.
+CAVEAT: history has no Underdog lines; section F assumes a standard payout at any line, which Underdog doesn't offer at 55%+.
+Now: `pickem_fair` -> `p_over_best` (books at the app's own number; sharp half / regular half; >= 2 books) is the default on the
+pick'em page and in the simulation's entries; moved lines only shown as a tag. One-sided exchange quotes (margin > 10% or < -0.5%,
+e.g. -108/-4900) never enter the market average (`bad_two_way`, `mkt_dropped`). `bot/pickem_lab.py` (table pk_lab) records EVERY
+Underdog/Sleeper/Pick6 full-game line with its real payout and each book's number+chance, first seen and last 30 min, then the
+stat; `tools/pickem_lab_report.py` replays every method. Saved idea (sharp moved, who follows): docs/ideas.md. 2095 tests.
