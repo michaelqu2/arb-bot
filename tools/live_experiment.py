@@ -36,7 +36,8 @@ def bucket(v, cuts, fmt):
 def load(run):
     c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
-    q = "SELECT * FROM sim_bets WHERE result IN ('win','loss','push')" + (f" AND run_id = {int(run)}" if run else "")
+    q = "SELECT * FROM sim_bets WHERE result IN ('win','loss','push')" + (
+        f" AND run_id = {int(run)}" if run else " AND run_id NOT IN (SELECT id FROM sim_runs WHERE side = 1)")
     rows = [dict(r) for r in c.execute(q)]
     marks: dict = {}
     for m in c.execute("SELECT bet_id, offset_s, book_odds, fair_p FROM sim_marks WHERE offset_s <= 300"):
@@ -115,11 +116,12 @@ def rules(rows) -> None:
 
 
 DIMS = {
+    "experiment group": lambda r: r["source"] if r["source"] in ("check ok", "check failed") else "main",
     "league": lambda r: r["league"],
     "book": lambda r: r["book"],
     "sharp books": lambda r: str(r["n_sharp"]),
     "sharp price age": lambda r: bucket(r["sharp_age_s"], (10, 30, 60, 120), lambda c: f"{c}s"),
-    "EV": lambda r: bucket(r["ev"], (.03, .04, .06, .10), lambda c: f"{100 * c:g}%"),
+    "EV": lambda r: bucket(r["ev"], (.01, .02, .03, .04, .06, .10), lambda c: f"{100 * c:g}%"),
     "chance (fair)": lambda r: bucket(r["fair_p"], (.2, .35, .5, .65, .8), lambda c: f"{100 * c:g}%"),
     "market": lambda r: r["bet_type"],
     "price there 5-10s later": lambda r: {True: "yes", False: "no", None: "not checked"}[r["still"]],

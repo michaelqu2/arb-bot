@@ -450,3 +450,22 @@ def test_an_old_runs_open_arb_is_still_followed_on_the_board(st):
     sim.track_arbs([a], {"E1"}, 2100.0)
     row = sim.db._acct_select("SELECT * FROM sim_arbs")[0]
     assert row["gone_ts"] is None and row["last_profit"] == .03
+
+
+def test_every_exchange_experiment_records_all_apart_from_the_main_run(st):
+    liq = {"ok": True, "best": .45, "ev_usd": 500.0, "ev_worst": .47, "levels": [[.45, 1000.0]]}
+    b = {"book": "kalshi_bot", "event_id": "e", "odd_id": "points-home-game-ml-home", "bet_key": "e|k", "league": "NBA",
+         "event": "A @ B", "market": "Moneyline", "selection": "B", "bet_type": "ml", "line": None, "odds": 122.0,
+         "eff_decimal": 2.1, "fair_p": .48, "ev": .008, "n_sharp": 1, "live": False, "liq": liq,
+         "check": {"ok": False, "flags": ["x"]}, "start_ts": 1e12}
+    c = sim.all_candidates([b, dict(b, book="fanduel"), dict(b, ev=.5), dict(b, ev=-.01), dict(b, liq=None)], 1000.0, "pregame")
+    assert len(c) == 1 and c[0]["source"] == "check failed"
+    main = sim.current_run()
+    assert sim.record_all([b], 1000.0, "pregame", st) == 1
+    assert sim.record_all([b], 1001.0, "pregame", st) == 0          # once
+    run = sim.all_run()
+    assert run != main and sim.current_run() == main                # the main run is untouched
+    d = sim.api_data(run=run, now=1002.0)
+    assert len(d["bets"]) == 1 and not d["bets"][0]["side_key"].startswith("all~")
+    assert sim.api_data(now=1002.0)["bets"] == []
+    assert next(r for r in d["runs"] if r["id"] == run)["side"] == 1

@@ -413,18 +413,21 @@ def ensure() -> None:
             if "run_id" not in {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})")}:
                 conn.execute(f"ALTER TABLE {tbl} ADD COLUMN run_id INTEGER NOT NULL DEFAULT 1")
         conn.execute("INSERT OR IGNORE INTO sim_runs (id, name, started_ts) VALUES (1, 'Run 1', 0)")
+        # side = 1: an experiment recorded alongside the main run, in its own tab
+        if "side" not in {r[1] for r in conn.execute("PRAGMA table_info(sim_runs)")}:
+            conn.execute("ALTER TABLE sim_runs ADD COLUMN side INTEGER NOT NULL DEFAULT 0")
     _ensure_settings()
 
 
 # --- runs (tabs): start a fresh simulation, keep the old one ------------------------
 
 _RUN_KEYS = {"sim_bets": "side_key", "sim_slips": "slip_key", "sim_arbs": "arb_key"}
-_RUN_OF = "COALESCE((SELECT id FROM sim_runs WHERE started_ts <= ? ORDER BY id DESC LIMIT 1), 1)"
-_KEY_PREFIX = re.compile(r"^run\d+~")
+_RUN_OF = "COALESCE((SELECT id FROM sim_runs WHERE started_ts <= ? AND side = 0 ORDER BY id DESC LIMIT 1), 1)"
+_KEY_PREFIX = re.compile(r"^(run\d+|all)~")
 
 
 def current_run() -> int:
-    return db._acct_select("SELECT MAX(id) AS id FROM sim_runs")[0]["id"]
+    return db._acct_select("SELECT MAX(id) AS id FROM sim_runs WHERE side = 0")[0]["id"]
 
 
 def bare_key(key: str) -> str:
@@ -440,7 +443,7 @@ def new_run(name: str = "", now: float | None = None) -> dict:
     st = settings(fresh=True)
     with db.get_conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        old = conn.execute("SELECT MAX(id) FROM sim_runs").fetchone()[0]
+        old = conn.execute("SELECT MAX(id) FROM sim_runs WHERE side = 0").fetchone()[0]
         if not any(conn.execute(f"SELECT 1 FROM {t} WHERE run_id = ? LIMIT 1", (old,)).fetchone() for t in _RUN_KEYS):
             raise ValueError("the current run is still empty")
         for t, k in _RUN_KEYS.items():
@@ -463,7 +466,7 @@ def rename_run(run_id: int, name: str) -> None:
 
 def list_runs() -> list[dict]:
     """Every run, newest first, with how much it holds."""
-    runs = db._acct_select("SELECT id, name, started_ts, ended_ts FROM sim_runs ORDER BY id DESC")
+    runs = db._acct_select("SELECT id, name, started_ts, ended_ts, side FROM sim_runs ORDER BY id DESC")
     for t, f in (("sim_bets", "bets"), ("sim_slips", "entries"), ("sim_arbs", "arbs")):
         c = {r["run_id"]: r for r in db._acct_select(
             f"SELECT run_id, COUNT(*) AS n, MIN(placed_ts) AS first, SUM(result IS NULL) AS open FROM {t} GROUP BY run_id")}
@@ -477,7 +480,7 @@ def list_runs() -> list[dict]:
 
 def _existing_side_keys() -> set:
     with db.get_conn() as conn:
-        return {r[0] for r in conn.execute("SELECT side_key FROM sim_bets WHERE run_id = (SELECT MAX(id) FROM sim_runs)")}
+        return {r[0] for r in conn.execute("SELECT side_key FROM sim_bets WHERE run_id = (SELECT MAX(id) FROM sim_runs WHERE side = 0)")}
 
 
 def size_for_liquidity(c: dict, stake: float, min_fill: float = 1.0, require: bool = False) -> dict | None:
@@ -515,8 +518,10 @@ def size_for_liquidity(c: dict, stake: float, min_fill: float = 1.0, require: bo
     return f
 
 
-def record(picked: list[dict], now: float, st: dict | None = None) -> int:
+def record(picked: list[dict], now: float, st: dict | None = None, run_id: int | None = None) -> int:
+    """run_id: an experiment's own run; None = the run that was recording at `now`."""
     st = st or settings()
+    run_sql, run_arg = ("?", run_id) if run_id else (_RUN_OF, now)
     n = 0
     with db.get_conn() as conn:
         for c in picked:
@@ -530,14 +535,66 @@ def record(picked: list[dict], now: float, st: dict | None = None) -> int:
                 "INSERT OR IGNORE INTO sim_bets (placed_ts, kind, phase, side_key, bet_key, event_id, league, event,"
                 " start_ts, market, selection, odd_id, bet_type, line, book, region, odds, eff_decimal, mult, fair_p,"
                 " ev, n_sharp, score, stake, sharp_age_s, opp_json, liq_status, req_stake, liq_usd, source, fill_ref, run_id)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?," + _RUN_OF + ")",
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?," + run_sql + ")",
                 (now, c["kind"], c["phase"], c["side_key"], c["bet_key"], c["event_id"], c["league"], c["event"],
                  c.get("start_ts"), c["market"], c["selection"], c["odd_id"], c["bet_type"], c.get("line"), c["book"],
                  c["region"], z["odds"], z["eff_decimal"], c.get("mult"), c["fair_p"], z["ev"], c["n_sharp"],
                  c["score"], z["stake"], c.get("sharp_age_s"), json.dumps(c.get("opp")) if c.get("opp") else None,
-                 z["liq_status"], z["req_stake"], z["liq_usd"], c.get("source"), c.get("fill_ref"), now))
+                 z["liq_status"], z["req_stake"], z["liq_usd"], c.get("source"), c.get("fill_ref"), run_arg))
             n += cur.rowcount
     return n
+
+
+# --- experiment: bet every exchange price on the board -------------------------------
+# 2026-11-30, Michael: "there still so many polymarket and kalshi bets available. i feel like
+# all of them can be bet". The main simulation skips most of them (one sharp book, under 2%,
+# failed the sharp check). This records every one the board shows as +EV on an exchange Michael
+# can use, at the order book's real fill, so the groups (source = 'check ok' / 'check failed',
+# number of sharp books, EV) can be compared on real results.
+
+ALL_EXCHANGES = ("kalshi_bot", "polymarket_bot", "cdna")
+ALL_MAX_EV = 0.20           # the board's own default ceiling
+ALL_NAME = "Every exchange bet"
+
+
+def all_run() -> int:
+    ensure()
+    with db.get_conn() as conn:
+        r = conn.execute("SELECT MAX(id) FROM sim_runs WHERE side = 1 AND ended_ts IS NULL").fetchone()[0]
+        return r or conn.execute("INSERT INTO sim_runs (name, started_ts, side) VALUES (?, ?, 1)",
+                                 (ALL_NAME, time.time())).lastrowid
+
+
+def all_candidates(bets: list[dict], now: float, phase: str) -> list[dict]:
+    """Every exchange bet on the board above zero after fees (up to ALL_MAX_EV). Pure."""
+    out = []
+    for b in bets:
+        if b.get("book") not in ALL_EXCHANGES or ("live" if b.get("live") else "pregame") != phase:
+            continue
+        if not 0 < b.get("ev", 0) <= ALL_MAX_EV or not (b.get("liq") or {}).get("ok"):
+            continue
+        if phase == "pregame" and b.get("start_ts") and b["start_ts"] - now < PREGAME_LEAD_S:
+            continue
+        ok = (b.get("check") or {}).get("ok", True)
+        out.append({"kind": "ev", "phase": phase, "score": 100.0 if ok else 0.0,
+                    "side_key": f"all~{b['event_id']}|{b['odd_id']}|{b['book']}", "bet_key": b["bet_key"],
+                    "event_id": b["event_id"], "league": b["league"], "event": b["event"], "start_ts": b.get("start_ts"),
+                    "market": b["market"], "selection": b["selection"], "odd_id": b["odd_id"], "bet_type": b["bet_type"],
+                    "line": b.get("line"), "book": b["book"], "region": region(b["book"]), "odds": b["odds"],
+                    "eff_decimal": b["eff_decimal"], "fair_p": b["fair_p"], "ev": b["ev"], "n_sharp": b.get("n_sharp", 0),
+                    "sharp_age_s": b.get("sharp_age_s"), "opp": b.get("opp"), "liq": b.get("liq"),
+                    "source": "check ok" if ok else "check failed"})
+    return out
+
+
+def record_all(bets: list[dict], now: float, phase: str, st: dict | None = None) -> int:
+    c = all_candidates(bets, now, phase)
+    if not c:
+        return 0
+    run = all_run()
+    with db.get_conn() as conn:
+        have = {r[0] for r in conn.execute("SELECT side_key FROM sim_bets WHERE run_id = ?", (run,))}
+    return record([x for x in c if x["side_key"] not in have], now, st, run)
 
 
 def record_manual(line: dict, side: str, price: float, book: str = "fanduelpredicts",
@@ -658,7 +715,7 @@ def build_slips(cands: list[dict], used: set, st: dict, now: float) -> list[dict
 
 def _used_pick_keys() -> set:
     used = set()
-    for r in db._acct_select("SELECT legs_json FROM sim_slips WHERE run_id = (SELECT MAX(id) FROM sim_runs)"):
+    for r in db._acct_select("SELECT legs_json FROM sim_slips WHERE run_id = (SELECT MAX(id) FROM sim_runs WHERE side = 0)"):
         used.update(lg["side_key"] for lg in json.loads(r["legs_json"]))
     return used
 
@@ -1110,6 +1167,11 @@ class Sim:
             new += import_bot_bets((getattr(es.SCREENER, "fair", None) or {}).get("rows") or [], now, st)
         except Exception:  # noqa: BLE001
             log.exception("sim: importing the +EV bot's bets failed")
+        for ph in ("pregame",) if self.live_running else ("pregame", "live"):
+            try:
+                record_all(state.get("bets") or [], now, ph, st)
+            except Exception:  # noqa: BLE001
+                log.exception("sim: every-exchange experiment failed")
         arbc = arb_candidates(state.get("arbs") or [], now, st, phase)
         self.arb_candidates = arbc
         new_arbs = record_arbs(throttle_arbs(arbc, self.recent_arb_markets, now), now, st)
@@ -1155,13 +1217,18 @@ class Sim:
             from . import ev_bridge, exchange_depth
             q = es.depth_quotes(events, now)      # incl. bot/kalshi_map.py's direct Kalshi matches
             fee_of = lambda bk: es.FEE_COEF.get(bk, 0.0)  # noqa: E731
-            exchange_depth.attach([b for b in bets if b.get("ev", 0) >= st["ev_min_ev"]], q, fee_of, now, cache_s=3)
+            exchange_depth.attach([b for b in bets if b.get("ev", 0) >= st["ev_min_ev"]
+                                    or (b.get("ev", 0) > 0 and b["book"] in ALL_EXCHANGES)], q, fee_of, now, cache_s=3)
             exchange_depth.attach_arbs(arbs, q, fee_of, now, cache_s=3)
         except Exception:  # noqa: BLE001
             log.exception("live exchange depth failed")
         cands = candidates({"bets": bets}, now, st, "live")
         self.live_candidates = cands
         new = record(select(cands, now, _existing_side_keys(), st), now, st)
+        try:
+            record_all(bets, now, "live", st)
+        except Exception:  # noqa: BLE001
+            log.exception("sim: every-exchange experiment failed")
         new_arbs = record_arbs(throttle_arbs(arb_candidates(arbs, now, st, "live"), self.recent_arb_markets, now), now, st)
         track_arbs(arbs, {e.get("eventID") for e in events}, now)
         marks = track(events, now, "live")

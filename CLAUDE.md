@@ -6019,3 +6019,10 @@ overstated. EV 2-4% at the bet lost; 4%+ made +3.6% (both halves of time positiv
 only if still 4%+ at the later price: ~+5%, far fewer bets. Kalshi/Polymarket alone: +5% but z +1.4 (luck range). The
 cut was chosen after seeing the data, so it must repeat in new data. Michael: live bets do NOT need 2 sharp books; recording
 stays at 2%+ so every rule can be compared. `owls_live_probe` restarted ~12:40 for 620 min; now maps games that start later.
+
+**Experiment tab "Every exchange bet" — 2026-11-30** (Michael: "there still so many polymarket and kalshi bets available
+... all of them can be bet"). A SIDE run (`sim_runs.side = 1`, recorded next to the main run; `current_run()` ignores it):
+every Kalshi / Polymarket US / Crypto.com price the board shows as +EV (0-20%, any sharp count, even if the sharp check
+fails), $10 at the order book's real fill, source = 'check ok' / 'check failed'. `screener_sim.record_all()`, side keys
+start "all~". `tools/live_experiment.py --run 3` compares the groups (default report leaves side runs out). Sizes are real
+($1k-$43k at a +EV price); most rows rest on one sharp book (Pinnacle props/team totals, ~4 min old on Owls). 2081 tests.

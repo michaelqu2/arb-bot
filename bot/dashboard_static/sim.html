@@ -876,12 +876,13 @@ function render() {
 function renderRuns() {
   const day = ts => new Date(ts * 1000).toLocaleDateString([], {month: 'short', day: 'numeric'});
   $('runs').innerHTML = D.runs.map(r => {
-    const cur = r.id === D.current_run, a = r.started_ts ? day(r.started_ts) : '', z = r.ended_ts ? day(r.ended_ts) : 'now';
+    const cur = r.id === D.current_run || r.side, a = r.started_ts ? day(r.started_ts) : '', z = r.ended_ts ? day(r.ended_ts) : 'now';
     return `<button class="run ${r.id === D.run ? 'on' : ''}" data-run="${r.id}" title="Double-click to rename"><b>${cur ? '<i></i>' : ''}${esc(r.name)}</b><span>${a && a !== z ? a + ' – ' : ''}${z} · ${r.bets.toLocaleString()} bets · ${r.entries} entries · ${r.arbs.toLocaleString()} arbs</span></button>`;
   }).join('') + '<span class="sp"></span><button class="btn" id="newRun" title="Saves the current run in its own tab and starts an empty one">Start a new run</button>';
   const r = D.runs.find(x => x.id === D.run), open = isOld() ? r.open_bets + r.open_entries + r.open_arbs : 0;
   $('oldRun').hidden = !isOld();
-  if (isOld()) $('oldRun').textContent = `Saved run: all ${r.bets.toLocaleString()} bets, ${r.entries} entries and ${r.arbs.toLocaleString()} arbs. Nothing new is added here.`
+  if (r && r.side) $('oldRun').textContent = 'Experiment, recording alongside the main run: every Kalshi, Polymarket and Crypto.com bet the board shows as +EV (up to 20%, any number of sharp books, even when the sharp check fails), $10 each at what the order book would really fill. A test of which ones win, not a list of bets to place.';
+  else if (isOld()) $('oldRun').textContent = `Saved run: all ${r.bets.toLocaleString()} bets, ${r.entries} entries and ${r.arbs.toLocaleString()} arbs. Nothing new is added here.`
     + (open ? ` ${open.toLocaleString()} still open; they keep being graded as games finish.` : ' Everything is graded.');
   $('daysCtl').hidden = isOld();
 }
