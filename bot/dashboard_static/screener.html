@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>+EV Screener</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+  /* Odds screeners (2026-11-26), in the Bet Tracker's "Studio" style. One
+     file, two separate pages: /screener = +EV, /arbs = arbitrage (Michael:
+     "i like it more seperated and utilize both the side and the top dashboard
+     options"). The TOP bar switches between pages (Bet Tracker / +EV / Arb);
+     the SIDE bar holds this page's own views and every adjustment, so the
+     board itself stays uncluttered. Theme + accent come from the tracker's
+     Options (localStorage "betTrackerOptions"), so the pages always match. */
+  :root {
+    --sans: "Inter", -apple-system, "Segoe UI", sans-serif; --serif: "Instrument Serif", Georgia, serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace; --display: "Archivo", "Inter", sans-serif;
+    --bg: #ebe6dd; --panel: #f3efe8; --panel-2: #e6e0d5; --row-hover: rgba(11,11,10,.035);
+    --border: rgba(11,11,10,.14); --border-2: rgba(11,11,10,.26); --text: #0b0b0a; --muted: #5f5a52; --muted-2: #6f695f;
+    --over: #1f5fbf; --over-bg: rgba(31,95,191,.12); --under: #b35a00; --under-bg: rgba(179,90,0,.13);
+    --ev: #1d7a4b; --ev-dim: rgba(29,122,75,.12); --on-ev: #ffffff; --red: #c23a2c; --gold: #8a600c;
+    --accent: #ff6b2b; --glow: none; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #0b0b0a; --panel: #141412; --panel-2: #1e1d1a; --row-hover: rgba(235,230,221,.035);
+    --border: rgba(235,230,221,.14); --border-2: rgba(235,230,221,.28); --text: #ebe6dd; --muted: #a29b8f; --muted-2: #8f887c;
+    --over: #7fb0ff; --over-bg: rgba(127,176,255,.15); --under: #ffad5c; --under-bg: rgba(255,173,92,.15);
+    --ev: #4cc58a; --ev-dim: rgba(76,197,138,.13); --on-ev: #06130c; --red: #ff6a5a; --gold: #e9c46a;
+    --glow: radial-gradient(ellipse 900px 520px at 50% -140px, rgba(255,107,43,.16), transparent 70%); color-scheme: dark; } }
+  :root[data-theme="dark"] {
+    --bg: #0b0b0a; --panel: #141412; --panel-2: #1e1d1a; --row-hover: rgba(235,230,221,.035);
+    --border: rgba(235,230,221,.14); --border-2: rgba(235,230,221,.28); --text: #ebe6dd; --muted: #a29b8f; --muted-2: #8f887c;
+    --over: #7fb0ff; --over-bg: rgba(127,176,255,.15); --under: #ffad5c; --under-bg: rgba(255,173,92,.15);
+    --ev: #4cc58a; --ev-dim: rgba(76,197,138,.13); --on-ev: #06130c; --red: #ff6a5a; --gold: #e9c46a;
+    --glow: radial-gradient(ellipse 900px 520px at 50% -140px, rgba(255,107,43,.16), transparent 70%); color-scheme: dark; }
+  :root[data-accent="flare"] { --accent: #ff6b2b; }
+  :root[data-accent="cobalt"] { --accent: #4262ff; }
+  :root[data-accent="moss"] { --accent: #3e7d5b; }
+  :root[data-accent="brass"] { --accent: #b39469; }
+  :root { --accent-dim: color-mix(in srgb, var(--accent) 16%, transparent); --pad: 11px; }
+  :root[data-density="compact"] { --pad: 6px; }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0 auto; max-width: 1640px; padding: 0 clamp(16px, 3vw, 40px) 60px; color: var(--text);
+    font: 14px/1.45 var(--sans); background: var(--glow) no-repeat, var(--bg); }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: inherit; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+
+  /* --- top bar: switch between pages ----------------------------------------- */
+  .topnav { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border); margin-bottom: 22px; flex-wrap: wrap; }
+  .brand { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 15px; letter-spacing: -0.02em; text-transform: uppercase; text-decoration: none; }
+  .brand i { color: var(--accent); font-style: normal; }
+  .pages { display: flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .pages::-webkit-scrollbar { display: none; }
+  .pages a { text-decoration: none; color: var(--muted); padding: 7px 15px; border-radius: 999px; font-weight: 500; font-size: 13px; white-space: nowrap; }
+  .pages a:hover { color: var(--text); }
+  .pages a.on { color: var(--bg); background: var(--text); }
+  .pages .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
+  .topnav .sp { flex: 1; }
+
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+  h1 { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: clamp(26px, 4.4vw, 52px); overflow-wrap: anywhere; line-height: .95;
+    margin: 0; letter-spacing: -0.03em; text-transform: uppercase; }
+  h1 i { color: var(--accent); font-family: var(--serif); font-weight: 400; font-stretch: 100%; text-transform: none; font-size: 1.1em; padding: 0 .06em; }
+  .head .line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  .meta { color: var(--muted); font: 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+  .tagline { font-family: var(--serif); font-style: italic; font-size: 20px; color: var(--muted); line-height: 1.35; max-width: 520px; text-align: right; }
+  .status { display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); letter-spacing: .08em;
+    text-transform: uppercase; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-2); color: var(--muted); }
+  .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-2); }
+  .status.live { color: var(--ev); border-color: var(--ev); }
+  .status.live i { background: var(--ev); animation: pulse 2s infinite; }
+  .status.demo { color: var(--gold); border-color: var(--gold); }
+  .status.demo i { background: var(--gold); }
+  .status.off { color: var(--red); border-color: var(--red); }
+  .status.off i { background: var(--red); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+  .btn { background: transparent; border: 1px solid var(--text); color: var(--text); padding: 8px 14px; border-radius: 999px;
+    cursor: pointer; font: 500 13px var(--sans); white-space: nowrap; text-decoration: none; display: inline-block; }
+  .btn:hover { background: var(--panel-2); }
+  .btn.primary { background: var(--text); color: var(--bg); }
+  .btn.primary:hover { filter: brightness(1.15); background: var(--text); }
+  .btn.sm { padding: 4px 11px; font-size: 12px; }
+  .icon { width: 36px; height: 36px; padding: 0; display: inline-grid; place-items: center; }
+
+  /* --- side bar: this page's views + every adjustment --------------------------- */
+  .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 36px; align-items: start; }
+  .side { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; scrollbar-width: thin; padding-right: 4px; }
+  .views { display: flex; flex-direction: column; gap: 3px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); margin-bottom: 18px; }
+  .view { background: none; border: 0; border-radius: 10px; padding: 9px 12px; text-align: left; cursor: pointer; color: var(--muted); font-weight: 500; }
+  .view:hover { color: var(--text); }
+  .view.on { color: var(--bg); background: var(--text); }
+  .view .tn { font-family: var(--mono); font-size: 11px; opacity: .6; margin-right: 6px; }
+  .view .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
+  .view .td { display: block; font-size: 11px; opacity: .75; font-weight: 400; margin-top: 1px; }
+  .side-title { font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; margin: 0 0 8px 4px;
+    display: flex; justify-content: space-between; align-items: center; }
+  .side-title button { background: none; border: 0; color: var(--muted); font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; text-decoration: underline; }
+  details.grp { border-top: 1px solid var(--border); padding: 4px 4px 10px; }
+  details.grp:last-of-type { border-bottom: 1px solid var(--border); }
+  details.grp summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0;
+    font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  details.grp summary::-webkit-details-marker { display: none; }
+  details.grp summary::after { content: "+"; color: var(--muted); font-weight: 400; margin-left: auto; }
+  details.grp[open] summary::after { content: "–"; }
+  .ctl { margin: 8px 0 12px; }
+  .ctl > label, .ctl .lab { display: flex; justify-content: space-between; gap: 8px; font: 500 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .ctl .val { color: var(--text); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field { width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; min-width: 0; font-size: 13px; }
+  .field:focus { outline: 2px solid var(--accent-dim); border-color: var(--accent); }
+  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seg button { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 5px 12px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { border-color: var(--text); color: var(--bg); background: var(--text); }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; cursor: pointer; }
+  .chk input { accent-color: var(--accent); }
+  .chk .n { margin-left: auto; font: 11px var(--mono); color: var(--muted-2); }
+  .booklist { max-height: 260px; overflow: auto; margin-top: 6px; }
+  .help { color: var(--muted-2); font-size: 12px; margin-top: 6px; line-height: 1.45; }
+  .help code { font-family: var(--mono); font-size: 11.5px; }
+  .adj-toggle { display: none; }
+
+  .banner { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-radius: 4px;
+    margin-bottom: 22px; border: 1px solid; font-size: 13px; }
+  .banner.demo { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 9%, transparent); }
+  .banner.off { border-color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
+  .banner code { font-family: var(--mono); font-size: 12px; border: 1px solid var(--border); padding: 2px 7px; border-radius: 4px; }
+
+  /* stat strip = the tracker's hero grid */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border); margin-bottom: 22px; counter-reset: hn; }
+  .stat { padding: 14px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); counter-increment: hn; }
+  .stat .l { font-family: var(--mono); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 6px; }
+  .stat .l::before { content: counter(hn, decimal-leading-zero) " / "; color: var(--accent); }
+  .stat .v { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 26px; letter-spacing: -0.04em; line-height: 1.05; }
+  .stat .s { font-size: 12px; color: var(--muted-2); margin-top: 4px; }
+  .pos { color: var(--ev); } .neg { color: var(--red); } .muted { color: var(--muted); } .dim { color: var(--muted-2); }
+
+  /* quick bar above the board: search, sport, bet type - nothing else */
+  .quick { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 0; margin-bottom: 12px;
+    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 30; background: var(--bg); }
+  .quick input.search { width: 240px; flex: 0 1 240px; }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: 12px; color: var(--muted); }
+  .chip:hover { color: var(--text); }
+  .chip.on { color: var(--bg); border-color: var(--text); background: var(--text); }
+  .chip .c { opacity: .7; margin-left: 5px; font-family: var(--mono); font-size: 11px; }
+  .divider { width: 1px; align-self: stretch; background: var(--border); }
+
+  /* the board */
+  .tbl { border-top: 1px solid var(--text); }
+  table { width: 100%; border-collapse: collapse; }
+  thead th { text-align: left; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+    padding: 10px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+  thead th.r, td.r { text-align: right; }
+  thead th.sorted { color: var(--text); }
+  thead th.nosort { cursor: default; }
+  tbody tr.bet { border-bottom: 1px solid var(--border); cursor: pointer; }
+  tbody tr.bet:hover, tbody tr.bet.open { background: var(--row-hover); }
+  td { padding: var(--pad) 10px; vertical-align: middle; }
+  td.c-act, td.c-stake, td.c-fair, td.c-age, td.c-book, td.c-pay { white-space: nowrap; }
+  td.c-act { text-align: right; }
+  td.c-event { min-width: 190px; }
+  .evp, .profit { display: inline-block; min-width: 66px; text-align: center; font: 600 13px var(--mono); padding: 5px 8px; border-radius: 4px; }
+  .evp { background: var(--ev-dim); color: var(--ev); }
+  .evp.hi { background: var(--ev); color: var(--on-ev); }
+  .profit { background: var(--accent-dim); color: var(--text); }
+  .profit.hi { background: var(--accent); color: #fff; }
+  .ev-name { font-weight: 600; }
+  .sub { color: var(--muted-2); font-size: 12px; }
+  .lg { font: 500 11px var(--mono); letter-spacing: .06em; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border-2); color: var(--muted); margin-right: 6px; }
+  .live-tag { color: var(--red); font: 600 11px var(--mono); letter-spacing: .08em; }
+  .sel { font-weight: 600; }
+  .book, .leg { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .leg .sel { display: block; font-size: 13px; }
+  .leg-odds { display: flex; align-items: baseline; gap: 8px; }
+  .logo { width: 26px; height: 26px; border-radius: 4px; display: grid; place-items: center; font: 700 11px var(--sans); color: #fff; flex: none; }
+  .odds { font-family: var(--display); font-weight: 800; font-stretch: 112%; font-size: 17px; letter-spacing: -0.03em; }
+  .fair { font: 500 13px var(--mono); }
+  .stake { font: 600 13px var(--mono); }
+  .warn { color: var(--gold); }
+  .caret { color: var(--muted-2); transition: transform .15s; display: inline-block; margin-left: 6px; }
+  tr.open .caret { transform: rotate(90deg); }
+  .betbtn { display: inline-flex; align-items: center; gap: 5px; text-decoration: none; background: var(--accent); color: #fff; border-radius: 999px;
+    padding: 5px 12px; font: 600 12px var(--sans); white-space: nowrap; border: 0; cursor: pointer; }
+  .betbtn:hover { filter: brightness(1.08); }
+  .acts { display: inline-flex; gap: 6px; align-items: center; }
+  tr.detail > td { padding: 0; border-bottom: 1px solid var(--border); background: var(--row-hover); }
+  .detail-in { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 22px; padding: 14px 12px 18px; }
+  .detail-in.ev2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+  .detail-in h2, .pkbooks h2, .sb-note h2 { margin: 0 0 10px; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .pkbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 4px 0 10px; }
+  .pkbar .chk { margin: 0; }
+  .pktabs button { font-weight: 600; }
+  .pktabs .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
+  .pkhow { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+  .pkhow summary { cursor: pointer; font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .pkhow div { line-height: 1.6; max-width: 110ch; margin-top: 6px; }
+  .pklive { font-size: 12.5px; color: var(--muted); border: 1px dashed var(--border); border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; line-height: 1.5; }
+  .ou { display: inline-block; font-weight: 700; font-size: .82em; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; white-space: nowrap; line-height: 1.35; }
+  .ou.o { color: var(--over); background: var(--over-bg); }
+  .ou.u { color: var(--under); background: var(--under-bg); }
+  .pkside.o { color: var(--over); background: var(--over-bg); border-left: 3px solid var(--over); }
+  .pkside.u { color: var(--under); background: var(--under-bg); border-left: 3px solid var(--under); }
+  .pkside { font-family: var(--mono); font-size: 12.5px; padding: 1px 6px; border-radius: 5px; background: var(--chip, rgba(127,127,127,.12)); margin-left: 4px; white-space: nowrap; }
+  tr.gamehead td { padding: 16px 12px 6px !important; border-bottom: 1px solid var(--text) !important; background: transparent; }
+  tr.gamehead .gh-name { font-weight: 700; font-size: 14px; margin-right: 10px; }
+  tr.gamehead .lg { margin-right: 8px; }
+  tr.gamehead .gh-n { float: right; }
+  .pkbooks { padding: 12px 16px 0; }
+  .pkbooks { overflow-x: auto; }
+  .chk-t td.me { font-weight: 700; color: var(--ev); }
+  .botbox { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; background: var(--panel); min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .layout > main { min-width: 0; }
+  .botbox summary { cursor: pointer; font-size: 13px; }
+  .botbox h2 { margin: 12px 0 6px; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .bbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
+  .bb { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+  .bb-t { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 4px; }
+  .tblx { overflow-x: auto; }
+  .chk-t { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 8px; }
+  .chk-t th { font-family: var(--mono); font-size: 10px; text-transform: uppercase; color: var(--muted-2); font-weight: 500; padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--border); }
+  .chk-t th.r, .chk-t td.r { text-align: right; }
+  .chk-t td { padding: 5px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .chk-t tr.dropped td { opacity: .6; }
+  .chk-t tr.dropped td:first-child { text-decoration: line-through; }
+  .bookgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; }
+  .bq { border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; display: flex; justify-content: space-between; gap: 6px; font-size: 12px; text-decoration: none; }
+  a.bq:hover { border-color: var(--text); }
+  .bq b { font-family: var(--mono); }
+  .bq.best { border-color: var(--ev); }
+  .bq.me { border-color: var(--accent); }
+  .kv { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0; border-bottom: 1px dashed var(--border); }
+  .kv:last-child { border-bottom: 0; }
+  .kv span:first-child { color: var(--muted); }
+  .note { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin: 10px 0 0; }
+  .empty { padding: 44px 20px; text-align: center; color: var(--muted); font-family: var(--serif); font-style: italic; font-size: 20px; }
+  .more { text-align: center; padding: 16px; }
+
+  /* logged bets */
+  #mineTable { overflow-x: auto; }
+  .bets-tbl td, .bets-tbl th { white-space: nowrap; }
+  .bets-tbl td.wrap { white-space: normal; min-width: 160px; }
+  .res { display: inline-flex; gap: 3px; }
+  .res button { border: 1px solid var(--border-2); background: transparent; border-radius: 4px; padding: 4px 9px; cursor: pointer; font: 600 11px var(--mono); color: var(--muted); }
+  .res button.on.win { background: var(--ev); border-color: var(--ev); color: var(--on-ev); }
+  .res button.on.loss { background: var(--red); border-color: var(--red); color: #fff; }
+  .res button.on.push { background: var(--muted); border-color: var(--muted); color: var(--bg); }
+
+  /* modal, toast */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 80; }
+  .modal { position: fixed; z-index: 90; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px); overflow: auto; background: var(--bg); border: 1px solid var(--border-2); border-radius: 4px; padding: 22px; }
+  .modal h2 { margin: 0 0 4px; font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 24px; letter-spacing: -0.03em; text-transform: uppercase; }
+  .modal label { display: block; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .modal .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0; }
+  .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
+    padding: 9px 16px; border-radius: 999px; z-index: 100; font-weight: 500; max-width: calc(100vw - 32px); }
+
+  /* narrow: the side bar folds into a pill row + an "Adjust" panel */
+  @media (max-width: 1099px) {
+    .layout { grid-template-columns: 1fr; gap: 0; }
+    .side { position: static; max-height: none; overflow: visible; padding: 0; }
+    .views { flex-direction: row; border-radius: 999px; padding: 4px; overflow-x: auto; scrollbar-width: none; }
+    .view { border-radius: 999px; padding: 7px 14px; white-space: nowrap; }
+    .view .td { display: none; }
+    .adj-toggle { display: inline-block; margin-bottom: 12px; }
+    .side:not(.adj-open) #adjust { display: none; }
+    #adjust { border: 1px solid var(--border); border-radius: 4px; padding: 6px 12px; margin-bottom: 18px; }
+    .tagline { text-align: left; }
+  }
+  @media (max-width: 980px) {
+    .quick { position: static; }
+    .quick input.search { flex: 1 1 100%; width: 100%; }
+    thead { display: none; }
+    table, tbody, tr.bet, tr.bet td { display: block; width: 100%; }
+    tr.bet { display: grid !important; grid-template-columns: auto 1fr auto; gap: 4px 12px; padding: 12px 0; }
+    tr.bet td { padding: 0; }
+    tr.bet td.c-ev { grid-row: 1 / span 2; }
+    tr.bet td.c-event { grid-column: 2 / 4; }
+    tr.bet td.c-bet { grid-column: 2 / 3; }
+    tr.bet td.c-book { grid-column: 3; grid-row: 2; text-align: right; }
+    tr.bet td.c-mkt, tr.bet td.c-age, tr.bet td.c-sharp { display: none; }
+    tr.bet td.c-fair { grid-column: 2; }
+    tr.bet td.c-stake { grid-column: 3; text-align: right; }
+    tr.bet td.c-act { grid-column: 1 / 4; display: flex; gap: 6px; justify-content: flex-end; }
+    tr.arb { grid-template-columns: auto 1fr; }
+    tr.arb td.c-ev { grid-row: 1 / span 3; }
+    tr.arb td.c-event, tr.arb td.c-leg, tr.arb td.c-pay { grid-column: 2; }
+    tr.arb td.c-pay { text-align: left; }
+    tr.arb td.c-act { grid-column: 1 / 3; }
+    tr.detail, tr.detail > td { display: block; }
+    .detail-in { grid-template-columns: 1fr; }
+    .bets-tbl thead { display: none; }
+    .bets-tbl tr { display: block; border-bottom: 1px solid var(--border); padding: 10px 0; }
+    .bets-tbl td { display: flex; justify-content: space-between; padding: 2px 0; white-space: normal; }
+    .bets-tbl td::before { content: attr(data-l); color: var(--muted); font: 11px var(--mono); text-transform: uppercase; margin-right: 12px; }
+  }
+  /* pick'em page */
+  .slip { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 12px 14px; margin: 0 0 14px; }
+  .slip:empty { display: none; }
+  .slip h2 { margin: 0 0 8px; font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .slip .legs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .slip .legs span { border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+  .slip .legs button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 0 0 6px; font-size: 13px; }
+  .slip .row { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  .slip .row input { width: 70px; }
+  .pkmult { font: 500 11px var(--mono); color: var(--muted); }
+
+  /* bet detail (2026-11-28): one summary bar + titled sections; every comparison row names the bet */
+  .dx { padding: 14px 16px 18px; display: grid; gap: 12px; }
+  .dx-bar { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: flex-end; padding: 14px 16px; border: 1px solid var(--ev); border-radius: 10px; background: var(--panel); }
+  .dx-main { flex: 1 1 260px; min-width: 0; }
+  .dx-t { font-size: 17px; font-weight: 700; line-height: 1.25; margin: 2px 0; }
+  .dx-k { font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .dx-v { font-size: 17px; font-weight: 600; margin-top: 2px; }
+  .dx-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 12px; }
+  .dx-sec { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--panel); min-width: 0; overflow-x: auto; }
+  .dx-sec h3 { margin: 0 0 2px; font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text); }
+  .dx-sec .why { color: var(--muted-2); font-size: 12px; margin: 0 0 8px; }
+  .dx-sec .chk-t { margin: 0; }
+  .dx-sec .note { margin: 8px 0 0; }
+  .chk-t td.bet { color: var(--muted); white-space: nowrap; }
+  .chk-t th, .dx-sec .chk-t td.r { white-space: nowrap; }
+  .chk-t tr.you td { background: var(--ev-dim); font-weight: 600; }
+  .chk-t tr.fairrow td { color: var(--ev); font-weight: 600; border-bottom: 2px solid var(--border); }
+  .chk-t td .lg-inl { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .chk-t td.diff { color: var(--red); font-weight: 600; }
+
+  /* compact bet detail (2026-11-28 v2) */
+  .cx { padding: 10px 14px 14px; display: grid; gap: 10px; }
+  .cx-rel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; }
+  .cx-rel .vd2 { font-weight: 700; font-size: 13px; padding: 3px 10px; border-radius: 6px; margin-right: 4px; }
+  .cx-rel .vd2.ok { color: var(--ev); background: var(--ev-dim); }
+  .cx-rel .vd2.warn { color: var(--gold); background: color-mix(in srgb, var(--gold) 15%, transparent); }
+  .cx-rel .vd2.bad { color: var(--red); background: color-mix(in srgb, var(--red) 13%, transparent); }
+  .chip2 { border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; white-space: nowrap; color: var(--muted); }
+  .chip2.ok { border-color: color-mix(in srgb, var(--ev) 45%, transparent); color: var(--ev); }
+  .chip2.warn { border-color: color-mix(in srgb, var(--gold) 55%, transparent); color: var(--gold); }
+  .chip2.bad { border-color: color-mix(in srgb, var(--red) 55%, transparent); color: var(--red); }
+  .cx-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cx-side { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px 10px; min-width: 0; background: var(--panel); }
+  .cx-side.o { border-top: 3px solid var(--over); } .cx-side.u { border-top: 3px solid var(--under); } .cx-side.me { box-shadow: 0 0 0 1px var(--accent) inset; }
+  .cx-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+  .cx-h .t { font-weight: 700; } .cx-h .f { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .cx-h .lbl { font: 600 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 5px; }
+  .tl { border: 1px solid var(--border); border-radius: 5px; padding: 4px 7px; font-size: 11.5px; line-height: 1.3; text-decoration: none; color: inherit; display: block; min-width: 0; }
+  .tl .n { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .tl .p { display: flex; justify-content: space-between; gap: 4px; }
+  .tl .p b { font-family: var(--mono); font-size: 13px; }
+  .tl .p i { font-style: normal; font-family: var(--mono); font-size: 11px; }
+  .tl.fair { background: var(--ev-dim); border-color: transparent; } .tl.fair .n { color: var(--ev); font-weight: 600; }
+  .tl.me { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .tl.best { border-color: var(--ev); }
+  .tl.off { opacity: .55; }
+  a.tl:hover { border-color: var(--text); }
+  .cx-line { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+  .cx-line b { color: var(--text); font-weight: 600; }
+  .cx-line .k { font: 600 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .cx-line .drop { text-decoration: line-through; opacity: .6; }
+  .cx details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  @media (max-width: 760px) { .cx-cols { grid-template-columns: 1fr; } }
+
+  /* dense bet detail (2026-11-28 v3) */
+  .cz { padding: 8px 12px 12px; display: grid; gap: 8px; }
+  .cz-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  .cz-grid > div { min-width: 0; overflow-x: auto; display: grid; gap: 8px; align-content: start; }
+  .ct { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .ct th { font: 500 9.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted-2); text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .ct td { padding: 3px 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); white-space: nowrap; }
+  .ct td.r, .ct th.r { text-align: right; }
+  .ct td.m { font-family: var(--mono); }
+  .ct tr.you td { background: var(--accent-dim); font-weight: 600; }
+  .ct tr.fz td { color: var(--ev); font-weight: 600; background: var(--ev-dim); }
+  .ct tr.off td { opacity: .5; }
+  .ct tr.drop td { opacity: .5; } .ct tr.drop td:first-child { text-decoration: line-through; }
+  .ct th.grp { text-align: center; border-bottom: 0; padding-bottom: 0; }
+  .ct td.sep, .ct th.sep { border-left: 1px solid var(--border); }
+  .ct a { color: inherit; }
+  .ct .bk { display: inline-flex; align-items: center; gap: 5px; }
+  .ct .bk .logo, .ct .bk span[class*="logo"] { transform: scale(.8); }
+  .cz-cap { font: 600 9.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 2px; }
+  .cz-kv { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 1px 14px; font-size: 12px; }
+  .cz-kv span:nth-child(even) { font-family: var(--mono); text-align: right; }
+  .cz-kv span:nth-child(odd) { color: var(--muted); }
+  @media (max-width: 900px) { .cz-grid { grid-template-columns: 1fr; } }
+
+  /* dense detail, quiet (v3b): no logos, no tinted rows, no pills */
+  .cz .cx-rel { gap: 0; font-size: 12px; color: var(--muted); }
+  .cz .cx-rel .vd2 { background: none; padding: 0; margin-right: 10px; font-size: 12.5px; }
+  .cz .cx-rel .vd2.ok { color: var(--text); }
+  .cz .rl + .rl::before { content: '·'; margin: 0 7px; color: var(--muted-2); }
+  .cz .rl.warn, .cz .rl.bad { color: var(--gold); } .cz .rl.bad { color: var(--red); }
+  .cz .ct tr.you td { background: none; font-weight: 700; }
+  .cz .ct tr.fz td { background: none; color: var(--text); font-weight: 600; border-bottom: 1px solid var(--border); }
+  .cz .ct a { text-decoration: none; }
+  .cz .dim2 { color: var(--muted-2); font-size: 11px; margin-left: 4px; }
+  .cz .ct td.r.pos, .cz .ct td.r.neg { font-weight: 500; }
+  .cz .ct tr.off td { opacity: .45; }
+  .sides2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 16px 0; }
+  .side-box { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; background: var(--panel); }
+  .side-box.me { border-color: var(--ev); }
+  .sb-t { font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .sb-sel { font-weight: 600; margin: 2px 0 6px; }
+  .sb-note { grid-column: 1 / -1; color: var(--muted-2); font-size: 12px; }
+  @media (max-width: 700px) { .sides2 { grid-template-columns: 1fr; } }
+  .builder { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .sugg { border-top: 1px solid var(--border); padding: 8px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .sugg .legs { margin: 0; flex: 1; min-width: 240px; }
+  .sugg b.mono { min-width: 60px; text-align: right; }
+  .pkmult.up { color: var(--ev); } .pkmult.dn { color: var(--red); }
+  .tag { display: inline-block; font: 600 10px var(--mono); letter-spacing: .04em; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--border-2); color: var(--muted); margin-left: 4px; }
+  .tag.warn { color: var(--gold); border-color: var(--gold); }
+  .btn.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.pkodds{font-size:15px;font-weight:600}
+.pklines{font-size:12px}
+@media (min-width: 900px){.pklines{min-width:170px}}
+.pkl{display:inline-block;padding:1px 6px;border-radius:6px;border:1px solid var(--line,#ccc);margin:0 3px 3px 0;font-family:var(--mono,monospace)}
+.pkl.diff{border-color:#c77;color:#c55}
+</style>
+</head>
+<body>
+
+<header class="topnav">
+  <a class="brand" href="/">Bet<i>/</i>Tracker</a>
+  <nav class="pages" aria-label="Pages">
+    <a href="/">Bet Tracker</a>
+    <a href="/screener" data-page="ev">+EV Screener<span class="cnt" id="topEv"></span></a>
+    <a href="/arbs" data-page="arbs">Arb Screener<span class="cnt" id="topArb"></span></a>
+    <a href="/pickem" data-page="pickem">Pick'em<span class="cnt" id="topPk"></span></a>
+    <a href="/game">Game</a>
+    <a href="/predicts">FanDuel Predicts</a>
+    <a href="/sim">Simulation</a>
+  </nav>
+  <span class="sp"></span>
+  <span class="status" id="status"><i></i><span>loading</span></span>
+  <button class="btn icon" id="themeBtn" title="Light / dark (shared with the Bet Tracker)">◐</button>
+</header>
+
+<div class="head">
+  <div>
+    <h1 id="h1">+EV<i>/</i>Screener</h1>
+    <div class="line"><span class="meta" id="meta"></span></div>
+  </div>
+  <div class="tagline" id="tagline"></div>
+</div>
+
+<div class="layout">
+<aside class="side" id="side">
+  <div class="side-title">This page</div>
+  <div class="views">
+    <button class="view on" data-view="board"><span class="tn">01</span><span id="vBoard">+EV bets</span><span class="cnt" id="cntBoard"></span><span class="td" id="vBoardTd">Live prices that beat the fair price</span></button>
+    <button class="view" data-view="mine" data-only="ev arbs"><span class="tn">02</span>Logged bets<span class="cnt" id="cntMine"></span><span class="td">What you placed, with CLV</span></button>
+    <a class="view" href="/#underdog" data-only="pickem"><span class="tn">02</span>Your Underdog entries<span class="td">With CLV, in the Bet Tracker</span></a>
+  </div>
+  <button class="btn sm adj-toggle" id="adjToggle">Adjust ▾</button>
+
+  <div id="adjust">
+    <div class="side-title">Adjust <button id="resetBtn" title="Back to the defaults (keeps your bankroll and stakes)">Reset</button></div>
+
+    <details class="grp" open><summary>Filter</summary>
+      <div class="ctl" data-only="ev"><div class="lab">EV % <span class="val" id="vEv"></span></div>
+        <div class="two"><input class="field" id="fMinEv" type="number" step="0.5" min="0" placeholder="min" aria-label="Minimum EV %"><input class="field" id="fMaxEv" type="number" step="1" min="0" placeholder="max" aria-label="Maximum EV %"></div>
+        <div class="help">A very high EV is more often a stale or wrong price than a real edge.</div></div>
+      <div class="ctl" data-only="arbs"><div class="lab">Profit % <span class="val" id="vArb"></span></div>
+        <div class="two"><input class="field" id="fMinArb" type="number" step="0.25" min="0" placeholder="min" aria-label="Minimum profit %"><input class="field" id="fMaxArb" type="number" step="1" min="0" placeholder="max" aria-label="Maximum profit %"></div>
+        <div class="help">Arbs over ~5% are usually one book's mistake, and it may cancel the bet.</div></div>
+      <div class="ctl" data-only="pickem"><div class="lab">Edge per pick, at least (%) <span class="val" id="vPk"></span></div>
+        <input class="field" id="fPkEdge" type="number" step="0.5" aria-label="Minimum edge per pick %">
+        <div class="help">Edge = fair chance × the pick's payout multiplier ÷ your break-even − 1. 0% = exactly break-even.</div></div>
+      <div class="ctl"><div class="lab">Starts within</div>
+        <div class="seg" id="fWindow"><button data-v="1">1h</button><button data-v="3">3h</button><button data-v="12">12h</button><button data-v="24">24h</button><button data-v="0">Any</button></div></div>
+      <div class="ctl" data-only="ev"><div class="lab">Odds range</div>
+        <div class="two"><input class="field" id="fMinOdds" type="number" placeholder="min -200" step="10" aria-label="Minimum odds"><input class="field" id="fMaxOdds" type="number" placeholder="max +300" step="10" aria-label="Maximum odds"></div></div>
+      <div class="ctl" data-only="ev pickem"><div class="lab">Sharp books agreeing, at least</div>
+        <div class="seg" id="fSharp"><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
+      <label class="chk" data-only="ev"><input type="checkbox" id="fCheck"> Hide bets that fail the sharp check</label>
+      <div class="help" data-only="ev" style="margin:-2px 0 6px 26px">Fails = the sharp books disagree with each other, or only one sharp book prices it and the rest of the market disagrees, or the book's own two sides don't add up.</div>
+      <label class="chk" data-only="ev arbs"><input type="checkbox" id="fStale"> Hide stale prices</label>
+      <div class="help" data-only="ev arbs" style="margin:-2px 0 6px 26px">Stale = the book hasn't touched this price in 15+ min. Often still good; sometimes the book is about to move it. Shown with a tag either way.</div>
+      <label class="chk"><input type="checkbox" id="fLive"> Hide games already started</label>
+      <label class="chk" data-only="ev"><input type="checkbox" id="fBest"> Best book per bet only</label>
+      <label class="chk" data-only="pickem"><input type="checkbox" id="fPkWarn"> Hide lopsided PrizePicks/Sleeper lines (they likely pay less)</label>
+      <label class="chk" data-only="arbs"><input type="checkbox" id="fNoEx"> No exchanges (they charge commission)</label>
+      <label class="chk" data-only="arbs"><input type="checkbox" id="fSameBook"> Two different books only</label>
+      <div class="ctl"><div class="lab">A price is stale after</div>
+        <div class="seg" id="sStale"><button data-v="300">5 min</button><button data-v="900">15 min</button><button data-v="1800">30 min</button></div></div>
+    </details>
+
+    <details class="grp" open data-only="pickem"><summary>Your entry</summary>
+      <div class="help">Your break-even per pick depends on the payout. For an n-pick entry paying M×, it's (1/M)<sup>1/n</sup>.</div>
+      <div class="ctl"><div class="lab">Underdog <span class="val" id="vUdBe"></span></div>
+        <div class="two"><input class="field" id="sUdN" type="number" min="2" max="8" step="1" aria-label="Underdog picks per entry" title="Picks per entry"><input class="field" id="sUdM" type="number" min="1" step="0.5" aria-label="Underdog payout multiple" title="Pays × (e.g. 3.5)"></div>
+        <div class="help">Picks per entry · pays ×. Each pick's own multiplier (e.g. ×0.83 on a favourite, ×1.12 on an underdog) comes from Underdog's board and is already counted.</div></div>
+      <div class="ctl"><label for="sPpBe">PrizePicks break-even per pick (%)</label><input class="field" id="sPpBe" type="number" step="0.1">
+        <div class="help">54.2% ≈ 5- or 6-pick Flex; 57.7% = 2-pick Power (3×).</div></div>
+      <div class="ctl"><label for="sSlBe">Sleeper break-even if payout unknown (%)</label><input class="field" id="sSlBe" type="number" step="0.1"></div>
+      <div class="ctl"><label for="sOtBe">Other apps break-even per pick (%)</label><input class="field" id="sOtBe" type="number" step="0.1"></div>
+    </details>
+
+    <details class="grp" open data-only="pickem"><summary>Fair price</summary>
+      <div class="ctl"><div class="lab">When no sharp book lists the line</div><div class="seg" id="sPkFair"><button data-v="sharp">Leave it out</button><button data-v="mkt">Use the other books</button></div>
+        <div class="help">"Other books" = the average of every sportsbook at that exact line, margin removed (DraftKings, FanDuel…). Less reliable than the sharp books.</div></div>
+      <label class="chk"><input type="checkbox" id="fPkEst"> Also use sharp books at a nearby line (estimated)</label>
+      <div class="help">Moves a sharp price half a point or a point to the app's line with a fitted stat curve. Marked "est.".</div>
+      <div id="sharpBoxPk" style="margin-top:8px"></div>
+    </details>
+
+    <details class="grp" open data-only="pickem"><summary>Apps</summary>
+      <div class="booklist" id="appsBox"></div>
+      <div class="help">Underdog uses its own board (real per-pick payouts). PrizePicks and Sleeper come from the odds feed: lines only, priced as a standard pick. Both can pay less on a favourite (PrizePicks goblins, Sleeper's own multipliers), so check the payout in the app before trusting a big edge.</div>
+    </details>
+
+    <details class="grp" open data-only="ev arbs"><summary>My books <span class="mono dim" id="booksLabel"></span></summary>
+      <div class="ctl"><div class="lab">Region</div><div class="seg" id="sRegion"><button data-v="ca" title="Kalshi, Polymarket and Fliff (Robinhood, Coinbase and Webull use Kalshi's prices). Novig and ProphetX are 21+.">California</button><button data-v="ca_off">California + offshore</button><button data-v="us">US legal</button><button data-v="all">Everywhere</button></div>
+        <div class="help"><b>California</b> (you, under 21): Kalshi, Polymarket and Fliff. No licensed sportsbook takes California bets; ProphetX and Novig are 21+. "+ offshore" adds Bovada, BetOnline, MyBookie, BetUS, Everygame, BetAnySports, LowVig, GTBets, Bookmaker: they take California players but are unlicensed in the US. Pinnacle is only a sharp price (no US customers).
+          EV and arbs are after exchange fees (Kalshi, Polymarket).</div></div>
+      <div class="help">Then untick any book you don't use. For an arb, both books must be ticked.</div>
+      <div style="display:flex;gap:6px;margin-top:8px"><button class="btn sm" id="bkAll">All</button><button class="btn sm" id="bkNone">None</button></div>
+      <div class="booklist" id="booksBox"></div>
+    </details>
+
+    <details class="grp" data-only="ev"><summary>Fair price</summary>
+      <div class="help">Which sharp books set the fair price. Untick one to leave it out; fair price, EV and stakes are recomputed from the rest.</div>
+      <div id="sharpBox" style="margin-top:6px"></div>
+    </details>
+
+    <details class="grp" open data-only="ev arbs"><summary>Stakes</summary>
+      <div data-only="ev">
+        <div class="ctl"><label for="sBank">Bankroll ($)</label><input class="field" id="sBank" type="number" min="0" step="50"></div>
+        <div class="ctl"><div class="lab">Kelly fraction</div><div class="seg" id="sKelly">
+          <button data-v="1">Full</button><button data-v="0.5">½</button><button data-v="0.25">¼</button><button data-v="0.125">⅛</button></div>
+          <div class="help">Stake = bankroll × fraction × Kelly. Quarter Kelly is the usual choice.</div></div>
+        <div class="ctl"><label for="sMax">Max stake per bet ($)</label><input class="field" id="sMax" type="number" min="0" step="5"></div>
+      </div>
+      <div data-only="arbs">
+        <div class="ctl"><label for="sArb">Amount ($)</label><input class="field" id="sArb" type="number" min="0" step="10"></div>
+        <div class="ctl"><div class="lab">The amount is</div><div class="seg" id="sArbMode"><button data-v="total">Both bets together</button><button data-v="big">The bigger bet</button></div>
+          <div class="help">Split so you get the same back whichever side wins.</div></div>
+      </div>
+      <div class="ctl"><div class="lab">Round stakes to</div><div class="seg" id="sRound"><button data-v="0.01">1¢</button><button data-v="1">$1</button><button data-v="5">$5</button><button data-v="10">$10</button></div>
+        <div class="help">Round numbers look less like a sharp bettor to the books.</div></div>
+    </details>
+
+    <details class="grp"><summary>One-click bet</summary>
+      <div class="help">"Bet" opens the bet at the book: straight into the bet slip when SportsGameOdds sends a bet link, else that game's page at the book, else the book's home page.</div>
+      <label class="chk"><input type="checkbox" id="sCopy"> Copy the bet's name when it can't open the slip</label>
+      <label class="chk" data-only="arbs"><input type="checkbox" id="sBoth"> "Bet both" opens both books at once</label>
+      <div class="help" data-only="arbs">Your browser may ask to allow pop-ups for this page the first time.</div>
+    </details>
+
+    <details class="grp" data-only="ev arbs"><summary>Alerts</summary>
+      <div class="ctl" data-only="ev"><label for="sAlert">Notify me at EV ≥ (%)</label><input class="field" id="sAlert" type="number" min="0" step="0.5"></div>
+      <div class="ctl" data-only="arbs"><label for="sAlertArb">Notify me at profit ≥ (%)</label><input class="field" id="sAlertArb" type="number" min="0" step="0.25"></div>
+      <div class="help">A desktop notification for each new one that also passes your filters.</div>
+      <div style="margin-top:8px"><button class="btn sm" id="notifyBtn">Turn on notifications</button> <span class="help" id="notifyState"></span></div>
+      <div class="ctl" style="margin-top:14px"><div class="lab">Discord</div><div class="help" id="pushInfo"></div></div>
+    </details>
+
+    <details class="grp"><summary>Display</summary>
+      <div class="ctl"><div class="lab">Rows</div><div class="seg" id="sDensity"><button data-v="comfortable">Comfortable</button><button data-v="compact">Compact</button></div></div>
+      <div class="ctl"><div class="lab">Rows per page</div><div class="seg" id="sLimit"><button data-v="50">50</button><button data-v="150">150</button><button data-v="500">500</button></div></div>
+      <label class="chk"><input type="checkbox" id="sDemo"> Show demo data while not connected</label>
+    </details>
+  </div>
+</aside>
+
+<main>
+<div id="banner"></div>
+
+<section id="view-board">
+  <div class="stats" id="stats"></div>
+  <div class="quick">
+    <input class="field search" id="q" placeholder="Search team, player, book…  ( / )" autocomplete="off" aria-label="Search">
+    <div class="chips" id="leagueChips"></div>
+    <div class="divider"></div>
+    <div class="chips" id="marketChips"></div>
+  </div>
+  <details class="botbox" data-only="ev" id="botBox" hidden></details>
+  <div class="pkbar" data-only="pickem">
+    <div class="seg pktabs" id="pkTabs"><button data-v="picks">Picks <span class="cnt" id="pkTabN"></span></button><button data-v="build">Build an entry <span class="cnt" id="pkTabSlip"></span></button></div>
+    <div class="seg" id="pkSortSeg"><button data-v="edge">Best edge first</button><button data-v="start">Starting soonest</button></div>
+    <label class="chk"><input type="checkbox" id="fPkGroup"> Group by game</label>
+  </div>
+  <details class="pkhow" data-only="pickem"><summary>How to read a row</summary><div>
+    A pick'em app doesn't show odds, but its payout works out to a price per pick.
+    <b>App's price</b> is what you're really paying for one pick (a 2-pick paying 3.5× needs 53.5% a pick ≈ −115).
+    <b>Sharp fair</b> is the real chance, from Pinnacle/Circa/BetOnline/Bookmaker with their margin removed (a sharp book far off from both the other sharp books and the rest of the market is dropped).
+    When the sharp fair price is a bigger favorite than the app's price (−148 vs −115), the pick is underpriced and <b>Edge</b> is the gap.
+    <b>Lines</b> shows the sharp books' number next to every app's number; red = a different number. Click a row for every book's price on both sides.</div></details>
+  <div class="pklive" data-only="pickem" id="pkLiveNote"></div>
+  <div class="slip" id="slip" data-only="pickem"></div>
+  <div class="tbl pktbl" data-only="pickem" id="pkTbl"><table>
+    <thead><tr>
+      <th data-psort="edge" class="sorted">Edge ↓</th><th data-psort="pick">Pick</th><th data-psort="app">App · payout</th>
+      <th data-psort="be" class="r">App's price</th><th data-psort="fair" class="r">Sharp fair</th><th data-psort="sharp">Lines</th><th data-psort="age" class="r">Up for</th><th class="nosort"></th>
+    </tr></thead>
+    <tbody id="pkRows"></tbody>
+  </table></div>
+  <div class="tbl" data-only="ev"><table>
+    <thead><tr>
+      <th data-sort="ev" class="sorted">EV ↓</th><th data-sort="start">Event</th><th data-sort="selection">Bet</th><th data-sort="odds">Book · Odds</th><th data-sort="fair" class="r">Fair</th>
+      <th data-sort="stake" class="r">Stake</th><th data-sort="sharp" class="r">Sharp</th><th data-sort="age" class="r">Up for</th><th class="nosort"></th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <div class="tbl" data-only="arbs"><table>
+    <thead><tr>
+      <th data-asort="profit" class="sorted">Profit ↓</th><th data-asort="start">Event</th>
+      <th class="nosort">Bet 1</th><th class="nosort">Bet 2</th><th data-asort="pay" class="r">You make</th><th data-asort="age" class="r">Up for</th><th class="nosort"></th>
+    </tr></thead>
+    <tbody id="arbRows"></tbody>
+  </table></div>
+  <div class="more" id="more"></div>
+</section>
+
+<section id="view-mine" hidden>
+  <div class="stats" id="mineStats"></div>
+  <div class="tbl" id="mineTable"></div>
+</section>
+</main>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<div class="modal" id="modal" hidden></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+// --- which page --------------------------------------------------------------
+const PAGE = location.pathname.startsWith('/arbs') ? 'arbs' : location.pathname.startsWith('/pickem') ? 'pickem' : 'ev';
+const PAGES = {
+  ev: {h1: '+EV<i>/</i>Screener', doc: '+EV Screener', board: '+EV bets', boardTd: 'Live prices that beat the fair price',
+       tag: "Every book's price against the sharp books' fair price, at the same line."},
+  arbs: {h1: 'Arb<i>/</i>Screener', doc: 'Arb Screener', board: 'Arbitrage', boardTd: 'Both sides, guaranteed profit',
+         tag: 'Bet both sides at the stakes shown and you get the same back whichever wins.'},
+  pickem: {h1: "Pick'em<i>/</i>Screener", doc: "Pick'em Screener", board: "Pick'em", boardTd: "Lines that beat your entry's break-even",
+           tag: "Underdog, PrizePicks and Sleeper lines against the sharp books' fair chance at the same line."},
+};
+
+// --- state -------------------------------------------------------------------
+const $ = id => document.getElementById(id);
+const DEF = {bank: 1000, kelly: 0.25, max: 100, round: 1, alert: 3, alertArb: 1, stale: 900, minEv: 1, maxEv: 20, sharp: 2, books: null,
+             leagues: [], market: '', minOdds: '', maxOdds: '', hideStale: false, hideLive: true, best: false, hideCheck: true, pkTab: 'picks', pkGroup: true,
+             sort: 'ev', dir: -1, demo: true, v: 2, minArb: 0.5, maxArb: 10, arbStake: 100, arbMode: 'total', asort: 'profit', adir: -1,
+             window: 0, region: 'ca', noEx: false, diffBook: true, sharpOff: [], copy: true, both: true, density: 'comfortable', limit: 150,
+             pkEdge: 1, pkFair: 'sharp', pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
+             psort: 'edge', pdir: -1, slip: [], slipM: 3.5, bApp: 'underdog', bN: 2, slipAuto: true};
+const KEEP = ['region', 'bank', 'kelly', 'max', 'round', 'alert', 'alertArb', 'arbStake', 'arbMode', 'books', 'copy', 'both', 'density', 'limit', 'demo',
+              'udN', 'udM', 'ppBe', 'slBe', 'otBe', 'pkApps', 'slip', 'slipM', 'bApp', 'bN', 'slipAuto'];
+let S = {...DEF};
+try { S = {...S, ...JSON.parse(localStorage.getItem('evScreener') || '{}')}; } catch (e) { /* defaults */ }
+if (typeof S.demo !== 'boolean') S.demo = true;
+// v2 (first live data, 2026-11-26): default ceilings, since the very top of
+// both boards was always a wrong or stale price (e.g. +3995 on a 2nd-half line).
+if (S.v !== 2) { S.maxEv = DEF.maxEv; S.maxArb = DEF.maxArb; S.v = 2; }
+// v3: Michael is in California - default to the books he can actually use.
+if (S.v3 !== true) { S.region = 'ca'; S.books = null; S.v3 = true; }
+// v4 (2026-11-27): stale prices shown (tagged) by default - on pick'em 45% of
+// lines are "old" only because the app hasn't changed them; and new sharp check.
+if (S.v4 !== true) { S.hideStale = false; S.hideCheck = true; S.v4 = true; }
+const save = () => { try { localStorage.setItem('evScreener', JSON.stringify(S)); } catch (e) { /* not saved */ } };
+let D = null, OPEN = new Set(), SEEN = null, LIMIT = S.limit, VIEW = location.hash === '#mine' ? 'mine' : 'board', loading = false;
+// Books by where a US bettor can use them (checked 2026-11-26 against the
+// books SportsGameOdds actually returned). Anything not listed = elsewhere.
+const US_LEGAL = new Set(['draftkings', 'fanduel', 'betmgm', 'caesars', 'williamhill', 'espnbet', 'fanatics', 'betrivers', 'sugarhouse',
+  'hardrockbet', 'bet365', 'ballybet', 'betparx', 'fliff', 'thescorebet', 'circa', 'superbook', 'novig', 'prophetexchange', 'sporttrade',
+  'kalshi', 'wynnbet', 'pointsbet', 'tipico', 'betway', 'unibet_us', 'borgata', 'golden_nugget', 'betfred']);
+const OFFSHORE = new Set(['bovada', 'betonline', 'mybookie', 'betus', 'lowvig', 'bookmakereu', 'betanysports', 'everygame', 'gtbets', 'heritage', 'betnow']);   // Pinnacle: no US customers since 2007 (sharp reference only)
+// California (checked 2026-11-26): no legal sportsbooks; AB 831 banned
+// sweepstakes books from 2026-01-01; prediction markets remain. Michael is
+// under 21 (2026-11-27), so Novig and ProphetX (21+) are out. Kalshi's prices
+// also stand for Robinhood / Coinbase / Webull, which trade on Kalshi's book.
+// Fliff added 2026-11-28: Michael checked it works in California.
+// 'polymarket' = SportsGameOdds' copy of polymarket.com (international), not Polymarket US ('polymarket_bot') - 2026-11-29
+const CALIFORNIA = new Set(['kalshi', 'fanduelpredicts', 'kalshi_bot', 'polymarket_bot', 'fliff', 'underdogpredict', 'cdna']);
+const inRegion = b => ({ca: CALIFORNIA.has(b), ca_off: CALIFORNIA.has(b) || OFFSHORE.has(b),
+  us: US_LEGAL.has(b), us_off: US_LEGAL.has(b) || OFFSHORE.has(b), all: true})[S.region] ?? true;
+const bookOk = b => inRegion(b) && (!S.books || S.books.includes(b));
+const EXCHANGES = ['kalshi', 'polymarket', 'kalshi_bot', 'polymarket_bot', 'cdna', 'novig', 'prophetexchange', 'sporttrade', 'betfairexchange', 'matchbook', 'smarkets'];
+
+// --- helpers -----------------------------------------------------------------
+const esc = s => s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const am = x => x == null ? '—' : (x > 0 ? '+' : '') + Math.round(x);
+const pct = (x, d = 1) => x == null ? '—' : (x * 100).toFixed(d) + '%';
+const sgn = (x, d = 1) => x == null ? '—' : (x > 0 ? '+' : '') + (x * 100).toFixed(d);
+const money = x => x == null ? '—' : '$' + x.toLocaleString('en-US', {minimumFractionDigits: S.round < 1 ? 2 : 0, maximumFractionDigits: 2});
+const money2 = x => x == null ? '—' : '$' + x.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const cls = x => x > 0 ? 'pos' : x < 0 ? 'neg' : 'muted';
+const nameOf = b => (D && D.book_names || {})[b] || b;
+function ago(ts) {
+  if (!ts) return '—';
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  return s < 60 ? Math.round(s) + 's' : s < 3600 ? Math.round(s / 60) + 'm' : s < 86400 ? (s / 3600).toFixed(1) + 'h' : (s / 86400).toFixed(1) + 'd';
+}
+function startText(ts, live) {
+  if (live) return '<span class="live-tag">● LIVE</span>';
+  if (!ts) return '';
+  const m = (ts - Date.now() / 1000) / 60, d = new Date(ts * 1000);
+  const t = d.toLocaleString('en-US', {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+  return m < 0 ? `started · ${t}` : m < 60 ? `in ${Math.round(m)}m · ${t}` : m < 24 * 60 ? `in ${(m / 60).toFixed(1)}h · ${t}` : t;
+}
+const decimal = a => a > 0 ? 1 + a / 100 : 1 + 100 / -a;
+// Decimal odds after an exchange's fee (same formula as the server).
+const effDec = (book, american) => { const d = decimal(american), c = ((D && D.fee_coef) || {})[book] || 0;
+  if (!c) return d; const p = 1 / d; return 1 / (p + c * p * (1 - p)); };
+// Power-method margin removal - the same one the server uses (bot/devig.py):
+// find k with a^k + b^k = 1; the fair chance of side A is a^k.
+function powerDevig(a, b) {
+  let lo = 0.5, hi = 3;
+  for (let i = 0; i < 60; i++) { const k = (lo + hi) / 2; if (a ** k + b ** k > 1) lo = k; else hi = k; }
+  return a ** ((lo + hi) / 2);
+}
+const toAm = p => p >= .5 ? -100 * p / (1 - p) : 100 * (1 - p) / p;
+const roundStake = x => Math.max(0, Math.round(x / S.round) * S.round);
+const BOOK_COLORS = {draftkings: '#53d337', fanduel: '#1493ff', betmgm: '#bfa265', caesars: '#0b4d3c', williamhill: '#0b4d3c', espnbet: '#e00a2b',
+  fanatics: '#e10f1a', betrivers: '#1b3a6b', hardrockbet: '#7b2cbf', bet365: '#127a43', pointsbet: '#ed1c24', bovada: '#cc0000',
+  betonline: '#d71920', pinnacle: '#f05a28', circa: '#111111', bookmakereu: '#0f5aa6', fliff: '#5b2be0', novig: '#00b37e',
+  kalshi: '#00d395', polymarket: '#2e5cff', kalshi_bot: '#00a374', polymarket_bot: '#1c3fb8', underdogpredict: '#f5b301', cdna: '#1199fa', pick6: '#53d337', prophetexchange: '#ff2a6d', sporttrade: '#0ca678', unibet: '#147b45', ballybet: '#e4002b'};
+// Book home pages - the last resort for one-click (a state-specific site may redirect).
+const BOOK_HOME = {draftkings: 'https://sportsbook.draftkings.com', fanduel: 'https://sportsbook.fanduel.com', betmgm: 'https://sports.betmgm.com',
+  caesars: 'https://sportsbook.caesars.com', williamhill: 'https://sportsbook.caesars.com', espnbet: 'https://espnbet.com',
+  fanatics: 'https://sportsbook.fanatics.com', betrivers: 'https://www.betrivers.com', hardrockbet: 'https://www.hardrock.bet',
+  bet365: 'https://www.bet365.com', pointsbet: 'https://www.pointsbet.com', unibet: 'https://www.unibet.com', ballybet: 'https://play.ballybet.com',
+  betparx: 'https://www.betparx.com', fliff: 'https://www.getfliff.com', bovada: 'https://www.bovada.lv', betonline: 'https://www.betonline.ag',
+  mybookie: 'https://www.mybookie.ag', betus: 'https://www.betus.com.pa', lowvig: 'https://www.lowvig.ag', pinnacle: 'https://www.pinnacle.com',
+  circa: 'https://www.circasports.com', bookmakereu: 'https://www.bookmaker.eu', kalshi: 'https://kalshi.com', polymarket: 'https://polymarket.com', kalshi_bot: 'https://kalshi.com', underdogpredict: 'https://underdogfantasy.com', cdna: 'https://crypto.com/predict', pick6: 'https://pick6.draftkings.com', polymarket_bot: 'https://polymarket.us',
+  novig: 'https://novig.us', prophetexchange: 'https://prophetx.co', sporttrade: 'https://www.sporttrade.app', prizepicks: 'https://www.prizepicks.com',
+  underdog: 'https://underdogfantasy.com', sleeper: 'https://sleeper.com', betway: 'https://www.betway.com', superbook: 'https://co.superbook.com',
+  tipico: 'https://www.tipico.com', betfairexchange: 'https://www.betfair.com'};
+// Where "Bet" goes: the bet slip, else this game at the book, else the book.
+function betLink(x) {
+  if (x.deeplink) return {url: x.deeplink, kind: 'slip'};
+  if (x.event_link) return {url: x.event_link, kind: 'game'};
+  if (BOOK_HOME[x.book]) return {url: BOOK_HOME[x.book], kind: 'book'};
+  return null;
+}
+function betBtn(x, label = 'Bet') {
+  const l = betLink(x);
+  if (!l) return '';
+  const hint = {slip: 'opens the bet slip', game: 'opens this game', book: 'opens the book'}[l.kind];
+  return `<a class="betbtn" href="${esc(l.url)}" target="_blank" rel="noopener" data-bet="${esc(x.selection)}" data-kind="${l.kind}"
+    data-stop="1" title="${esc(nameOf(x.book))}: ${hint}">${esc(label)} ↗</a>`;
+}
+function logo(book, name) {
+  const init = (name || book).replace(/[^A-Za-z0-9 ]/g, '').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
+  const c = BOOK_COLORS[book] || `hsl(${[...book].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 360} 45% 38%)`;
+  return `<span class="logo" style="background:${c}" title="${esc(name)}">${esc(init)}</span>`;
+}
+const LEAGUE_NAMES = {UEFA_CHAMPIONS_LEAGUE: 'Champions League', UEFA_EUROPA_LEAGUE: 'Europa League', LA_LIGA: 'La Liga', BUNDESLIGA: 'Bundesliga',
+  IT_SERIE_A: 'Serie A', FR_LIGUE_1: 'Ligue 1', NCAAF: 'College FB', NCAAB: 'College BB'};
+const lgName = l => LEAGUE_NAMES[l] || l || 'Other';
+const isProp = b => !/^points-(home|away|all)-/.test(b.odd_id);
+const isPeriod = b => b.odd_id.split('-').slice(-3, -2)[0] !== 'game';
+function toast(t) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, 3200); }
+
+// --- data ----------------------------------------------------------------------
+async function load() {
+  if (loading) return;
+  loading = true;
+  try {
+    let d = await (await fetch('/api/screener')).json();
+    if (d.error) throw new Error(d.error);
+    if (!d.key.ok && S.demo) d = await (await fetch('/api/screener?demo=1')).json();
+    D = d;
+    notifyNew();
+    syncSide();
+    render();
+  } catch (e) {
+    $('banner').innerHTML = `<div class="banner off">Couldn't load the screener: ${esc(e.message)}</div>`;
+  } finally { loading = false; }
+}
+
+// --- the fair price, with only the sharp books you kept -------------------------
+function adj(b) {
+  if (!b || !S.sharpOff.length) return b;
+  const w = D.sharp_weights || {}, kept = Object.entries(b.sharp_books).filter(([k]) => !S.sharpOff.includes(k));
+  if (!kept.length) return null;
+  const tot = kept.reduce((a, [k]) => a + (w[k] || 1), 0), p = kept.reduce((a, [k, v]) => a + v * (w[k] || 1), 0) / tot;
+  const dec = effDec(b.book, b.odds), ev = p * dec - 1;
+  return {...b, fair_p: p, fair_odds: toAm(p), ev, kelly: ev / (dec - 1), n_sharp: kept.length, sharp_books: Object.fromEntries(kept)};
+}
+
+// --- filters ---------------------------------------------------------------------
+function common(x) {
+  const now = Date.now() / 1000;
+  if (S.leagues.length && !S.leagues.includes(x.league)) return false;
+  if (S.hideLive && (x.live || (x.start_ts && x.start_ts < now))) return false;
+  if (S.window && x.start_ts && x.start_ts - now > S.window * 3600) return false;
+  if (S.hideStale && PAGE !== 'pickem' && x.updated_ts && now - x.updated_ts > S.stale) return false;
+  if (PAGE === 'pickem') return true;
+  const kind = {odd_id: x.odd_id, bet_type: x.bet_type};
+  if (S.market === 'props' && !isProp(kind)) return false;
+  if (S.market === 'periods' && !isPeriod(kind)) return false;
+  if (['ml', 'sp', 'ou'].includes(S.market) && (x.bet_type !== S.market || isProp(kind))) return false;
+  return true;
+}
+const query = () => $('q').value.trim().toLowerCase();
+function passes(b) {
+  if (!b || b.ev <= 0 || b.ev * 100 < (S.minEv || 0)) return false;
+  if (S.maxEv !== '' && b.ev * 100 > +S.maxEv) return false;
+  if (b.n_sharp < (S.sharp || 1)) return false;
+  if (S.hideCheck && b.check && !b.check.ok) return false;
+  if (!bookOk(b.book)) return false;
+  if (S.minOdds !== '' && b.odds < +S.minOdds) return false;
+  if (S.maxOdds !== '' && b.odds > +S.maxOdds) return false;
+  if (!common(b)) return false;
+  const q = query();
+  return !q || `${b.event} ${b.selection} ${b.market} ${b.book_name} ${b.league}`.toLowerCase().includes(q);
+}
+function passesArb(a) {
+  if (a.profit * 100 < (S.minArb || 0)) return false;
+  if (S.maxArb !== '' && a.profit * 100 > +S.maxArb) return false;
+  if (!a.books.every(bookOk)) return false;
+  if (S.noEx && a.books.some(b => EXCHANGES.includes(b))) return false;
+  if (S.diffBook && a.books[0] === a.books[1]) return false;
+  if (!common(a)) return false;
+  const q = query();
+  return !q || `${a.event} ${a.market} ${a.league} ${a.legs.map(l => l.selection + ' ' + l.book_name).join(' ')}`.toLowerCase().includes(q);
+}
+function stakeFor(b, odds) {
+  const dec = effDec(b.book, odds ?? b.odds), k = (b.fair_p * dec - 1) / (dec - 1);
+  if (!(k > 0)) return 0;
+  let s = S.bank * S.kelly * k;
+  if (S.max > 0) s = Math.min(s, S.max);
+  return roundStake(s);
+}
+// Arb stakes: each side in proportion to 1/decimal odds (same back either way).
+function arbStakes(a, odds) {
+  const decs = a.legs.map((l, i) => effDec(l.book, odds ? odds[i] : l.odds)), inv = decs.map(d => 1 / d), sum = inv[0] + inv[1];
+  const total = S.arbMode === 'big' ? S.arbStake * sum / Math.max(...inv) : S.arbStake;
+  const stakes = inv.map(x => roundStake(total * x / sum));
+  const spent = stakes[0] + stakes[1], back = stakes.map((st, i) => st * decs[i]);
+  return {stakes, total: spent, back, profit: Math.min(...back) - spent, implied: sum};
+}
+function evRows() {
+  let rows = (D ? D.bets : []).map(adj).filter(passes);
+  if (S.best) {
+    const top = {};
+    for (const b of rows) if (!top[b.bet_key] || b.ev > top[b.bet_key].ev) top[b.bet_key] = b;
+    rows = Object.values(top);
+  }
+  const key = {ev: b => b.ev, start: b => b.start_ts || 0, market: b => b.market, selection: b => b.selection, odds: b => b.odds,
+    fair: b => b.fair_p, stake: b => stakeFor(b), sharp: b => b.n_sharp, age: b => -(b.first_seen_ts || 0)}[S.sort] || (b => b.ev);
+  return rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.dir || b.ev - a.ev; });
+}
+function arbRows() {
+  const rows = (D ? D.arbs || [] : []).filter(passesArb);
+  const key = {profit: a => a.profit, start: a => a.start_ts || 0, market: a => a.market, pay: a => arbStakes(a).profit,
+    age: a => -(a.first_seen_ts || 0)}[S.asort] || (a => a.profit);
+  return rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.adir || b.profit - a.profit; });
+}
+
+// --- pick'em -------------------------------------------------------------------------
+// boards that publish each pick's own payout (Sleeper: relative to its 1.78 standard pick)
+const REAL_PAY = new Set(['underdog_board', 'sleeper_board', 'pick6_board']), SL_BE = 1 / 1.78;
+const PK_BE = () => ({underdog: Math.pow(1 / Math.max(S.udM, 1.01), 1 / Math.max(S.udN, 1)), prizepicks: S.ppBe / 100, sleeper: S.slBe / 100, pick6: 1 / Math.sqrt(3)});
+const beOf = app => PK_BE()[app] ?? S.otBe / 100;
+const appOk = app => !S.pkApps || S.pkApps.includes(app);
+function pkFairOf(r) {
+  const w = D.sharp_weights || {};
+  const kept = (S.pkEst || !r.estimated) ? Object.entries(r.sharp_books || {}).filter(([k]) => !S.sharpOff.includes(k)) : [];
+  if (kept.length) {
+    const tot = kept.reduce((a, [k]) => a + (w[k] || 1), 0);
+    return {p: kept.reduce((a, [k, v]) => a + v * (w[k] || 1), 0) / tot, n: kept.length, src: r.estimated ? 'est' : 'sharp', books: Object.fromEntries(kept)};
+  }
+  if (S.pkFair === 'mkt' && r.p_over_mkt != null) return {p: r.p_over_mkt, n: 0, nm: r.n_mkt, src: 'mkt', books: r.mkt_books || {}};
+  return null;
+}
+const pkSel = x => `${x.player} ${x.side === 'over' ? 'Over' : 'Under'} ${x.line} ${x.stat}${x.period ? ' (' + x.period + ')' : ''}`;
+// Every pick (one side of one line at one app) with its fair chance and edge.
+function pkAll() {
+  const out = [];
+  for (const r of (D && D.pickem) || []) {
+    const f = pkFairOf(r);
+    if (!f) continue;
+    for (const side of ['over', 'under']) {
+      if (!r['has_' + side]) continue;
+      const p = side === 'over' ? f.p : 1 - f.p, mult = r['mult_' + side] ?? 1, be = r.source === 'sleeper_board' ? SL_BE : beOf(r.book);
+      const x = {...r, side, p, mult, be, need: be / mult, edge: p * mult / be - 1, fsrc: f.src, fn: f.n, fnm: f.nm, fbooks: f.books,
+                 pkey: r.key + '|' + side, warn: !REAL_PAY.has(r.source) && p > 0.55}  // Underdog's real board: at 55%+ fair, ~2/3 of picks pay reduced (×0.82 at 60%);
+      x.selection = pkSel(x);
+      out.push(x);
+    }
+  }
+  return out;
+}
+function pkPasses(x) {
+  if (x.edge * 100 < (S.pkEdge === '' ? -1e9 : +S.pkEdge)) return false;
+  if (!appOk(x.book)) return false;
+  if (x.fsrc !== 'mkt' && x.fn < (S.sharp || 1)) return false;
+  if (S.pkWarn && x.warn) return false;
+  if (S.pkPart === 'game' && x.period) return false;
+  if (S.pkPart === 'part' && !x.period) return false;
+  if (!common(x)) return false;
+  const q = query();
+  return !q || `${x.event} ${x.selection} ${x.book_name} ${x.league}`.toLowerCase().includes(q);
+}
+function pkRows() {
+  const rows = pkAll().filter(pkPasses);
+  const key = {edge: x => x.edge, start: x => x.start_ts || 0, pick: x => x.selection, app: x => x.book_name, fair: x => x.p,
+               be: x => x.need, sharp: x => x.fn, age: x => -(x.first_seen_ts || 0)}[S.psort] || (x => x.edge);
+  return rows.sort((a, b) => { const u = key(a), v = key(b); return (u < v ? -1 : u > v ? 1 : 0) * S.pdir || b.edge - a.edge; });
+}
+function slipPicks() {
+  const all = new Map(pkAll().map(x => [x.pkey, x]));
+  return S.slip.map(k => all.get(k)).filter(Boolean);
+}
+// Full-hit payouts by entry size (before Underdog's per-pick multipliers).
+// Underdog 2-pick 3.5x is confirmed from Michael's own entries; the rest are
+// the apps' standard tables (the slip's "Pays" box can override).
+const PAYOUTS = {underdog: {2: 3.5, 3: 6.5, 4: 10, 5: 20, 6: 37.5}, prizepicks: {2: 3, 3: 5, 4: 10, 5: 20, 6: 37.5},
+                 sleeper: {2: 3.17, 3: 5.64, 4: 10.04, 5: 17.87, 6: 31.81}, pick6: {2: 3, 3: 6, 4: 10, 5: 20, 6: 40}};
+const payFor = (app, n) => (PAYOUTS[app] || PAYOUTS.prizepicks)[n] || 0;
+// The best ready-made entries for one app and size from the current board
+// (same filters as the list): highest chance x multiplier first, one pick per
+// game, each pick in one suggestion only.
+function suggestEntries(app, n, k = 6) {
+  const picks = pkRows().filter(x => x.book === app && x.edge > 0 && !x.warn).sort((a, b) => b.p * b.mult - a.p * a.mult);
+  const used = new Set(), out = [];
+  while (out.length < k) {
+    const legs = [], games = new Set();
+    for (const x of picks) {
+      if (used.has(x.pkey) || games.has(x.event_id) || used.has('k:' + x.key)) continue;
+      legs.push(x); games.add(x.event_id);
+      if (legs.length === n) break;
+    }
+    if (legs.length < n) break;
+    legs.forEach(x => { used.add(x.pkey); used.add('k:' + x.key); });
+    const pay = payFor(app, n), prob = legs.reduce((a, x) => a * x.p, 1), mult = legs.reduce((a, x) => a * x.mult, 1);
+    const ev = pay * mult * prob - 1;
+    if (ev <= 0) break;
+    out.push({legs, pay, prob, mult, ev});
+  }
+  return out;
+}
+let SUGG = [];
+function renderSlip() {
+  const legs = slipPicks();
+  if (S.slip.length && legs.length !== S.slip.length) { S.slip = legs.map(x => x.pkey); save(); }
+  const apps = [...new Set(pkRows().map(x => x.book))].sort();
+  if (!apps.includes(S.bApp) && apps.length) S.bApp = apps.includes('underdog') ? 'underdog' : apps[0];
+  SUGG = apps.length ? suggestEntries(S.bApp, S.bN) : [];
+  const builder = `<h2>Build an entry · best picks from different games, filters above applied</h2>
+    <div class="builder"><span class="seg">${apps.map(a => `<button data-bapp="${esc(a)}" class="${a === S.bApp ? 'on' : ''}">${esc(nameOf(a))}</button>`).join('')}</span>
+      <span class="seg">${[2, 3, 4, 5, 6].map(n => `<button data-bn="${n}" class="${n === S.bN ? 'on' : ''}">${n} picks</button>`).join('')}</span>
+      <span class="sub">pays ${payFor(S.bApp, S.bN)}× if all hit${S.bApp === 'underdog' && S.bN === 2 ? ' (confirmed)' : ' (standard table, check the app)'}</span></div>
+    ${SUGG.length ? SUGG.map((e, i) => `<div class="sugg"><div class="legs">${e.legs.map(x => `<span>${esc(x.selection)}${x.mult !== 1 ? ` <span class="pkmult ${x.mult > 1 ? 'up' : 'dn'}">×${x.mult}</span>` : ''} · ${pct(x.p)}</span>`).join('')}</div>
+        <span class="sub">all hit ${pct(e.prob, 1)} · pays ${(e.pay * e.mult).toFixed(2)}×</span><b class="mono ${cls(e.ev)}">${sgn(e.ev)}%</b>
+        <button class="btn sm" data-useentry="${i}">Use this entry</button><button class="btn sm" data-copyentry="${i}">Copy</button></div>`).join('')
+      : `<div class="help">No ${S.bN}-pick ${esc(nameOf(S.bApp))} entry with positive EV from the picks on the board right now. Try fewer picks, a lower minimum edge, or another app.</div>`}`;
+  if (!legs.length) { $('slip').innerHTML = builder; return; }
+  const n = legs.length, apps2 = new Set(legs.map(x => x.book));
+  if (S.slipAuto && apps2.size === 1) S.slipM = payFor([...apps2][0], n) || S.slipM;
+  const m = +S.slipM || 0;
+  const prob = legs.reduce((a, x) => a * x.p, 1), multAll = legs.reduce((a, x) => a * x.mult, 1);
+  const ev = m * multAll * prob - 1, games = new Set(legs.map(x => x.event_id));
+  $('slip').innerHTML = builder + `<h2 style="margin-top:14px">Your slip · ${n} pick${n > 1 ? 's' : ''}${apps2.size > 1 ? ' · <span class="warn">picks from different apps can\'t go in one entry</span>' : ''}</h2>
+    <div class="legs">${legs.map(x => `<span>${esc(x.selection)}${x.mult !== 1 ? ` <span class="pkmult">×${x.mult}</span>` : ''} · ${pct(x.p)}<button data-unslip="${esc(x.pkey)}" title="Remove">×</button></span>`).join('')}</div>
+    <div class="row"><label>Pays × <input class="field" id="sSlipM" type="number" min="1" step="0.5" value="${m}"></label>
+      <label class="chk"><input type="checkbox" id="sSlipAuto" ${S.slipAuto ? 'checked' : ''}> by size</label>
+      <span>Chance all hit <b class="mono">${pct(prob, 2)}</b></span>
+      <span>Pays <b class="mono">${(m * multAll).toFixed(2)}×</b>${multAll !== 1 ? ` <span class="sub">(${m}× × pick multipliers ${multAll.toFixed(2)})</span>` : ''}</span>
+      <span>EV <b class="mono ${cls(ev)}">${sgn(ev)}%</b></span>
+      <button class="btn sm" id="slipCopy">Copy picks</button><button class="btn sm" id="slipClear">Clear</button>
+      ${apps2.size === 1 && [...apps2][0] === 'underdog' ? '<a class="btn sm" href="https://app.underdogfantasy.com/pick-em" target="_blank" rel="noopener">Open Underdog ↗</a>' : ''}</div>
+    ${games.size < n ? '<div class="help warn" style="margin-top:6px">Two picks from the same game move together, so the real chance isn\'t just the product.</div>' : ''}
+    <div class="help" style="margin-top:4px">EV assumes the picks are independent and that every pick hits (Flex entries pay on fewer hits, not counted here).</div>`;
+  $('sSlipM').oninput = e => { S.slipM = +e.target.value; S.slipAuto = false; save(); renderSlip(); };
+  $('sSlipAuto').onchange = e => { S.slipAuto = e.target.checked; save(); renderSlip(); };
+  $('slipCopy').onclick = () => copyText(legs.map(x => x.selection).join('\n'), 'Picks copied');
+  $('slipClear').onclick = () => { S.slip = []; save(); renderList(); };
+}
+function renderPickem() {
+  const rows = pkRows(), now = Date.now() / 1000;
+  sortHeads('psort', S.psort, S.pdir);
+  const liveAll = (D.pickem || []).filter(r => r.live), liveSharp = liveAll.filter(r => r.n_sharp > 0).length;
+  $('pkLiveNote').innerHTML = liveAll.length && S.hideLive
+    ? `<b>${liveAll.length} lines are on games already in progress</b> and hidden. ${liveSharp ? 'Only ' + liveSharp + ' have' : 'None have'} a sharp price, because sharp books stop pricing player props once a game starts. To see them anyway, untick "Hide games already started" and set Fair price to "Use the other books" (DraftKings, FanDuel… less reliable).`
+    : '';
+  $('pkLiveNote').hidden = !$('pkLiveNote').innerHTML;
+  $('pkTabN').textContent = rows.length || '';
+  $('pkTabSlip').textContent = S.slip.length || '';
+  for (const b of $('pkTabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.pkTab);
+  for (const b of $('pkSortSeg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.psort);
+  const build = S.pkTab === 'build';
+  $('slip').hidden = !build; $('pkTbl').hidden = build; $('more').hidden = build;
+  if (build) return renderSlip();
+  if (!rows.length) {
+    $('pkRows').innerHTML = `<tr><td colspan="8"><div class="empty">${(D.pickem || []).length ? 'No picks match your filters. Try a lower minimum edge, fewer sharp books, or "Use the other books".' : "No pick'em lines on the board right now."}</div></td></tr>`;
+    return moreBtn(0);
+  }
+  const shown = rows.slice(0, LIMIT), inSlip = new Set(S.slip);
+  const row = x => {
+    const open = OPEN.has(x.pkey), stale = x.updated_ts && now - x.updated_ts > S.stale;
+    const mult = REAL_PAY.has(x.source)
+      ? `<span class="pkmult ${x.mult > 1.0001 ? 'up' : x.mult < 0.9999 ? 'dn' : ''}">${x.source === 'sleeper_board' ? 'pays ' + (x.mult / SL_BE).toFixed(2) + '×' : x.mult === 1 ? 'standard payout' : '×' + +x.mult.toFixed(3) + ' payout'}</span>`
+      : '<span class="pkmult">payout assumed</span>';
+    const src = x.fsrc === 'est' ? '<span class="tag">est.</span>' : x.fsrc === 'mkt' ? '<span class="tag">books</span>' : '';
+    const evt = S.pkGroup ? '' : `<div class="sub">${esc(x.event)} · ${startText(x.start_ts, x.live)}</div>`;
+    return `<tr class="bet ${open ? 'open' : ''}" data-key="${esc(x.pkey)}">
+      <td class="c-ev"><span class="evp ${x.edge >= 0.05 ? 'hi' : ''}" style="${x.edge < 0 ? 'background:transparent;color:var(--muted)' : ''}">${sgn(x.edge)}%</span></td>
+      <td class="c-bet"><div class="sel">${esc(x.player)} <span class="pkside ${x.side === 'over' ? 'o' : 'u'}">${x.side === 'over' ? '▲ Over' : '▼ Under'} ${x.line}</span></div><div class="sub">${esc(x.stat)}${x.period ? ' · ' + esc(x.period) : ''}${x.warn ? '<span class="tag warn">check payout</span>' : ''}</div>${evt}</td>
+      <td class="c-book"><div class="book">${logo(x.book, x.book_name)}<div><div style="font-size:13px;font-weight:600">${esc(x.book_name)}</div><div class="sub">${mult}</div></div></div></td>
+      <td class="r"><div class="mono pkodds">${am(toAm(x.need))}</div><div class="sub">needs ${pct(x.need)}</div></td>
+      <td class="c-fair r"><div class="mono pkodds pos">${am(toAm(x.p))}${src}</div><div class="sub">${pct(x.p)} real</div></td>
+      <td class="pklines">${pkLines(x)}</td>
+      <td class="c-age r"><span class="mono">${ago(x.first_seen_ts)}</span>${stale ? `<div class="sub">line set ${ago(x.updated_ts)} ago</div>` : ''}</td>
+      <td class="c-act"><span class="acts">${betBtn(x, 'Open')}<button class="btn sm ${inSlip.has(x.pkey) ? 'on' : ''}" data-slip="${esc(x.pkey)}">${inSlip.has(x.pkey) ? '✓ Slip' : '+ Slip'}</button><span class="caret">›</span></span></td></tr>` + (open ? pkDetail(x) : '');
+  };
+  if (!S.pkGroup) { $('pkRows').innerHTML = shown.map(row).join(''); return moreBtn(rows.length); }
+  // one block per game, games in the order of their first (best / soonest) pick
+  const games = new Map();
+  for (const x of shown) { if (!games.has(x.event_id)) games.set(x.event_id, []); games.get(x.event_id).push(x); }
+  $('pkRows').innerHTML = [...games.values()].map(g => {
+    const x = g[0];
+    return `<tr class="gamehead"><td colspan="8"><span class="gh-name">${esc(x.event)}</span><span class="lg">${esc(lgName(x.league))}</span>
+      <span class="sub">${startText(x.start_ts, x.live)}</span><span class="sub gh-n">${g.length} pick${g.length > 1 ? 's' : ''}</span></td></tr>` + g.map(row).join('');
+  }).join('');
+  moreBtn(rows.length);
+}
+// The sharp books' own line for this prop, next to the app's line: same
+// number = a straight comparison; a different number is flagged.
+function pkLines(x) {
+  if (x.fsrc === 'mkt') return `<span class="sub warn">no sharp book · ${x.fnm} other books</span>`;
+  const sl = x.sharp_lines || {}, used = Object.keys(x.fbooks || {});
+  const parts = used.map(bk => {
+    const l = sl[bk], same = l == null || l === x.line;
+    return `<span class="pkl ${same ? '' : 'diff'}">${esc(nameOf(bk))} ${l ?? x.line}</span>`;
+  });
+  const apps = Object.entries(x.apps || {}).filter(([a]) => a !== x.book).map(([a, l]) => `${esc(nameOf(a))} ${l}`).join(' · ');
+  return `<div>${parts.join(' ')}${x.fn < 2 ? ' <span class="sub warn">1 book</span>' : ''}</div>`
+    + `<div class="sub">${esc(nameOf(x.book))} ${x.line}${apps ? ' · ' + apps : ''}</div>`;
+}
+
+// ---- bet detail building blocks (2026-11-28) ----
+const dxKv = (k, v, sub = '', c = '') => `<div class="dx-kv"><div class="dx-k">${esc(k)}</div><div class="dx-v mono ${c}">${v}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+const dxSec = (title, why, body) => `<section class="dx-sec"><h3>${title}</h3>${why ? `<p class="why">${why}</p>` : ''}${body}</section>`;
+const bkCell = bk => `<span class="lg-inl">${logo(bk, nameOf(bk))}${esc(nameOf(bk))}</span>`;
+// "AJ Dybantsa Over 3.5 Assists" -> "Over 3.5 Assists" (the player is in the bar above)
+// Over/Under as a coloured badge (▲ blue Over, ▼ orange Under). Takes ALREADY-ESCAPED html.
+const ou = h => String(h ?? '').replace(/\b(Over|Under)\b/g, (m) => m === 'Over' ? '<span class="ou o">▲ Over</span>' : '<span class="ou u">▼ Under</span>');
+function shortSel(sel) { const m = /\b(Over|Under)\b.*$/.exec(sel || ''); return m ? m[0] : (sel || ''); }
+
+// ---- compact detail pieces (v2) ----
+const sideCls = t => /\bOver\b/.test(t) ? 'o' : /\bUnder\b/.test(t) ? 'u' : '';
+const chip = (txt, k = '') => `<span class="rl ${k}">${txt}</span>`;
+function relStrip(items) {
+  const bad = items.some(i => i[1] === 'bad'), warn = items.some(i => i[1] === 'warn');
+  const v = bad ? ['bad', '✗ Don\'t trust it yet'] : warn ? ['warn', '⚠ Check before placing'] : ['ok', '✓ Looks reliable'];
+  return `<div class="cx-rel"><span class="vd2 ${v[0]}">${v[1]}</span>${items.map(([t, k]) => chip(t, k)).join('')}</div>`;
+}
+function tile(name, odds, edge, cls2 = '', href = null, title = '') {
+  const inner = `<span class="n">${name}</span><span class="p"><b>${odds}</b>${edge == null ? '' : `<i class="${cls(edge)}">${sgn(edge, 1)}%</i>`}</span>`;
+  return href ? `<a class="tl ${cls2}" href="${esc(href)}" target="_blank" rel="noopener" data-stop="1" title="${esc(title)}">${inner}</a>` : `<div class="tl ${cls2}" title="${esc(title)}">${inner}</div>`;
+}
+
+const bkc = (bk, extra = '') => `${esc(nameOf(bk))}${extra ? '<span class="dim2">' + extra + '</span>' : ''}`;
+const ouP = h => String(h ?? '').replace(/\b(Over|Under)\b/g, m => `<b>${m}</b>`);
+function pkDetail(x) {
+  const flip = v => x.side === 'over' ? v : 1 - v;
+  const SIDE = x.side === 'over' ? 'Over' : 'Under', OSIDE = x.side === 'over' ? 'Under' : 'Over', stat = esc(x.stat || '');
+  const other = pkAll().find(o => o.key === x.key && o.side !== x.side);
+  const bo = x.book_odds || {}, drop = x.sharp_dropped || {};
+  const rel = [], nS = Object.keys(x.fbooks || {}).length;
+  rel.push(x.fsrc === 'mkt' ? ['no sharp book · other books only', 'warn'] : [`${nS} sharp book${nS === 1 ? '' : 's'}`, nS >= 2 ? 'ok' : 'warn']);
+  if (x.fsrc === 'est') rel.push(['sharp line is a different number · estimated', 'warn']);
+  rel.push(REAL_PAY.has(x.source) ? [`real payout ×${+x.mult.toFixed(3)}`, 'ok'] : ['payout not known', 'warn']);
+  if (x.warn) rel.push(['lopsided: may pay less', 'bad']);
+  if ((x.check_flags || []).length) rel.push([esc(x.check_flags[0]), 'warn']);
+  if (x.live) rel.push(['in play: sharp props usually stop', 'warn']);
+  if (x.edge > 0.12) rel.push(['edge unusually high', 'warn']);
+  const pMe = x.p, pOt = 1 - x.p, sharpSet = new Set([...Object.keys(x.sharp_books || {}), ...Object.keys(drop)]);
+  const rows = Object.entries(bo).map(([bk, [o, u]]) => {
+    const mo = x.side === 'over' ? o : u, to = x.side === 'over' ? u : o;
+    return {bk, mo, to, e1: pMe * decimal(mo) - 1, e2: pOt * decimal(to) - 1, hold: 1 / decimal(o) + 1 / decimal(u) - 1, ch: flip(powerDevig(1 / decimal(o), 1 / decimal(u)))};
+  }).sort((a, b) => b.e1 - a.e1).map(r => `<tr class="${drop[r.bk] ? 'drop' : ''}" title="${esc(drop[r.bk] || '')}"><td>${bkc(r.bk, sharpSet.has(r.bk) ? ' ★' : '')}</td>
+      <td class="r m sep">${am(r.mo)}</td><td class="r m ${cls(r.e1)}">${sgn(r.e1, 1)}%</td><td class="r m sep">${am(r.to)}</td><td class="r m ${cls(r.e2)}">${sgn(r.e2, 1)}%</td>
+      <td class="r m sep">${pct(r.hold, 1)}</td><td class="r m">${pct(r.ch)}</td></tr>`).join('');
+  const main = `<table class="ct"><thead>
+      <tr><th></th><th colspan="2" class="grp sep">Your pick · ${ouP(SIDE)} ${x.line}</th><th colspan="2" class="grp sep">Other side · ${ouP(OSIDE)} ${x.line}</th><th colspan="2" class="sep"></th></tr>
+      <tr><th>Book</th><th class="r sep">Price</th><th class="r">Edge</th><th class="r sep">Price</th><th class="r">Edge</th><th class="r sep">Margin</th><th class="r">Chance</th></tr></thead><tbody>
+      <tr class="you"><td>${bkc(x.book)} needs</td><td class="r m sep">${am(toAm(x.need))}</td><td class="r m ${cls(x.edge)}">${sgn(x.edge, 1)}%</td><td class="r m sep">${other ? am(toAm(other.need)) : '—'}</td><td class="r m ${other ? cls(other.edge) : ''}">${other ? sgn(other.edge, 1) + '%' : ''}</td><td class="r m sep">—</td><td class="r m">${pct(x.need)}</td></tr>
+      <tr class="fz"><td>Sharp fair</td><td class="r m sep">${am(toAm(pMe))}</td><td class="r m">0%</td><td class="r m sep">${am(toAm(pOt))}</td><td class="r m">0%</td><td class="r m sep">0%</td><td class="r m">${pct(pMe)}</td></tr>
+      ${rows || `<tr><td colspan="7" class="sub">No sportsbook has both sides at ${x.line}.</td></tr>`}</tbody></table>`;
+  const fb = Object.entries(x.fbooks || {}).map(([bk, v]) => { const l = x.sharp_lines && x.sharp_lines[bk] != null ? x.sharp_lines[bk] : x.line;
+    return `<tr><td>${esc(nameOf(bk))}</td><td class="r m ${l !== x.line ? 'warn' : ''}">${l}</td><td class="r m">${pct(flip(v))}</td></tr>`; }).join('');
+  const fair = `<div><p class="cz-cap">Fair chance of ${ouP(SIDE)} ${x.line} ${stat}</p><table class="ct"><thead><tr><th>Sharp book</th><th class="r">Line</th><th class="r">Chance</th></tr></thead><tbody>${fb}
+      <tr class="fz"><td>Fair${x.fsrc === 'est' ? ' (estimated)' : x.fsrc === 'mkt' ? ' (other books)' : ''}</td><td class="r m">${x.line}</td><td class="r m">${pct(x.p)}</td></tr>
+      ${x.p_over_mkt != null ? `<tr><td>All other books (${x.n_mkt})</td><td class="r m">${x.line}</td><td class="r m">${pct(flip(x.p_over_mkt))}</td></tr>` : ''}</tbody></table></div>`;
+  const apps = Object.entries(x.apps || {}).filter(([a]) => a !== x.book);
+  const math = `<div><p class="cz-cap">The pick</p><div class="cz-kv">
+      <span>Break-even per pick</span><span>${pct(x.be)}</span>
+      <span>Payout multiplier</span><span>${REAL_PAY.has(x.source) ? '×' + +x.mult.toFixed(3) : 'not known (×1)'}</span>
+      <span>Needs</span><span>${pct(x.need)} · ${am(toAm(x.need))}</span>
+      <span>Fair chance</span><span class="pos">${pct(x.p)} · ${am(toAm(x.p))}</span>
+      <span>Edge</span><span class="${cls(x.edge)}">${sgn(x.edge, 2)}%</span>
+      ${apps.map(([a, l]) => `<span>${esc(nameOf(a))} line</span><span class="${l !== x.line ? 'warn' : ''}">${SIDE} ${l}</span>`).join('')}</div></div>`;
+  return `<tr class="detail"><td colspan="9"><div class="cz">${relStrip(rel)}<div class="cz-grid"><div>${main}</div><div>${fair}${math}</div></div></div></td></tr>`;
+}
+
+// --- render ------------------------------------------------------------------------
+function render() {
+  if (!D) return;
+  const demo = !!D.demo, ok = D.key && D.key.ok;
+  const st = $('status');
+  st.className = 'status ' + (demo ? 'demo' : ok ? 'live' : 'off');
+  st.querySelector('span').textContent = demo ? 'Demo data' : ok ? 'Live' : 'Not connected';
+  const udTs = D.pickem_sources && D.pickem_sources.underdog_ts;
+  $('meta').textContent = D.updated_ts ? `updated ${ago(D.updated_ts)} ago · ${D.events} events · ${D.compared.toLocaleString()} prices compared`
+    + (PAGE === 'pickem' && udTs ? ` · Underdog board ${ago(udTs)} old` : '') : '';
+  const reason = {no_key: 'There is no SportsGameOdds key in <code>.env</code> yet.', rejected: `SportsGameOdds rejected the key (${esc(D.key.message || '')}).`,
+    unreachable: 'SportsGameOdds could not be reached.', not_checked: 'Checking the SportsGameOdds key…'}[D.key.reason] || '';
+  $('banner').innerHTML = demo
+    ? `<div class="banner demo"><b>Demo data — made-up odds.</b> ${reason} Put the key in <code>.env</code> as <code>SPORTSGAMEODDS_API_KEY=…</code>
+       and save; within a minute this page switches to live odds by itself (no restart).</div>`
+    : !ok ? `<div class="banner off"><b>Not connected.</b> ${reason} Tick "Show demo data" under Adjust → Display to try the page.</div>` : '';
+  const evN = (D.bets || []).map(adj).filter(passes).length, arbN = (D.arbs || []).filter(passesArb).length, pkN = pkAll().filter(pkPasses).length;
+  $('topEv').textContent = evN || ''; $('topArb').textContent = arbN || ''; $('topPk').textContent = pkN || '';
+  $('cntBoard').textContent = ({arbs: arbN, pickem: pkN}[PAGE] ?? evN) || '';
+  if (PAGE === 'pickem' && D.pickem_sources && !D.demo && !D.pickem_sources.underdog_board)
+    $('banner').innerHTML += `<div class="banner off">Underdog's own board didn't load${D.pickem_sources.underdog_error ? ' (' + esc(D.pickem_sources.underdog_error) + ')' : ''}, so Underdog lines come from the odds feed at standard payout.</div>`;
+  $('cntMine').textContent = mineRows().length || '';
+  $('booksLabel').textContent = (S.books ? `${S.books.length} on · ` : '') + {ca: 'California', ca_off: 'CA + offshore', us: 'US legal', us_off: 'US + offshore', all: 'everywhere'}[S.region];
+  renderChips();
+  if (VIEW === 'mine') renderMine(); else { renderStats(); renderList(); }
+}
+// The +EV bot's own Kalshi/Polymarket prices (bot/ev_bridge.py): every price,
+// not only +EV ones, so you can see how close the two exchanges sit to fair.
+
+// Order-book liquidity for exchange bets (bot/exchange_depth.py).
+const cents = p => p == null ? '—' : (Math.round(p * 1000) / 10) + '¢';
+const qty = q => q == null ? '—' : q >= 10000 ? Math.round(q / 1000) + 'k' : q >= 1000 ? (q / 1000).toFixed(1) + 'k' : String(Math.round(q));
+function liqShort(b) {
+  const L = b.liq;
+  if (!L) return '';
+  if (!L.ok) return `<div class="sub" title="${L.reason === 'no_market_id' ? "The odds feed gives this exchange's price but no market ID, and the +EV bot hasn't priced this same bet, so its order book can't be looked up." : 'Order book not read yet (it is read every minute for the board).'}">size: ${L.reason === 'no_market_id' ? 'n/a' : 'reading…'}</div>`;
+  if (L.empty) return '<div class="sub warn">no asks in the book</div>';
+  if (L.moved) return `<div class="sub warn" title="The order book's best ask is ${cents(L.best)}, not the board's price. EV at the book's price: ${sgn(L.ev_now, 1)}%">book now ${cents(L.best)} · ${sgn(L.ev_now, 1)}%</div>`;
+  if (!L.ev_qty) return `<div class="sub" title="Nothing on this side is +EV after the fee. ${qty(L.top_qty)} contracts (${money2(L.top_usd)}) sit at the best price.">${qty(L.top_qty)} @ ${cents(L.best)} (${money2(L.top_usd)})</div>`;
+  const short = stakeFor(b) > L.ev_usd + 1e-9;
+  return `<div class="sub ${short ? 'warn' : ''}" title="${qty(L.ev_qty)} contracts (${money2(L.ev_usd)}) can be bought while each one is still +EV after the fee; ${qty(L.top_qty)} at the best price ${cents(L.best)}">${money2(L.ev_usd)} fillable</div>`;
+}
+function liqBlock(b) {
+  const L = b.liq;
+  if (!L) return '';
+  let body;
+  if (!L.ok) body = `<p class="note">${L.reason === 'no_market_id' ? "No order book to read: the odds feed gives this exchange's price but not its market ID, and the +EV bot hasn't priced this same bet. If the bot's own copy of this exchange (\"(bot)\") is on the board for this bet, its row has the size." : 'Not read yet - the board reads exchange order books once a minute.'}</p>`;
+  else if (L.empty) body = '<p class="note warn">The order book has no asks on this side right now - nothing to buy.</p>';
+  else {
+    const fee = ((D && (D.book_fee || D.fee_coef)) || {})[b.book] || 0;   // raw order-book prices: the real fee
+    const lv = (L.levels || []).map(([p, q]) => {
+      const c = p + fee * p * (1 - p), v = b.fair_p / c - 1;
+      return `<tr><td class="bet">${ou(esc(shortSel(b.selection)))}</td><td class="r mono">${cents(p)}</td><td class="r mono">${qty(q)}</td><td class="r mono">${money2(p * q)}</td><td class="r mono ${cls(v)}">${sgn(v, 1)}%</td></tr>`;
+    }).join('');
+    body = `${L.moved ? `<p class="note warn">⚠ The book's best ask is ${cents(L.best)}, not the board's ${cents(1 / decimal(b.odds))} - the board price is out of date or already taken. EV at the book's price: ${sgn(L.ev_now, 2)}%.</p>` : ''}
+      <div class="kv"><span>Best ask · size there</span><span class="mono">${cents(L.best)} · ${qty(L.top_qty)} contracts (${money2(L.top_usd)})</span></div>
+      <div class="kv"><span>Buyable while still +EV after the fee</span><span class="mono ${L.ev_qty ? 'pos' : 'warn'}">${qty(L.ev_qty)} contracts · ${money2(L.ev_usd)}${L.ev_worst != null ? ` (up to ${cents(L.ev_worst)})` : ''}</span></div>
+      <div class="kv"><span>Your stake vs that</span><span class="mono ${stakeFor(b) > L.ev_usd ? 'warn' : ''}">${money(stakeFor(b))}${stakeFor(b) > L.ev_usd ? ' - more than the +EV depth' : ''}</span></div>
+      <div class="kv"><span>All asks on this side</span><span class="mono">${qty(L.total_qty)} contracts</span></div>
+      <table class="chk-t"><thead><tr><th>Bet</th><th class="r">Ask</th><th class="r">Contracts</th><th class="r">Cost</th><th class="r">Edge at that price</th></tr></thead><tbody>${lv}</tbody></table>
+      <div class="sub">${esc(L.venue === 'kalshi_bot' ? 'Kalshi' : 'Polymarket')} market ${esc(L.ref)} · ${esc(L.side)} side · read ${ago(L.read_ts)} ago</div>`;
+  }
+  return dxSec(`Liquidity · buying ${ou(esc(shortSel(b.selection)))} at ${esc(nameOf(b.book))}`, "The exchange's order book on this side, cheapest first.", body);
+}
+function renderBot() {
+  const el = $('botBox'), bt = D && D.bot;
+  if (!el || PAGE !== 'ev' || !bt || !bt.n) { if (el) el.hidden = true; return; }
+  const open = el.open;
+  el.hidden = false;
+  const card = ([bk, x]) => `<div class="bb"><div class="bb-t">${logo(bk, nameOf(bk))} ${esc(nameOf(bk))}</div>
+    <div class="kv"><span>Prices compared</span><span class="mono">${x.n}${x.live ? ` · ${x.live} live` : ''}</span></div>
+    <div class="kv"><span>Typical edge (median)</span><span class="mono ${cls(x.median_ev)}">${sgn(x.median_ev, 1)}%</span></div>
+    <div class="kv"><span>Best</span><span class="mono ${cls(x.best_ev)}">${sgn(x.best_ev, 1)}%</span></div>
+    <div class="kv"><span>+EV right now</span><span class="mono">${x.positive}</span></div>
+    <div class="kv"><span>Passed the sharp check</span><span class="mono">${x.passed_check} of ${x.n}</span></div></div>`;
+  const best = (bt.best || []).map(x => `<tr><td>${esc(nameOf(x.book))}</td><td>${esc(x.selection)}<div class="sub">${esc(x.market)} · ${esc(x.event)}</div></td>
+    <td class="r mono">${am(x.odds)}</td><td class="r mono">${pct(x.fair_p)}</td><td class="r mono ${cls(x.ev)}">${sgn(x.ev, 1)}%</td><td class="r">${liqShort(x) || '—'}</td>
+    <td>${x.check_ok ? '<span class="pos">✓</span>' : '<span class="warn">check ⚠</span>'}${x.live ? ' <span class="tag">live</span>' : ''}</td></tr>`).join('');
+  el.innerHTML = `<summary><b>The +EV bot's own prices</b> · ${bt.n} Kalshi/Polymarket prices read directly by the bot, vs the sharp fair price
+      <span class="sub">(click to ${open ? 'hide' : 'show'})</span></summary>
+    <div class="help">These are the bot's own reads of Kalshi and Polymarket (more markets and fresher than the odds feed's copy, which is still listed as plain "Kalshi"/"Polymarket"). They go through the same sharp check and the paper simulation as every other book. Paper only: no real orders.</div>
+    <div class="bbs">${Object.entries(bt.by_book).map(card).join('')}</div>
+    <h2>Closest to fair or better, every price</h2>
+    <div class="tblx"><table class="chk-t"><thead><tr><th>Book</th><th>Bet</th><th class="r">Price</th><th class="r">Fair</th><th class="r">Edge</th><th class="r">Liquidity</th><th></th></tr></thead><tbody>${best}</tbody></table></div>`;
+  el.open = open;
+}
+function renderList() { renderBot(); if (PAGE === 'arbs') renderArbs(); else if (PAGE === 'pickem') renderPickem(); else renderTable(); }
+
+function stat([l, v, s, c]) { return `<div class="stat"><div class="l">${l}</div><div class="v ${c || ''}">${v}</div><div class="s">${s}</div></div>`; }
+function renderStats() {
+  if (PAGE === 'pickem') {
+    const rows = pkRows(), pos = rows.filter(x => x.edge > 0), legs = slipPicks();
+    const ev = legs.length ? (+S.slipM || 0) * legs.reduce((a, x) => a * x.p * x.mult, 1) - 1 : null;
+    const ud = D.pickem_sources || {};
+    $('stats').innerHTML = [
+      ['Picks shown', rows.length.toLocaleString(), `${pos.length} above break-even`],
+      ['Best edge', rows.length ? sgn(Math.max(...rows.map(x => x.edge))) + '%' : '—', rows[0] ? `${esc(rows[0].book_name)} · ${esc(rows[0].player)}` : '', 'pos'],
+      ['Underdog break-even', pct(beOf('underdog')), `${S.udN}-pick paying ${S.udM}×`],
+      ['Your slip', ev == null ? '—' : sgn(ev) + '%', legs.length ? `EV of ${legs.length} picks` : 'press + Slip on a row', ev == null ? '' : cls(ev)],
+      ['Underdog board', D.demo ? 'demo' : ud.underdog_board ? (ud.underdog_rows || 0).toLocaleString() : 'off', ud.underdog_board ? 'lines matched to the sharp books' : 'using the odds feed instead'],
+    ].map(stat).join('');
+    return;
+  }
+  if (PAGE === 'arbs') {
+    const rows = arbRows(), ps = rows.map(a => a.profit);
+    $('stats').innerHTML = [
+      ['Arbs', rows.length.toLocaleString(), `of ${(D.arbs || []).length} on the board`],
+      ['Best profit', ps.length ? '+' + pct(Math.max(...ps), 2) : '—', rows[0] ? rows[0].legs.map(l => esc(l.book_name)).join(' + ') : '', 'pos'],
+      ['Average profit', ps.length ? '+' + pct(ps.reduce((a, b) => a + b, 0) / ps.length, 2) : '—', 'of the arbs shown', 'pos'],
+      ['You make', rows[0] ? '+' + money2(arbStakes(rows[0]).profit) : '—', `on the best one, ${money(S.arbStake)} ${S.arbMode === 'big' ? 'bigger bet' : 'total'}`],
+      ['Logged arbs', new Set(mineRows().map(b => b.arb_key)).size, 'both bets saved together'],
+    ].map(stat).join('');
+    return;
+  }
+  const rows = evRows(), evs = rows.map(b => b.ev);
+  const clvs = mineRows().map(b => b.clv).filter(x => x != null);
+  $('stats').innerHTML = [
+    ['+EV bets', rows.length.toLocaleString(), `of ${(D.bets || []).length} on the board`],
+    ['Best EV', evs.length ? sgn(Math.max(...evs)) + '%' : '—', rows[0] ? `${esc(rows[0].book_name)} · ${esc(rows[0].selection)}` : '', 'pos'],
+    ['Average EV', evs.length ? sgn(evs.reduce((a, b) => a + b, 0) / evs.length) + '%' : '—', 'of the bets shown', 'pos'],
+    ['Total stake', money(rows.reduce((a, b) => a + stakeFor(b), 0)), `${S.kelly === 1 ? 'full' : '1/' + Math.round(1 / S.kelly)} Kelly · ${money(S.bank)} bankroll`],
+    ['Your CLV', clvs.length ? sgn(clvs.reduce((a, b) => a + b, 0) / clvs.length) + ' pts' : '—', `${clvs.length} with a closing line`],
+  ].map(stat).join('');
+}
+
+function renderChips() {
+  const counts = {};
+  for (const b of ({arbs: D.arbs, pickem: D.pickem}[PAGE] ?? D.bets) || []) counts[b.league] = (counts[b.league] || 0) + 1;
+  $('leagueChips').innerHTML = `<button class="chip ${S.leagues.length ? '' : 'on'}" data-league="">All sports</button>` +
+    Object.keys(counts).sort().map(l => `<button class="chip ${S.leagues.includes(l) ? 'on' : ''}" data-league="${esc(l)}">${esc(lgName(l))}<span class="c">${counts[l]}</span></button>`).join('');
+  $('marketChips').innerHTML = PAGE === 'pickem'
+    ? [['', 'Every pick'], ['game', 'Full game'], ['part', 'Halves / quarters / periods']]
+        .map(([v, l]) => `<button class="chip ${S.pkPart === v ? 'on' : ''}" data-pkpart="${v}">${l}</button>`).join('')
+    : [['', 'All bets'], ['ml', 'Moneyline'], ['sp', 'Spread'], ['ou', 'Total'], ['props', 'Props'], ['periods', 'Halves / periods']]
+    .map(([v, l]) => `<button class="chip ${S.market === v ? 'on' : ''}" data-market="${v}">${l}</button>`).join('');
+}
+
+function sortHeads(attr, key, dir) {
+  for (const th of document.querySelectorAll(`thead th[data-${attr}]`)) {
+    th.classList.toggle('sorted', th.dataset[attr] === key);
+    th.textContent = th.textContent.replace(/ [↑↓]$/, '') + (th.dataset[attr] === key ? (dir < 0 ? ' ↓' : ' ↑') : '');
+  }
+}
+function moreBtn(n) { $('more').innerHTML = n > LIMIT ? `<button class="btn" id="moreBtn">Show more (${n - LIMIT} left)</button>` : ''; }
+
+function renderTable() {
+  const rows = evRows(), shown = rows.slice(0, LIMIT), now = Date.now() / 1000;
+  sortHeads('sort', S.sort, S.dir);
+  if (!rows.length) {
+    $('rows').innerHTML = `<tr><td colspan="9"><div class="empty">${(D.bets || []).length ? 'No bets match your filters. Try a lower minimum EV or more books.' : 'No +EV bets on the board right now.'}</div></td></tr>`;
+    return moreBtn(0);
+  }
+  $('rows').innerHTML = shown.map(b => {
+    const stale = b.updated_ts && now - b.updated_ts > S.stale, open = OPEN.has(b.key);
+    return `<tr class="bet ${open ? 'open' : ''}" data-key="${esc(b.key)}">
+      <td class="c-ev"><span class="evp ${b.ev >= 0.05 ? 'hi' : ''}">${sgn(b.ev)}%</span></td>
+      <td class="c-event"><div class="ev-name">${esc(b.event)}</div><div class="sub"><span class="lg">${esc(lgName(b.league))}</span>${startText(b.start_ts, b.live)}</div></td>
+      <td class="c-bet"><div class="sel">${ou(esc(b.selection))}</div><div class="sub">${esc(b.market)}</div></td>
+      <td class="c-book"><div class="book">${logo(b.book, b.book_name)}<div><div class="odds">${am(b.odds)}</div><div class="sub">${esc(b.book_name)}</div></div></div></td>
+      <td class="c-fair r"><div class="fair">${am(b.fair_odds)}</div><div class="sub">${pct(b.fair_p)}</div></td>
+      <td class="c-stake r"><div class="stake">${money(stakeFor(b))}</div><div class="sub">Kelly ${pct(b.kelly)}</div>${liqShort(b)}</td>
+      <td class="c-sharp r"><span class="mono ${b.n_sharp < 2 ? 'warn' : ''}">${b.n_sharp}</span>${b.check && !b.check.ok ? '<div class="sub warn">check ⚠</div>' : b.check ? '<div class="sub pos">✓ checked</div>' : ''}</td>
+      <td class="c-age r"><span class="mono">${ago(b.first_seen_ts)}</span>${stale ? `<div class="sub warn">stale · ${ago(b.updated_ts)}</div>` : ''}</td>
+      <td class="c-act"><span class="acts">${betBtn(b)}<button class="btn sm" data-log="${esc(b.key)}">Log</button><span class="caret">›</span></span></td></tr>` + (open ? detailRow(b) : '');
+  }).join('');
+  moreBtn(rows.length);
+}
+
+function detailRow(b) {
+  const me = shortSel(b.selection), op = b.opp ? shortSel(b.opp.selection) : 'Other side', now = Date.now() / 1000;
+  const rel = [];
+  if (b.check) rel.push(b.check.ok ? ['sharp check passed', 'ok'] : [esc(b.check.flags[0] || 'sharp check failed'), 'bad']);
+  rel.push([`${b.n_sharp} sharp book${b.n_sharp === 1 ? '' : 's'}`, b.n_sharp >= 2 ? 'ok' : 'warn']);
+  if (b.mkt_p != null) rel.push([`other ${b.n_mkt} books ${pct(b.mkt_p)}`, Math.abs(b.fair_p - b.mkt_p) > 0.04 ? 'warn' : '']);
+  const age = b.updated_ts ? now - b.updated_ts : null;
+  if (age != null) rel.push([`price ${ago(b.updated_ts)} old`, age > S.stale ? 'warn' : '']);
+  if (b.ev > 0.10) rel.push(['edge unusually high', 'warn']);
+  if (b.liq) { const L = b.liq;
+    if (!L.ok) rel.push(['size unknown', '']); else if (L.empty) rel.push(['no asks in book', 'bad']);
+    else if (L.moved) rel.push([`book now ${cents(L.best)} (${sgn(L.ev_now, 1)}%)`, 'bad']);
+    else rel.push([`${money2(L.ev_usd)} fillable`, stakeFor(b) > L.ev_usd ? 'warn' : 'ok']); }
+  if (b.live) rel.push(['in play: sharp price can lag', 'warn']);
+
+  // one row per book: this side | other side | margin
+  const mine = {...b.others, [b.book]: b.odds};
+  for (const x of (D.bets || []).filter(x => x.bet_key === b.bet_key)) mine[x.book] = x.odds;
+  const theirs = (b.opp && b.opp.prices) || {}, pO = b.opp ? b.opp.fair_p : 1 - b.fair_p;
+  const sharpSet = b.sharp_detail || b.sharp_books || {};
+  const books = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].sort((x, y) =>
+    (mine[y] != null ? effDec(y, mine[y]) : 0) - (mine[x] != null ? effDec(x, mine[x]) : 0));
+  const bestDec = Math.max(...Object.values(mine).map(decimal));
+  const rows = books.map(bk => {
+    const o = mine[bk], t = theirs[bk], e1 = o != null ? b.fair_p * effDec(bk, o) - 1 : null, e2 = t != null ? pO * effDec(bk, t) - 1 : null;
+    const hold = o != null && t != null ? 1 / effDec(bk, o) + 1 / effDec(bk, t) - 1 : null;
+    const l = o != null ? betLink(bk === b.book ? b : {book: bk}) : null;
+    return `<tr class="${bk === b.book ? 'you' : ''} ${bookOk(bk) ? '' : 'off'}"><td>${bkc(bk, sharpSet[bk] != null ? ' ★' : '')}</td>
+      <td class="r m sep">${o == null ? '—' : (l ? `<a href="${esc(l.url)}" target="_blank" rel="noopener" data-stop="1">${am(o)}</a>` : am(o))}${o != null && decimal(o) === bestDec ? ' <span class="dim2">best</span>' : ''}</td>
+      <td class="r m">${o == null ? '' : pct(1 / effDec(bk, o))}</td><td class="r m ${cls(e1)}">${e1 == null ? '' : sgn(e1, 1) + '%'}</td>
+      <td class="r m sep">${t == null ? '—' : am(t)}</td><td class="r m ${cls(e2)}">${e2 == null ? '' : sgn(e2, 1) + '%'}</td>
+      <td class="r m sep">${hold == null ? '' : pct(hold, 1)}</td></tr>`;
+  }).join('');
+  const main = `<table class="ct"><thead>
+      <tr><th></th><th colspan="3" class="grp sep">This bet · ${ouP(esc(me))}</th><th colspan="2" class="grp sep">Other side · ${ouP(esc(op))}</th><th class="sep"></th></tr>
+      <tr><th>Book</th><th class="r sep">Price</th><th class="r">Needs</th><th class="r">Edge</th><th class="r sep">Price</th><th class="r">Edge</th><th class="r sep">Margin</th></tr></thead><tbody>
+      <tr class="fz"><td>Sharp fair</td><td class="r m sep">${am(b.fair_odds)}</td><td class="r m">${pct(b.fair_p)}</td><td class="r m">0%</td><td class="r m sep">${am(toAm(pO))}</td><td class="r m">0%</td><td class="r m sep">0%</td></tr>${rows}</tbody></table>`;
+
+  const sd = b.sharp_detail || {};
+  const sharp = Object.keys(sd).length ? `<div><p class="cz-cap">Sharp books ★ · margin removed</p><table class="ct"><thead><tr><th>Book</th><th class="r">${ouP(esc(me))}</th><th class="r">Other</th><th class="r">Margin</th><th class="r">Fair</th></tr></thead><tbody>${
+      Object.entries(sd).map(([bk, x]) => { const used = x.used && !S.sharpOff.includes(bk);
+        return `<tr class="${used ? '' : 'drop'}" title="${esc(used ? '' : x.reason || 'turned off')}"><td>${esc(nameOf(bk))}</td><td class="r m">${am(x.odds)}</td><td class="r m">${am(x.opp_odds)}</td><td class="r m">${x.hold == null ? '—' : pct(x.hold, 1)}</td><td class="r m">${pct(x.fair)}</td></tr>`; }).join('')}
+      <tr class="fz"><td>Fair</td><td class="r m">${am(b.fair_odds)}</td><td class="r m">${am(toAm(1 - b.fair_p))}</td><td></td><td class="r m">${pct(b.fair_p)}</td></tr>
+      ${b.mkt_p != null ? `<tr><td>Other ${b.n_mkt} books</td><td class="r m">${am(toAm(b.mkt_p))}</td><td></td><td></td><td class="r m">${pct(b.mkt_p)}</td></tr>` : ''}</tbody></table>
+      ${b.check && b.check.flags.length ? b.check.flags.map(f => `<p class="note" style="margin:4px 0 0;font-size:12px">⚠ ${esc(f)}</p>`).join('') : ''}</div>` : '';
+  let liq = '';
+  if (b.liq && b.liq.ok && !b.liq.empty) {
+    const L = b.liq, fee = ((D && (D.book_fee || D.fee_coef)) || {})[b.book] || 0;
+    liq = `<div><p class="cz-cap">Order book · ${esc(nameOf(b.book))}</p><table class="ct"><thead><tr><th class="r">Ask</th><th class="r">Contracts</th><th class="r">Cost</th><th class="r">Edge</th></tr></thead><tbody>${
+      (L.levels || []).map(([p, q]) => { const c = p + fee * p * (1 - p), v = b.fair_p / c - 1; return `<tr><td class="r m">${cents(p)}</td><td class="r m">${qty(q)}</td><td class="r m">${money2(p * q)}</td><td class="r m ${cls(v)}">${sgn(v, 1)}%</td></tr>`; }).join('')}
+      </tbody></table><div class="cz-kv"><span>+EV depth</span><span>${qty(L.ev_qty)} · ${money2(L.ev_usd)}</span><span>Read</span><span>${ago(L.read_ts)} ago</span></div></div>`;
+  }
+  const math = `<div><p class="cz-cap">The bet</p><div class="cz-kv">
+      <span>${esc(nameOf(b.book))} price</span><span>${am(b.odds)}</span>
+      <span>Needs${effDec(b.book, b.odds) !== decimal(b.odds) ? ' (after fee)' : ''}</span><span>${pct(1 / effDec(b.book, b.odds))}</span>
+      <span>Fair chance</span><span class="pos">${pct(b.fair_p)}</span>
+      <span>Edge</span><span class="${cls(b.ev)}">${sgn(b.ev, 2)}%</span>
+      <span>Kelly · stake</span><span>${pct(b.kelly, 2)} · ${money(stakeFor(b))}</span>
+      <span>Price age · on board</span><span>${b.updated_ts ? ago(b.updated_ts) : '—'} · ${ago(b.first_seen_ts)}</span></div></div>`;
+  return `<tr class="detail"><td colspan="9"><div class="cz">${relStrip(rel)}<div class="cz-grid"><div>${main}</div><div>${sharp}${math}${liq}</div></div></div></td></tr>`;
+}
+// an arb leg on an exchange: what its order book sells at this price or better (2026-11-28)
+function legLiq(l, stake) {
+  const L = l.liq;
+  if (!L) return '';
+  if (!L.ok) return '<span class="sub">size: n/a</span>';
+  if (L.empty) return '<span class="sub warn">no asks in the book</span>';
+  if (L.moved) return `<span class="sub warn">book now ${cents(L.best)}</span>`;
+  return `<span class="sub ${stake > (L.at_usd || 0) ? 'warn' : ''}" title="${qty(L.at_qty)} contracts at this price or better">${money2(L.at_usd || 0)} at this price</span>`;
+}
+function renderArbs() {
+  const rows = arbRows(), shown = rows.slice(0, LIMIT);
+  sortHeads('asort', S.asort, S.adir);
+  if (!rows.length) {
+    $('arbRows').innerHTML = `<tr><td colspan="7"><div class="empty">${(D.arbs || []).length ? 'No arbs match your filters. Try a lower minimum profit or more books.' : 'No arbitrage on the board right now. Arbs are rare and short-lived; this list refreshes on its own.'}</div></td></tr>`;
+    return moreBtn(0);
+  }
+  $('arbRows').innerHTML = shown.map(a => {
+    const open = OPEN.has(a.key), st = arbStakes(a);
+    const leg = (l, i) => `<td class="c-leg"><div class="leg">${logo(l.book, l.book_name)}<div style="min-width:0">
+        <div class="leg-odds"><span class="odds">${am(l.odds)}</span><span class="stake">${money(st.stakes[i])}</span></div>
+        <span class="sel">${esc(l.selection)}</span><span class="sub">${esc(l.book_name)}${l.stale ? ` · <span class="warn">price ${ago(l.updated_ts)} old</span>` : ''}</span>${legLiq(l, st.stakes[i])}</div></div></td>`;
+    const go = S.both ? `<button class="betbtn" data-both="${esc(a.key)}" data-stop="1" title="Open both books">Bet both ↗</button>`
+                      : betBtn(a.legs[0], 'Bet 1') + betBtn(a.legs[1], 'Bet 2');
+    return `<tr class="bet arb ${open ? 'open' : ''}" data-key="${esc(a.key)}">
+      <td class="c-ev"><span class="profit ${a.profit >= 0.02 ? 'hi' : ''}">+${pct(a.profit, 2)}</span></td>
+      <td class="c-event"><div class="ev-name">${esc(a.event)}</div><div class="sub">${esc(a.market)}</div><div class="sub"><span class="lg">${esc(lgName(a.league))}</span>${startText(a.start_ts, a.live)}</div></td>
+      ${leg(a.legs[0], 0)}${leg(a.legs[1], 1)}
+      <td class="c-pay r"><div class="stake pos">+${money2(st.profit)}</div><div class="sub">on ${money(st.total)}</div></td>
+      <td class="c-age r"><span class="mono">${ago(a.first_seen_ts)}</span></td>
+      <td class="c-act"><span class="acts">${go}<button class="btn sm" data-logarb="${esc(a.key)}">Log</button><span class="caret">›</span></span></td></tr>` + (open ? arbDetail(a) : '');
+  }).join('');
+  moreBtn(rows.length);
+}
+
+function arbDetail(a) {
+  const st = arbStakes(a);
+  const side = (l, i) => {
+    const best = Math.max(...Object.values(l.others).map(decimal));
+    const grid = Object.entries(l.others).sort((x, y) => decimal(y[1]) - decimal(x[1])).map(([bk, o]) =>
+      `<div class="bq ${decimal(o) === best ? 'best' : ''} ${bk === l.book ? 'me' : ''}"><span>${esc(nameOf(bk))}</span><b>${am(o)}</b></div>`).join('');
+    return `<div><h2>Bet ${i + 1} · ${esc(l.selection)} · every book</h2><div class="bookgrid">${grid}</div>
+      <div style="margin-top:10px">${betBtn(l, `Bet ${money(st.stakes[i])} at ${l.book_name}`)}</div></div>`;
+  };
+  return `<tr class="detail"><td colspan="7"><div class="detail-in">
+    ${side(a.legs[0], 0)}${side(a.legs[1], 1)}
+    <div><h2>Stakes</h2>
+      ${a.legs.map((l, i) => `<div class="kv"><span>${esc(l.book_name)} ${am(l.odds)} · ${esc(l.selection)}</span><span class="mono">${money(st.stakes[i])}</span></div>`).join('')}
+      ${a.legs.map((l, i) => `<div class="kv"><span>If ${esc(l.selection)} wins</span><span class="mono">${money2(st.back[i])} back</span></div>`).join('')}
+      <div class="kv"><span>Guaranteed profit</span><span class="mono pos">+${money2(st.profit)} (+${pct(a.profit, 2)})</span></div>
+      <div class="kv"><span>Prices add up to</span><span class="mono">${pct(a.implied, 2)}</span></div>
+      <p class="note">Check both prices are still there before betting, and place the side most likely to move first.
+        Exchanges (Kalshi, Polymarket, Novig, ProphetX…) take a commission that isn't counted here.</p></div>
+  </div></td></tr>`;
+}
+
+// --- logged bets -------------------------------------------------------------------
+function mineRows() {
+  if (!D) return [];
+  return D.logged.filter(b => !!b.demo === !!D.demo && (PAGE === 'arbs' ? !!b.arb_key : !b.arb_key));
+}
+function renderMine() {
+  const all = mineRows(), done = all.filter(b => b.result), clvs = all.map(b => b.clv).filter(x => x != null);
+  const profit = done.reduce((a, b) => a + (b.result === 'win' ? (b.stake || 0) * (decimal(b.odds) - 1) : b.result === 'loss' ? -(b.stake || 0) : 0), 0);
+  const expected = all.reduce((a, b) => a + (b.stake && b.ev != null ? b.stake * b.ev : 0), 0);
+  $('mineStats').innerHTML = [
+    [`${PAGE === 'arbs' ? 'Arb bets' : 'Bets'} logged`, all.length, `${all.length - done.length} open`],
+    ['Profit', (profit >= 0 ? '+' : '−') + money(Math.abs(profit)), `${done.filter(b => b.result === 'win').length}-${done.filter(b => b.result === 'loss').length} settled`, cls(profit)],
+    PAGE === 'arbs' ? ['Arbs', new Set(all.map(b => b.arb_key)).size, 'two bets each'] : ['Expected profit', (expected >= 0 ? '+' : '−') + money(Math.abs(expected)), 'stake × EV when logged'],
+    ['Avg CLV', clvs.length ? sgn(clvs.reduce((a, b) => a + b, 0) / clvs.length) + ' pts' : '—', `${clvs.length} with a closing line`],
+    ['Beat the close', clvs.length ? pct(clvs.filter(x => x > 0).length / clvs.length, 0) : '—', 'closing sharp price vs. your odds'],
+  ].map(stat).join('');
+  if (!all.length) {
+    $('mineTable').innerHTML = `<div class="empty">No ${PAGE === 'arbs' ? 'arbs' : 'bets'} logged${D.demo ? ' on demo data' : ''} yet. Press <b>Log</b> on a row after you place it.</div>`;
+    return;
+  }
+  $('mineTable').innerHTML = `<table class="bets-tbl"><thead><tr><th class="nosort">Logged</th><th class="nosort">Event</th><th class="nosort">Bet</th><th class="nosort">Book</th><th class="r nosort">Odds</th>
+    <th class="r nosort">Stake</th><th class="r nosort">EV</th><th class="r nosort">Closing fair</th><th class="r nosort">CLV</th><th class="nosort">Result</th><th class="nosort"></th></tr></thead><tbody>` +
+    all.map(b => `<tr>
+      <td data-l="Logged" class="mono">${new Date(b.logged_ts * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</td>
+      <td data-l="Event" class="wrap">${esc(b.event)} <span class="sub">${esc(b.league || '')}</span></td>
+      <td data-l="Bet" class="wrap"><b>${esc(b.selection)}</b> <span class="sub">${esc(b.market)}</span></td>
+      <td data-l="Book">${esc(nameOf(b.book))}</td>
+      <td data-l="Odds" class="r mono">${am(b.odds)}</td><td data-l="Stake" class="r mono">${money(b.stake)}</td>
+      <td data-l="EV" class="r mono ${cls(b.ev)}">${b.ev == null ? '—' : sgn(b.ev) + '%'}</td>
+      <td data-l="Closing fair" class="r mono">${b.close_fair_p == null ? '<span class="dim">until start</span>' : pct(b.close_fair_p)}</td>
+      <td data-l="CLV" class="r mono ${cls(b.clv)}">${b.clv == null ? '—' : sgn(b.clv) + ' pts'}</td>
+      <td data-l="Result"><span class="res">${['win', 'loss', 'push'].map(r => `<button class="${r} ${b.result === r ? 'on' : ''}" data-res="${r}" data-id="${b.id}">${r[0].toUpperCase()}</button>`).join('')}</span></td>
+      <td><button class="btn sm" data-del="${b.id}" title="Delete">✕</button></td></tr>`).join('') + '</tbody></table>';
+}
+
+// --- logging -------------------------------------------------------------------------
+function openLog(key) {
+  const b = adj((D.bets || []).find(x => x.key === key));
+  if (!b) return;
+  $('modal').innerHTML = `<h2>Log this bet</h2>
+    <div class="sub" style="margin-bottom:4px">${esc(b.event)} · ${esc(b.market)}</div>
+    <div style="font-weight:600;font-size:15px">${esc(b.selection)} <span class="muted">at ${esc(b.book_name)}</span></div>
+    <div class="grid2">
+      <div><label for="mOdds">Odds you got</label><input class="field" id="mOdds" type="number" step="1" value="${Math.round(b.odds)}"></div>
+      <div><label for="mStake">Stake ($)</label><input class="field" id="mStake" type="number" step="0.01" value="${stakeFor(b)}"></div>
+    </div>
+    <div class="kv"><span>EV at these odds</span><span class="mono" id="mEv"></span></div>
+    <div class="kv"><span>Fair price</span><span class="mono">${am(b.fair_odds)} · ${pct(b.fair_p)}</span></div>
+    <div class="help">The closing sharp price is recorded until the game starts, for your CLV.${D.demo ? ' <b>Demo data:</b> kept apart from real bets.' : ''}</div>
+    <div class="actions"><button class="btn" data-close="1">Cancel</button><button class="btn primary" id="mSave">Log bet</button></div>`;
+  const upd = () => { const o = +$('mOdds').value, e = o && Math.abs(o) >= 100 ? b.fair_p * effDec(b.book, o) - 1 : null; $('mEv').innerHTML = `<span class="${cls(e)}">${e == null ? '—' : sgn(e, 2) + '%'}</span>`; };
+  $('mOdds').oninput = upd; upd();
+  $('mSave').onclick = async () => {
+    const j = await (await fetch('/api/screener/bet', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({key: b.key, odds: $('mOdds').value, stake: $('mStake').value, demo: !!D.demo})})).json();
+    if (j.error) { toast(j.error); return; }
+    closeModal(); toast('Bet logged'); load();
+  };
+  $('modal').hidden = $('scrim').hidden = false;
+  $('mStake').focus();
+}
+function openLogArb(key) {
+  const a = (D.arbs || []).find(x => x.key === key);
+  if (!a) return;
+  const st = arbStakes(a);
+  $('modal').innerHTML = `<h2>Log this arb</h2>
+    <div class="sub" style="margin-bottom:10px">${esc(a.event)} · ${esc(a.market)}</div>
+    ${a.legs.map((l, i) => `<div style="font-weight:600;font-size:14px;margin-top:10px">${esc(l.selection)} <span class="muted">at ${esc(l.book_name)}</span></div>
+      <div class="grid2" style="margin:6px 0">
+        <div><label for="aOdds${i}">Odds you got</label><input class="field" id="aOdds${i}" type="number" step="1" value="${Math.round(l.odds)}"></div>
+        <div><label for="aStake${i}">Stake ($)</label><input class="field" id="aStake${i}" type="number" step="0.01" value="${st.stakes[i]}"></div>
+      </div>`).join('')}
+    <div class="kv"><span>Back if bet 1 wins / bet 2 wins</span><span class="mono" id="aBack"></span></div>
+    <div class="kv"><span>Guaranteed profit</span><span class="mono" id="aProfit"></span></div>
+    <div class="help">Both bets are saved together; mark each W/L when the game ends.${D.demo ? ' <b>Demo data:</b> kept apart from real bets.' : ''}</div>
+    <div class="actions"><button class="btn" data-close="1">Cancel</button><button class="btn primary" id="mSave">Log both bets</button></div>`;
+  const upd = () => {
+    const back = [0, 1].map(i => { const o = +$('aOdds' + i).value; return o && Math.abs(o) >= 100 ? (+$('aStake' + i).value || 0) * effDec(a.legs[i].book, o) : null; });
+    const total = (+$('aStake0').value || 0) + (+$('aStake1').value || 0);
+    $('aBack').textContent = back.map(x => x == null ? '—' : money2(x)).join(' / ');
+    const p = back.includes(null) ? null : Math.min(...back) - total;
+    $('aProfit').innerHTML = `<span class="${cls(p)}">${p == null ? '—' : (p >= 0 ? '+' : '−') + money2(Math.abs(p))}</span>`;
+  };
+  for (const id of ['aOdds0', 'aOdds1', 'aStake0', 'aStake1']) $(id).oninput = upd;
+  upd();
+  $('mSave').onclick = async () => {
+    const j = await (await fetch('/api/screener/arb', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({key: a.key, demo: !!D.demo, legs: [0, 1].map(i => ({odds: $('aOdds' + i).value, stake: $('aStake' + i).value}))})})).json();
+    if (j.error) { toast(j.error); return; }
+    closeModal(); toast('Both bets logged'); load();
+  };
+  $('modal').hidden = $('scrim').hidden = false;
+  $('aStake0').focus();
+}
+function closeModal() { $('modal').hidden = $('scrim').hidden = true; }
+
+// --- one click -------------------------------------------------------------------------
+function copyText(text, msg) {
+  if (!S.copy || !navigator.clipboard) return;
+  navigator.clipboard.writeText(text).then(() => toast(msg), () => {});
+}
+function openBoth(key) {
+  const a = (D.arbs || []).find(x => x.key === key);
+  if (!a) return;
+  const st = arbStakes(a), links = a.legs.map(betLink);
+  const opened = links.map(l => l ? window.open(l.url, '_blank') : null);
+  if (!links.every(l => l && l.kind === 'slip'))
+    copyText(a.legs.map((l, i) => `${l.selection} ${am(l.odds)} at ${l.book_name}: ${money(st.stakes[i])}`).join('\n'), 'Both bets copied (names, odds, stakes)');
+  if (links[1] && !opened[1]) toast('The browser blocked the second tab: allow pop-ups for this page, or open the row for a button per book.');
+}
+
+// --- alerts -------------------------------------------------------------------------
+function notifyNew() {
+  const keys = new Set([...(D.bets || []), ...(D.arbs || [])].map(b => b.key));
+  if (SEEN && !D.demo && 'Notification' in window && Notification.permission === 'granted') {
+    if (PAGE === 'ev')
+      for (const b of evRows().filter(b => !SEEN.has(b.key) && b.ev * 100 >= S.alert).slice(0, 5))
+        new Notification(`+${(b.ev * 100).toFixed(1)}% EV · ${b.book_name} ${am(b.odds)}`, {body: `${b.selection} — ${b.event} (${b.market})`, tag: b.key});
+    else if (PAGE === 'arbs')
+      for (const a of arbRows().filter(a => !SEEN.has(a.key) && a.profit * 100 >= S.alertArb).slice(0, 3))
+        new Notification(`Arb +${(a.profit * 100).toFixed(2)}% · ${a.legs.map(l => l.book_name).join(' + ')}`,
+          {body: `${a.legs.map(l => `${l.selection} ${am(l.odds)}`).join(' / ')} — ${a.event}`, tag: a.key});
+  }
+  SEEN = keys;
+}
+function renderNotify() {
+  const p = 'Notification' in window ? Notification.permission : 'unsupported';
+  $('notifyState').textContent = {granted: 'On', denied: 'Blocked in browser settings', default: 'Off', unsupported: 'Not supported here'}[p];
+  $('notifyBtn').hidden = p !== 'default';
+}
+
+// --- side bar ----------------------------------------------------------------------
+const SEGS = {sPkFair: 'pkFair', sRegion: 'region', fWindow: 'window', fSharp: 'sharp', sStale: 'stale', sKelly: 'kelly', sRound: 'round', sArbMode: 'arbMode', sDensity: 'density', sLimit: 'limit'};
+const NUMS = [['fMinEv', 'minEv', 0], ['fMaxEv', 'maxEv', ''], ['fMinArb', 'minArb', 0], ['fMaxArb', 'maxArb', ''], ['fMinOdds', 'minOdds', ''],
+              ['fMaxOdds', 'maxOdds', ''], ['sBank', 'bank', 0], ['sMax', 'max', 0], ['sArb', 'arbStake', 0], ['sAlert', 'alert', 0], ['sAlertArb', 'alertArb', 0],
+              ['fPkEdge', 'pkEdge', ''], ['sUdN', 'udN', 2], ['sUdM', 'udM', 3.5], ['sPpBe', 'ppBe', 54.2], ['sSlBe', 'slBe', 54.2], ['sOtBe', 'otBe', 54.2]];
+const FLAGS = {fCheck: 'hideCheck', fPkGroup: 'pkGroup', fPkEst: 'pkEst', fPkWarn: 'pkWarn', fStale: 'hideStale', fLive: 'hideLive', fBest: 'best', fNoEx: 'noEx', fSameBook: 'diffBook', sCopy: 'copy', sBoth: 'both', sDemo: 'demo'};
+function syncSide() {
+  for (const [id, key] of Object.entries(SEGS))
+    for (const b of $(id).children) b.classList.toggle('on', String(b.dataset.v) === String(S[key]));
+  for (const [id, key] of NUMS) if (document.activeElement !== $(id)) $(id).value = S[key];
+  for (const [id, key] of Object.entries(FLAGS)) $(id).checked = !!S[key];
+  $('vEv').textContent = `${S.minEv || 0}%${S.maxEv !== '' ? ' – ' + S.maxEv + '%' : ' +'}`;
+  $('vArb').textContent = `${S.minArb || 0}%${S.maxArb !== '' ? ' – ' + S.maxArb + '%' : ' +'}`;
+  $('vPk').textContent = S.pkEdge === '' ? 'any' : `${S.pkEdge}%`;
+  $('vUdBe').textContent = `needs ${pct(beOf('underdog'))} a pick`;
+  document.documentElement.dataset.density = S.density;
+  renderNotify();
+  if (!D) return;
+  const counts = {};
+  for (const x of PAGE === 'arbs' ? (D.arbs || []).flatMap(a => a.books) : (D.bets || []).map(b => b.book)) counts[x] = (counts[x] || 0) + 1;
+  const all = [...new Set([...Object.keys(counts), ...(S.books || [])])].filter(inRegion)
+    .sort((a, b) => (counts[b] || 0) - (counts[a] || 0) || nameOf(a).localeCompare(nameOf(b)));
+  $('booksBox').innerHTML = all.map(b => `<label class="chk"><input type="checkbox" data-bk="${esc(b)}" ${!S.books || S.books.includes(b) ? 'checked' : ''}>${logo(b, nameOf(b))}${esc(nameOf(b))}<span class="n">${counts[b] || ''}</span></label>`).join('');
+  const pc = {};
+  for (const r of D.pickem || []) pc[r.book] = (pc[r.book] || 0) + 1;
+  $('appsBox').innerHTML = Object.keys(pc).sort((a, b) => pc[b] - pc[a]).map(b => `<label class="chk"><input type="checkbox" data-app="${esc(b)}" ${appOk(b) ? 'checked' : ''}>${logo(b, nameOf(b))}${esc(nameOf(b))}<span class="n">${pc[b]}</span></label>`).join('')
+    || '<div class="help">No pick\'em lines yet.</div>';
+  const w = D.sharp_weights || {};
+  $('sharpBoxPk').innerHTML = '<div class="help" style="margin-bottom:4px">Sharp books used:</div>' + (D.sharp_books || []).map(b => `<label class="chk"><input type="checkbox" data-sharp="${esc(b)}" ${S.sharpOff.includes(b) ? '' : 'checked'}>
+    ${logo(b, nameOf(b))}${esc(nameOf(b))}<span class="n">weight ${w[b] || 1}</span></label>`).join('');
+  $('sharpBox').innerHTML = (D.sharp_books || []).map(b => `<label class="chk"><input type="checkbox" data-sharp="${esc(b)}" ${S.sharpOff.includes(b) ? '' : 'checked'}>
+    ${logo(b, nameOf(b))}${esc(nameOf(b))}<span class="n">weight ${w[b] || 1}</span></label>`).join('') +
+    '<div class="help">Pinnacle and Bookmaker count double (they measured about twice as accurate on moneylines). The board lists bets that are +EV against all of them; unticking books changes or removes those.</div>';
+  $('pushInfo').innerHTML = D.push.discord
+    ? `On: +EV bets at ≥ ${(D.push.min_ev * 100).toFixed(1)}% EV and arbs at ≥ ${(D.push.min_arb * 100).toFixed(1)}% profit are posted to your channel.`
+    : 'Off. To post new bets and arbs to a Discord channel (e.g. for a group), add <code>SCREENER_DISCORD_WEBHOOK=…</code> to .env.';
+}
+function set(key, v) { S[key] = v; save(); syncSide(); render(); }
+function setView(v) {
+  VIEW = v === 'mine' ? 'mine' : 'board';
+  for (const b of document.querySelectorAll('.view')) b.classList.toggle('on', b.dataset.view === VIEW);
+  $('view-board').hidden = VIEW === 'mine'; $('view-mine').hidden = VIEW !== 'mine';
+  history.replaceState(null, '', location.pathname + (VIEW === 'mine' ? '#mine' : ''));
+  render();
+}
+
+// --- events -----------------------------------------------------------------------------
+document.addEventListener('click', e => {
+  const t = e.target;
+  const bet = t.closest('a[data-bet]');
+  if (bet) { if (bet.dataset.kind !== 'slip') copyText(bet.dataset.bet, `Copied "${bet.dataset.bet}": paste it into the book's search`); return; }
+  if (t.closest('[data-both]')) { openBoth(t.closest('[data-both]').dataset.both); return; }
+  if (t.closest('[data-log]')) { openLog(t.closest('[data-log]').dataset.log); return; }
+  if (t.closest('[data-logarb]')) { openLogArb(t.closest('[data-logarb]').dataset.logarb); return; }
+  const sl = t.closest('[data-slip]');
+  if (sl) { const k = sl.dataset.slip; S.slip = S.slip.includes(k) ? S.slip.filter(x => x !== k) : [...S.slip, k]; save(); render(); return; }
+  const pt = t.closest('#pkTabs button'); if (pt) { S.pkTab = pt.dataset.v; save(); renderList(); return; }
+  const ps = t.closest('#pkSortSeg button'); if (ps) { S.psort = ps.dataset.v; S.pdir = ps.dataset.v === 'start' ? 1 : -1; save(); renderList(); return; }
+  const ba = t.closest('[data-bapp]'); if (ba) { S.bApp = ba.dataset.bapp; save(); renderSlip(); return; }
+  const bn = t.closest('[data-bn]'); if (bn) { S.bN = +bn.dataset.bn; save(); renderSlip(); return; }
+  const ue = t.closest('[data-useentry]');
+  if (ue) { const e = SUGG[+ue.dataset.useentry]; if (e) { S.slip = e.legs.map(x => x.pkey); S.slipAuto = true; save(); render(); toast('Entry added to your slip'); } return; }
+  const ce = t.closest('[data-copyentry]');
+  if (ce) { const e = SUGG[+ce.dataset.copyentry]; if (e) copyText(e.legs.map(x => x.selection).join('\n'), 'Picks copied'); return; }
+  const usl = t.closest('[data-unslip]');
+  if (usl) { S.slip = S.slip.filter(x => x !== usl.dataset.unslip); save(); render(); return; }
+  const pp = t.closest('[data-pkpart]');
+  if (pp) { set('pkPart', pp.dataset.pkpart); return; }
+  const pth = t.closest('th[data-psort]');
+  if (pth) { if (S.psort === pth.dataset.psort) S.pdir = -S.pdir; else { S.psort = pth.dataset.psort; S.pdir = ['pick', 'app', 'start', 'be'].includes(S.psort) ? 1 : -1; } save(); renderPickem(); return; }
+  if (t.closest('[data-close]') || t.id === 'scrim') { closeModal(); return; }
+  if (t.closest('[data-stop]')) return;
+  if (t.id === 'moreBtn') { LIMIT += S.limit; renderList(); return; }
+  const row = t.closest('tr.bet');
+  if (row) { const k = row.dataset.key; OPEN.has(k) ? OPEN.delete(k) : OPEN.add(k); renderList(); return; }
+  const chip = t.closest('[data-league]');
+  if (chip) { const l = chip.dataset.league; set('leagues', !l ? [] : S.leagues.includes(l) ? S.leagues.filter(x => x !== l) : [...S.leagues, l]); return; }
+  const mk = t.closest('[data-market]');
+  if (mk) { set('market', mk.dataset.market); return; }
+  const th = t.closest('th[data-sort]');
+  if (th) { if (S.sort === th.dataset.sort) S.dir = -S.dir; else { S.sort = th.dataset.sort; S.dir = ['market', 'selection', 'start'].includes(S.sort) ? 1 : -1; } save(); renderTable(); return; }
+  const ath = t.closest('th[data-asort]');
+  if (ath) { if (S.asort === ath.dataset.asort) S.adir = -S.adir; else { S.asort = ath.dataset.asort; S.adir = ['market', 'start'].includes(S.asort) ? 1 : -1; } save(); renderArbs(); return; }
+  const seg = t.closest('.seg button');
+  if (seg) {
+    const key = SEGS[seg.parentElement.id], v = isNaN(+seg.dataset.v) ? seg.dataset.v : +seg.dataset.v;
+    if (key === 'limit') LIMIT = v;
+    set(key, v); return;
+  }
+  const view = t.closest('.view');
+  if (view) { setView(view.dataset.view); return; }
+  const res = t.closest('[data-res]');
+  if (res) { const cur = D.logged.find(b => b.id === +res.dataset.id); post('/api/screener/bet/result', {id: +res.dataset.id, result: cur && cur.result === res.dataset.res ? null : res.dataset.res}); return; }
+  const del = t.closest('[data-del]');
+  if (del && confirm('Delete this logged bet?')) { post('/api/screener/bet/delete', {id: +del.dataset.del}); return; }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.bk !== undefined) {
+    const boxes = [...document.querySelectorAll('[data-bk]')], on = boxes.filter(x => x.checked).map(x => x.dataset.bk);
+    set('books', on.length === boxes.length ? null : on); return;
+  }
+  if (t.dataset.app !== undefined) {
+    const boxes = [...document.querySelectorAll('[data-app]')], on = boxes.filter(x => x.checked).map(x => x.dataset.app);
+    set('pkApps', on.length === boxes.length ? null : on); return;
+  }
+  if (t.dataset.sharp !== undefined) { const bk = t.dataset.sharp; set('sharpOff', t.checked ? S.sharpOff.filter(x => x !== bk) : [...new Set([...S.sharpOff, bk])]); return; }
+  if (FLAGS[t.id]) { set(FLAGS[t.id], t.checked); if (t.id === 'sDemo') load(); }
+});
+for (const [id, key, empty] of NUMS) $(id).addEventListener('input', () => set(key, $(id).value === '' ? empty : +$(id).value));
+$('bkAll').onclick = () => set('books', null);
+$('bkNone').onclick = () => set('books', []);
+$('q').addEventListener('input', () => render());
+$('resetBtn').onclick = () => { const keep = Object.fromEntries(KEEP.map(k => [k, S[k]])); S = {...DEF, ...keep}; LIMIT = S.limit; $('q').value = ''; save(); syncSide(); render(); toast('Filters back to the defaults'); };
+$('adjToggle').onclick = () => { const open = $('side').classList.toggle('adj-open'); $('adjToggle').textContent = open ? 'Adjust ▴' : 'Adjust ▾'; };
+$('notifyBtn').onclick = async () => { await Notification.requestPermission(); renderNotify(); };
+async function post(url, body) {
+  const j = await (await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
+  if (j.error) toast(j.error); load();
+}
+// Theme + accent are the Bet Tracker's own options, so the pages always match.
+function trackerOpts() { try { return JSON.parse(localStorage.getItem('betTrackerOptions') || '{}'); } catch (e) { return {}; } }
+function applyTheme() {
+  const o = trackerOpts(), root = document.documentElement;
+  if (!o.theme || o.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = o.theme;
+  if (!o.accent || o.accent === 'default') delete root.dataset.accent; else root.dataset.accent = o.accent;
+}
+$('themeBtn').onclick = () => {
+  const o = trackerOpts(), dark = document.documentElement.dataset.theme === 'dark' ||
+    (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  o.theme = dark ? 'light' : 'dark';
+  try { localStorage.setItem('betTrackerOptions', JSON.stringify(o)); } catch (e) { /* not saved */ }
+  applyTheme();
+};
+window.addEventListener('storage', e => { if (e.key === 'betTrackerOptions') applyTheme(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeModal();
+  if (e.key === '/' && !['INPUT', 'SELECT'].includes(document.activeElement.tagName)) { e.preventDefault(); $('q').focus(); }
+});
+
+// --- start -------------------------------------------------------------------------------
+const P = PAGES[PAGE];
+document.title = P.doc; $('h1').innerHTML = P.h1; $('tagline').textContent = P.tag;
+$('vBoard').textContent = P.board; $('vBoardTd').textContent = P.boardTd;
+for (const a of document.querySelectorAll('.pages a[data-page]')) a.classList.toggle('on', a.dataset.page === PAGE);
+for (const el of document.querySelectorAll('[data-only]')) el.hidden = !el.dataset.only.split(' ').includes(PAGE);
+applyTheme();
+syncSide();
+setView(VIEW);
+load();
+setInterval(load, PAGE === 'pickem' ? 10000 : 15000);   // server re-scans every ~60s; Underdog's board every ~10s
+setInterval(() => { if (D && VIEW !== 'mine') renderList(); }, 30000);   // countdowns
+</script>
+</body>
+</html>

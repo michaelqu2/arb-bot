@@ -21,9 +21,23 @@ just now gated by two independent switches instead of one.
 """
 
 import logging
+import time
 
-from . import config, db, ev_bet_analysis, ev_liveness, ev_scanner, executor
+from . import config, db, ev_bet_analysis, ev_bridge, ev_liveness, ev_scanner, executor
 from .ev_registry import VENUE_INGEST
+
+# ev_live calls the executor on every price tick; the same "flagged" refusal once a minute per
+# bet is enough (2026-11-30: 728 MB of log in 8 hours).
+_said: dict = {}
+
+
+def _say_again(k, every_s: float = 60.0) -> bool:
+    now = time.monotonic()
+    if now - _said.get(k, -1e9) < every_s:
+        return False
+    _said[k] = now
+    return True
+
 
 log = logging.getLogger("arb_bot.ev_executor")
 
@@ -140,8 +154,9 @@ def execute_ev_opportunity(matched, opportunity: dict, risk_manager,
             opportunity["net_edge"], opportunity["fair_prob"])
 
     if matched.flags:
-        log.warning("Not executing %s %s (%s) - match is flagged: %s",
-                    key, outcome, matched.venue, " | ".join(matched.flags))
+        if _say_again((key, outcome, matched.venue)):
+            log.warning("Not executing %s %s (%s) - match is flagged: %s",
+                        key, outcome, matched.venue, " | ".join(matched.flags))
         return None
 
     # Added 2026-09-20 (Michael: "some of them are too high odds (+2000).
@@ -313,7 +328,7 @@ def execute_ev_opportunity(matched, opportunity: dict, risk_manager,
     # instead - only meaningful for kalshi, where reconstruction can
     # create this; Polymarket US opportunities are never reconstructed.
     if matched.venue == "kalshi":
-        contract_side = getattr(fresh_side, "kalshi_side", "yes")
+        contract_side = ev_bridge.kalshi_contract_side(fresh_record, outcome, fresh_side)
         contract_key = f"kalshi_contract|{fresh_side.ref}|{contract_side}"
         if risk_manager.has_executed(contract_key):
             log.info(
@@ -384,7 +399,7 @@ def execute_ev_opportunity(matched, opportunity: dict, risk_manager,
     risk_manager.mark_executed(dedup_key)
     if matched.venue == "kalshi":
         risk_manager.mark_executed(
-            f"kalshi_contract|{fresh_side.ref}|{getattr(fresh_side, 'kalshi_side', 'yes')}")
+            f"kalshi_contract|{fresh_side.ref}|{ev_bridge.kalshi_contract_side(fresh_record, outcome, fresh_side)}")
 
     # --- Step 2: send the ONE leg (no second leg to hedge with) ---
     log.info("Sending +EV order for %s %s (%s) @ %.4f, size $%.2f "
@@ -401,7 +416,7 @@ def execute_ev_opportunity(matched, opportunity: dict, risk_manager,
         # fallback covers every other Side type in this codebase that
         # doesn't carry the field at all (moneyline/total sides, where
         # "yes" is always correct anyway).
-        side_sent = getattr(fresh_side, "kalshi_side", "yes")
+        side_sent = ev_bridge.kalshi_contract_side(fresh_record, outcome, fresh_side)
     else:
         side_sent = _polymarket_side_for_outcome(matched, outcome)
 
@@ -458,6 +473,9 @@ def execute_ev_opportunity(matched, opportunity: dict, risk_manager,
         fill_id = db.log_ev_fill(matched, logged_opportunity, side_sent, config.EV_DRY_RUN,
                                  fill_price, trade_size_dollars, source=source,
                                  elapsed_pct_at_decision=elapsed_pct)
+        # ev_bridge (imported at the top): the tracker's simulation follows the bot's own bets (2026-11-28)
+        ev_bridge.log_placed(fill_id, matched, outcome, fill_price, logged_opportunity.get("fair_prob"),
+                             logged_opportunity.get("net_edge"), trade_size_dollars, config.EV_DRY_RUN, source)
     except Exception as e:  # noqa: BLE001 - losing the log row must not lose the fill
         log.error("Could not record ev_fill for %s %s (%s) - THE LOG LINE "
                   "ABOVE/BELOW IS THE ONLY RECORD, don't miss it: %s",

@@ -424,9 +424,97 @@
   .swatches button.on { border-color: var(--text); }
   .opts label { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; cursor: pointer; }
   .opts .seg { flex-wrap: wrap; }
+
+  /* Dashboards menu (2026-11-26, Michael: "make it a seperate dashboard on
+     the side (multiple dashboard, like ev bots and stuff)"): on wide screens
+     the tabs become a sticky left sidebar; on phones they stay a top row. */
+  /* Top bar = which page (Bet Tracker / +EV Screener / Arb Screener); the
+     side bar = this page's own dashboards (Michael, 2026-11-26: "more
+     seperated and utilize both the side and the top dashboard options"). */
+  .topnav { display: flex; align-items: center; gap: 16px; padding: 0 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 22px; flex-wrap: wrap; }
+  .topnav .brand { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 15px; letter-spacing: -0.02em; text-transform: uppercase; text-decoration: none; color: var(--text); }
+  .topnav .brand i { color: var(--accent); font-style: normal; }
+  .topnav .pages { display: flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .topnav .pages a { text-decoration: none; color: var(--muted); padding: 7px 15px; border-radius: 999px; font-weight: 500; font-size: 13px; white-space: nowrap; }
+  .topnav .pages a:hover { color: var(--text); }
+  .topnav .pages a.on { color: var(--bg); background: var(--text); }
+  body.ud-share .topnav { display: none !important; }
+  .nav-title, .nav-h { display: none; }
+  .tab .td { display: none; }
+  a.tab { text-decoration: none; display: inline-block; }
+  /* phones: one scrolling row instead of wrapping */
+  .navrow .tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .navrow .tabs::-webkit-scrollbar { display: none; }
+  .navrow .tab { white-space: nowrap; flex: none; }
+  @media (min-width: 1100px) {
+    body { display: grid; grid-template-columns: 210px minmax(0, 1fr); column-gap: 36px; align-items: start; }
+    body > .topbar, body > .topnav { grid-column: 1 / -1; }
+    body > .navrow { grid-column: 1; grid-row: 3 / span 20; position: sticky; top: 20px;
+      flex-direction: column; align-items: stretch; margin: 0; }
+    body > div[id^="tab-"] { grid-column: 2; grid-row: 3; }
+    .nav-title { display: block; font-family: var(--mono); font-size: 10.5px; color: var(--muted);
+      letter-spacing: .1em; text-transform: uppercase; margin: 0 0 8px 4px; }
+    .navrow .tabs { flex-direction: column; border-radius: 14px; width: 100%; padding: 6px; gap: 3px; }
+    .navrow .tabs { overflow: visible; }
+    .navrow .tab { text-align: left; border-radius: 10px; padding: 9px 12px; white-space: normal; }
+    .nav-h { display: block; font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+      color: var(--muted); padding: 10px 12px 3px; }
+    .nav-h:first-child { padding-top: 4px; }
+    .navrow .tab .td { display: block; font-size: 11px; opacity: .7; font-weight: 400; margin-top: 1px; }
+    .navrow #syncInfo { margin: 10px 4px 0; }
+  }
+
+  /* +EV line movement after each bet (bot/ev_line_tracker.py) */
+  #linesPanel table.lines-detail { width: 100%; margin: 4px 0 10px; font-size: 12.5px; }
+  #linesPanel table.lines-detail tr, #linesPanel table.lines-detail td, #linesPanel table.lines-detail th { background: transparent !important; }
+  #linesPanel tr.lines-row:hover td { background: var(--panel-2); }
+
+  /* Underdog dashboard - a public proof record (2026-11-26, Michael: "start
+     showing proofs of the profit ... for my course"). */
+  .ud-legs { margin: 6px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+  .ud-legs li { display: flex; gap: 10px; justify-content: space-between; padding: 5px 0; border-top: 1px dashed var(--border); }
+  .ud-legs li:first-child { border-top: 0; }
+  .ud-entry { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; background: var(--panel); }
+  .ud-entry-head { display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; font-size: 13px; }
+  .ud-entry-foot { display: flex; gap: 6px 14px; flex-wrap: wrap; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border);
+    font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .state { font-family: var(--mono); font-size: 10.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+  .state.close_captured, .state.capturing { color: var(--green); border-color: var(--green); }
+  .state.missed, .state.waiting_first_snapshot { color: var(--red); border-color: var(--red); }
+  .state.scheduled { color: var(--muted); }
+  .ud-health { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 12.5px; margin-bottom: 14px; }
+  .ud-health b { font-weight: 600; }
+  .ud-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 22px; padding: 10px 0;
+    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .ud-toolbar .sp { flex: 1; }
+  .ud-toolbar a.ghost { text-decoration: none; display: inline-block; border: 1px solid var(--border); color: var(--text);
+    padding: 7px 13px; border-radius: 999px; font: 500 13px var(--sans); }
+  .ud-toolbar a.ghost:hover { background: var(--panel-2); }
+  .ud-toolbar input { width: 64px; background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    padding: 6px 8px; border-radius: 999px; font: 13px var(--sans); }
+  .ud-toolbar label { color: var(--muted); font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+    display: flex; gap: 6px; align-items: center; }
+  .proof-ok { color: var(--green); } .proof-bad { color: var(--red); }
+  .hash { font-family: var(--mono); font-size: 11px; word-break: break-all; }
+  .ud-kicker { font-family: var(--serif); font-style: italic; font-size: 20px; color: var(--muted); margin: -4px 0 10px; }
+  .badge { font-family: var(--mono); font-size: 10px; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  /* Share view: the public record only - no buttons, no private diagnostics. */
+  body.ud-share .navrow, body.ud-share .top-actions, body.ud-share .ud-private, body.ud-share .ud-toolbar { display: none !important; }
+  .ud-exit { display: none; }
+  body.ud-share .ud-exit { display: block; text-align: center; margin-top: 8px; }
+  body.ud-share .ud-exit a { color: var(--muted-2); font-size: 11px; }
+  @media (min-width: 1100px) { body.ud-share { display: block; } }
 </style>
 </head>
 <body>
+
+<header class="topnav">
+  <a class="brand" href="/">Bet<i>/</i>Tracker</a>
+  <nav class="pages" aria-label="Pages">
+    <a href="/" class="on">Bet Tracker</a><a href="/screener">+EV Screener</a><a href="/arbs">Arb Screener</a><a href="/pickem">Pick'em</a><a href="/game">Game</a>
+    <a href="/predicts">FanDuel Predicts</a><a href="/sim">Simulation</a>
+  </nav>
+</header>
 
 <div class="topbar">
   <div>
@@ -459,10 +547,14 @@
 </div>
 
 <div class="navrow">
+  <div class="nav-title">Dashboards</div>
   <div class="tabs">
-    <button class="tab active" data-tab="all" onclick="showTab('all')"><span class="tn">01</span>All bets</button>
-    <button class="tab" data-tab="arb" onclick="showTab('arb')"><span class="tn">02</span>Arb bot</button>
-    <button class="tab" data-tab="ev" onclick="showTab('ev')"><span class="tn">03</span>+EV bot</button>
+    <div class="nav-h">Your bets</div>
+    <button class="tab active" data-tab="all" onclick="showTab('all')"><span class="tn">01</span>All bets<span class="td">Every account together</span></button>
+    <button class="tab" data-tab="ud" onclick="showTab('ud')"><span class="tn">02</span>Underdog<span class="td">CLV proof record</span></button>
+    <div class="nav-h">Bots</div>
+    <button class="tab" data-tab="arb" onclick="showTab('arb')"><span class="tn">03</span>Arb bot<span class="td">Kalshi ↔ Polymarket</span></button>
+    <button class="tab" data-tab="ev" onclick="showTab('ev')"><span class="tn">04</span>+EV bot<span class="td">Sharp-book bets</span></button>
   </div>
   <span class="sub" id="syncInfo" style="font-family:var(--mono);font-size:11px"></span>
 </div>
@@ -644,6 +736,18 @@
   <div class="hero-grid" id="heroStats"></div>
 </div>
 
+<!-- Line movement after each bet (2026-11-26, Michael: "track the clv line
+     (how lines move right after i bet) very carefully") - from
+     bot/ev_line_tracker.py's marks, via /api/ev/lines. -->
+<div class="panel section" id="linesPanel">
+  <h2>Line movement after each bet</h2>
+  <div class="sub" style="margin:-4px 0 12px">Every bet is re-priced on a schedule from the fill until kickoff (5s, 15s, 30s, 1m, 2m, 5m, 10m, 15m, 30m, 1h, 2h, 4h, then every 30 min, every 10 min in the last 2h, every 2 min in the last 15 min).
+    In chance points, <b>+ = the line moved our way</b>. Buying at the ask means the exchange mid starts half a spread below what we paid, so a small minus right after the bet is the spread, not a move. <b>Exchange</b> = the venue's mid now vs what we paid. <b>Sharp</b> = the sharp books' fair price now vs when we bet. <b>CLV</b> = sharp fair now vs what we paid (the edge still there). Click a bet for every mark.</div>
+  <div style="overflow-x:auto"><table class="lines-sum" id="linesSummary"></table></div>
+  <h3 style="margin:18px 0 8px;font-size:13px">Each bet <span class="sub" id="linesCount"></span></h3>
+  <div style="overflow-x:auto"><table id="linesBets"></table></div>
+</div>
+
 <div class="section two-col">
   <div class="panel">
     <h2>Bankroll — realized vs. expected vs. CLV-implied</h2>
@@ -727,6 +831,75 @@
     <tr><th>Match</th><th>Outcome</th><th>Fam</th><th>Src</th><th>Size</th><th>Ask</th><th>Fair</th><th>Odds</th><th>Edge</th><th>Result</th><th>PnL</th><th>CLV / Drift</th></tr>
   </thead><tbody></tbody></table></div>
 </div>
+</div>
+
+<div id="tab-ud" hidden>
+  <div id="udErrors"></div>
+  <div class="ud-toolbar">
+    <button class="ghost" id="udShareBtn" onclick="udToggleShare()">Share view</button>
+    <a class="ghost" href="/api/underdog/entries.csv">Download every entry (CSV)</a>
+    <a class="ghost" href="/api/underdog/proof.json">Download proof log</a>
+    <button class="ghost" onclick="udCopyHash()" id="udCopyBtn">Copy latest proof hash</button>
+    <span class="sp"></span>
+    <label>Show <select id="udUnitMode" onchange="udSetUnits()"><option value="usd">Dollars</option><option value="units">Units</option></select></label>
+    <label>1 unit = $<input id="udUnitSize" type="number" min="1" step="1" onchange="udSetUnits()"></label>
+  </div>
+
+  <section class="sec">
+    <div class="sec-head"><span class="sec-no">(01)</span><span class="sec-title">Underdog record</span><span class="sec-desc" id="udSince"></span></div>
+    <div class="ov">
+      <div><div class="ov-label">Profit since tracking started</div><div class="ov-big" id="udBig">—</div><div class="ov-line" id="udLine"></div></div>
+      <div class="venues" id="udProof"></div>
+    </div>
+    <div class="hero-grid" id="udHero"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head"><span class="sec-no">(02)</span><span class="sec-title">Closing line value</span><span class="sec-desc">Did the line move toward the pick before the game started? The best sign of real skill — it needs no luck and shows up long before profit does.</span></div>
+    <div class="verdict-grid" id="udVerdict" style="margin-bottom:16px"></div>
+    <div class="table-wrap" id="udSources"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head"><span class="sec-no">(03)</span><span class="sec-title">Profit over time</span><span class="sec-desc">Actual profit vs. what the entries were worth at their kickoff lines. The gap between them is luck.</span></div>
+    <div class="panel"><div id="udChart"></div>
+      <div class="sub"><span style="color:var(--accent)">━ actual profit</span> &nbsp; <span style="color:var(--gold)">┅ expected at kickoff lines</span></div>
+      <div class="sub" id="udLuck" style="margin-top:6px"></div></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head"><span class="sec-no">(04)</span><span class="sec-title">Day by day</span><span class="sec-desc">Every day with a settled entry, by the day it settled.</span></div>
+    <div class="table-wrap" id="udDaily"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head"><span class="sec-no">(05)</span><span class="sec-title">Where the edge comes from</span><span class="sec-desc">Legs grouped, judged against their kickoff lines.</span></div>
+    <div class="flex-gap">
+      <div style="flex:1;min-width:260px"><h2>By sport</h2><div class="table-wrap" id="udBySport"></div></div>
+      <div style="flex:1.3;min-width:300px"><h2>By stat</h2><div class="table-wrap" id="udByStat"></div></div>
+    </div>
+    <div class="flex-gap" style="margin-top:18px">
+      <div style="flex:1;min-width:260px"><h2>Higher vs. lower</h2><div class="table-wrap" id="udBySide"></div></div>
+      <div style="flex:1.3;min-width:300px"><h2>By payout</h2><div class="table-wrap" id="udByMult"></div></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head"><span class="sec-no">(06)</span><span class="sec-title">Every entry</span><span class="sec-desc">Newest first, none removed. Each one shows when it was logged and its place in the proof log.</span></div>
+    <div id="udEntries"></div>
+  </section>
+
+  <section class="sec ud-private">
+    <div class="sec-head"><span class="sec-no">(07)</span><span class="sec-title">Recorder — private</span><span class="sec-desc">Hidden in share view. Every open leg, and whether its kickoff line is being recorded.</span></div>
+    <div class="ud-health" id="udHealth"></div>
+    <div class="table-wrap" id="udCapture"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head"><span class="sec-no">(08)</span><span class="sec-title">How this record works</span></div>
+    <div class="panel" style="font-size:13.5px;line-height:1.6;max-width:880px" id="udMethod"></div>
+  </section>
+  <div class="ud-exit"><a href="#underdog" onclick="udToggleShare(false); return false;">exit share view (Esc)</a></div>
 </div>
 
 <div id="modal" class="modal" hidden>
@@ -1094,10 +1267,92 @@ async function refresh() {
     renderBreakdown(data.breakdown);
     renderDynamic(data.dynamic_params);
     renderRecent(data.recent_fills);
+    refreshLines();
   } catch (e) {
     document.getElementById('lastUpdated').textContent = 'Error loading data: ' + e.message;
   }
 }
+
+// --- Line movement after each bet (bot/ev_line_tracker.py) -----------------
+const LINES_OPEN = new Set();
+const lpts = x => x === null || x === undefined ? '—' : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(1);
+const lcls = x => x === null || x === undefined ? 'muted' : x > 0.0005 ? 'pos' : x < -0.0005 ? 'neg' : 'muted';
+let LINES = null;
+async function refreshLines() {
+  try {
+    const d = await (await fetch('/api/ev/lines')).json();
+    if (d.error) throw new Error(d.error);
+    LINES = d;
+    renderLines(d);
+  } catch (e) {
+    document.getElementById('linesSummary').innerHTML = `<tr><td class="empty">Couldn't load line tracking: ${esc(e.message)}</td></tr>`;
+  }
+}
+function sparkline(b) {
+  const ms = b.marks.filter(m => m.venue_mid !== null || m.fair_prob !== null);
+  if (ms.length < 2) return '<span class="muted">—</span>';
+  const vals = [b.paid, ...ms.flatMap(m => [m.venue_mid, m.fair_prob])].filter(v => v !== null);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = Math.max(hi - lo, 0.01);
+  const t0 = ms[0].after_s, t1 = ms[ms.length - 1].after_s, W = 150, H = 34;
+  // time on a log scale: the first minutes after the bet matter most
+  const x = t => 2 + (W - 4) * (Math.log1p(t) - Math.log1p(t0)) / Math.max(Math.log1p(t1) - Math.log1p(t0), 1e-9);
+  const y = v => H - 3 - (H - 6) * (v - lo) / span;
+  const path = k => ms.filter(m => m[k] !== null).map((m, i) => `${i ? 'L' : 'M'}${x(m.after_s).toFixed(1)},${y(m[k]).toFixed(1)}`).join('');
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Exchange and sharp price after the bet">
+    <line x1="0" x2="${W}" y1="${y(b.paid)}" y2="${y(b.paid)}" stroke="var(--muted)" stroke-dasharray="2 3" stroke-width="1"/>
+    <path d="${path('venue_mid')}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>
+    <path d="${path('fair_prob')}" fill="none" stroke="var(--green)" stroke-width="1.6"/></svg>`;
+}
+function fmtSecs(s) { return s < 60 ? Math.round(s) + 's' : s < 3600 ? Math.round(s / 60) + 'm' : (s / 3600).toFixed(1) + 'h'; }
+function renderLines(d) {
+  const S = d.summary;
+  const cell = a => a && a.n
+    ? `<td class="${lcls(a.mean)}">${lpts(a.mean)}</td><td class="muted">${Math.round(a.our_way * 100)}% / ${Math.round(a.against * 100)}%</td>`
+    : '<td class="muted">—</td><td class="muted">—</td>';
+  document.getElementById('linesSummary').innerHTML =
+    '<thead><tr><th>After</th><th>Bets</th><th>Exchange</th><th>our way / against</th><th>Sharp</th><th>our way / against</th><th>CLV</th><th>beat / not</th></tr></thead><tbody>' +
+    d.checkpoints.map(k => {
+      const v = S[k] || {};
+      const n = Math.max(...['venue_move', 'sharp_move', 'clv'].map(x => (v[x] || {}).n || 0));
+      return `<tr><td><b>${k === 'close' ? 'Kickoff (close)' : k === 'latest' ? 'Latest (not started)' : k}</b></td><td>${n}</td>${cell(v.venue_move)}${cell(v.sharp_move)}${cell(v.clv)}</tr>`;
+    }).join('') + '</tbody>';
+  document.getElementById('linesCount').textContent =
+    `· ${d.bets.length} in the last ${d.days} days · orange = exchange, green = sharp fair, dashed = what we paid`;
+  if (!d.bets.length) {
+    document.getElementById('linesBets').innerHTML = '<tr><td class="empty">No bets yet. Every new fill is tracked from the second it fills.</td></tr>';
+    return;
+  }
+  const when = ts => new Date(ts * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+  const cp = (m, k) => m ? `<span class="${lcls(m[k])}">${lpts(m[k])}</span>` : '<span class="muted">—</span>';
+  document.getElementById('linesBets').innerHTML =
+    '<thead><tr><th>Bet</th><th>Paid</th><th>Fair</th><th>Line since</th>' +
+    ['1m', '5m', '15m', '1h'].map(k => `<th>${k} <span class="muted">exch / sharp</span></th>`).join('') +
+    '<th>Close <span class="muted">exch / CLV</span></th><th>Result</th></tr></thead><tbody>' +
+    d.bets.map(b => {
+      const lab = `${b.venue === 'kalshi' ? 'Kalshi' : 'Polymarket'} · ${esc(b.outcome)}${b.line !== null ? ' ' + b.line : ''} · ${esc(b.away)} @ ${esc(b.home)}`;
+      const main = `<tr class="lines-row" data-line-id="${b.id}" style="cursor:pointer">
+        <td><div><b>${lab}</b></div><div class="sub">${when(b.ts)} · ${esc(b.sport)} ${esc(b.family)} · $${b.size.toFixed(2)}${b.dry_run ? ' · dry run' : ''}${b.source === 'live' ? ' · live' : ''} · ${b.marks.length} marks</div></td>
+        <td>${b.paid.toFixed(3)}</td><td>${b.fair_at_bet.toFixed(3)}</td><td>${sparkline(b)}</td>` +
+        ['1m', '5m', '15m', '1h'].map(k => `<td>${cp(b.at[k], 'venue_move')} / ${cp(b.at[k], 'sharp_move')}</td>`).join('') +
+        `<td>${cp(b.close, 'venue_move')} / ${cp(b.close, 'clv')}${b.close_final ? '' : ' <span class="muted">so far</span>'}</td>
+        <td>${esc(b.result || b.status)}${b.pnl !== null && b.pnl !== undefined ? ` <span class="${lcls(b.pnl)}">${b.pnl >= 0 ? '+' : '−'}$${Math.abs(b.pnl).toFixed(2)}</span>` : ''}</td></tr>`;
+      if (!LINES_OPEN.has(b.id)) return main;
+      return main + `<tr><td colspan="10"><table class="lines-detail"><thead><tr><th>Planned</th><th>Taken</th><th>Exchange ask / mid</th><th>Exchange move</th>
+        <th>Sharp fair (books)</th><th>Sharp move</th><th>CLV</th><th>Sharp line</th><th>Note</th></tr></thead><tbody>` +
+        b.marks.map(m => `<tr><td>+${fmtSecs(m.due_s)}</td><td>+${fmtSecs(m.after_s)}</td><td>${m.venue_ask ?? '—'} / ${m.venue_mid ?? '—'}</td>
+          <td class="${lcls(m.venue_move)}">${lpts(m.venue_move)}</td><td>${m.fair_prob === null ? '—' : m.fair_prob.toFixed(3) + ' (' + m.n_books + ')'}</td>
+          <td class="${lcls(m.sharp_move)}">${lpts(m.sharp_move)}</td><td class="${lcls(m.clv)}">${lpts(m.clv)}</td>
+          <td>${m.sharp_line ?? '—'}${m.line_move ? ` <span class="${lcls(m.line_move)}">(${m.line_move > 0 ? '+' : ''}${m.line_move} for us)</span>` : ''}</td>
+          <td class="muted">${esc(m.error || '')}</td></tr>`).join('') + '</tbody></table></td></tr>';
+    }).join('') + '</tbody>';
+}
+document.addEventListener('click', e => {
+  const r = e.target.closest('tr.lines-row');
+  if (!r) return;
+  const id = +r.dataset.lineId;
+  if (LINES_OPEN.has(id)) LINES_OPEN.delete(id); else LINES_OPEN.add(id);
+  if (LINES) renderLines(LINES);
+});
 
 async function resolveNow() {
   const btn = document.getElementById('resolveBtn');
@@ -2144,11 +2399,12 @@ let currentTab = 'all';
 function showTab(t) {
   currentTab = t;
   for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b.dataset.tab === t);
-  for (const name of ['all', 'arb', 'ev']) document.getElementById('tab-' + name).hidden = t !== name;
+  for (const name of ['all', 'ud', 'arb', 'ev']) document.getElementById('tab-' + name).hidden = t !== name;
+  document.body.classList.toggle('ud-share', t === 'ud' && UD.share);
   document.getElementById('resolveBtn').hidden = t !== 'ev';
   document.getElementById('syncBtn').hidden = t === 'ev';
-  history.replaceState(null, '', t === 'all' ? location.pathname : '#' + t);
-  (t === 'ev' ? refresh : refreshAccounts)();
+  history.replaceState(null, '', t === 'all' ? location.pathname : '#' + (t === 'ud' ? 'underdog' : t));
+  tabRefresh()();
 }
 for (const id of ['fOrigin', 'fVenue', 'fSport']) document.getElementById(id).addEventListener('change', refreshAccounts);
 document.getElementById('fBonus').addEventListener('change', e => { OPTS.bonus = e.target.value === '1'; saveOpts(); applyOpts(); refreshAccounts(); });
@@ -2402,11 +2658,273 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-showTab({'#ev': 'ev', '#arb': 'arb'}[location.hash] || 'all');
-// The +EV tab used to refresh every 15s; account data changes only when a
-// sync lands, so the active tab refreshes once a minute.
-setInterval(() => (currentTab === 'ev' ? refresh : refreshAccounts)(), 60000);
 
+
+
+// --- Underdog dashboard (2026-11-26) -------------------------------------------
+// A public proof record of Underdog entries placed since tracking started
+// (bot/underdog_dashboard.py, bot/underdog_proof.py). Proof first (nothing left
+// out, nothing edited, logged before kickoff), then the record, CLV, profit
+// over time, day by day, breakdowns, every entry. "Share view" hides the
+// private recorder section and the page's buttons, for screenshots.
+
+function tabRefresh() { return {ev: refresh, ud: refreshUnderdog}[currentTab] || refreshAccounts; }
+const UD_SRC = {pinnacle: 'Pinnacle', kalshi: 'Kalshi', underdog: 'Underdog board', pinnacle_line: 'Pinnacle number', line: 'Underdog line move'};
+const UD_STATE = {close_captured: 'kickoff line captured', capturing: 'recording', waiting_first_snapshot: 'not recorded yet',
+  scheduled: 'starts later', missed: 'MISSED — no line before start', no_start_time: 'no start time'};
+const udWhen = ts => ts ? new Date(ts * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '—';
+const udDate = ts => ts ? new Date(ts * 1000).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) : '—';
+function until(ts) {
+  if (!ts) return '—';
+  const m = (ts - Date.now() / 1000) / 60;
+  return m < 0 ? `started ${fmtAge(-m / 60)} ago` : `in ${fmtAge(m / 60)}`;
+}
+const ago = ts => ts ? fmtAge((Date.now() / 1000 - ts) / 3600) + ' ago' : 'never';
+const prob = p => p == null ? '—' : (p * 100).toFixed(1) + '%';
+const shortHash = h => h ? h.slice(0, 8) + '…' + h.slice(-6) : '—';
+
+// Units: a course audience thinks in units. Saved per browser.
+const UD = {data: null, units: false, unit: null, share: false};
+try { Object.assign(UD, JSON.parse(localStorage.getItem('udView') || '{}'), {data: null}); } catch (e) { /* defaults */ }
+const udSave = () => { try { localStorage.setItem('udView', JSON.stringify({units: UD.units, unit: UD.unit, share: UD.share})); } catch (e) { /* not saved */ } };
+function amt(x, signed) {
+  if (x == null) return '—';
+  if (!UD.units || !UD.unit) return money(x, signed);
+  const u = x / UD.unit;
+  return (u < 0 ? '−' : signed ? '+' : '') + Math.abs(u).toFixed(2) + 'u';
+}
+function udSetUnits() {
+  UD.units = document.getElementById('udUnitMode').value === 'units';
+  const v = parseFloat(document.getElementById('udUnitSize').value);
+  if (v > 0) UD.unit = v;
+  udSave(); if (UD.data) renderUnderdog(UD.data);
+}
+function udToggleShare(force) {
+  UD.share = force === undefined ? !UD.share : force;
+  document.body.classList.toggle('ud-share', UD.share && currentTab === 'ud');
+  document.getElementById('udShareBtn').textContent = UD.share ? 'Exit share view' : 'Share view';
+  udSave();
+}
+async function udCopyHash() {
+  const h = UD.data && UD.data.proof.chain.head;
+  if (!h) return;
+  try { await navigator.clipboard.writeText(h); document.getElementById('udCopyBtn').textContent = 'Copied ✓'; }
+  catch (e) { prompt('Latest proof hash:', h); }
+  setTimeout(() => { document.getElementById('udCopyBtn').textContent = 'Copy latest proof hash'; }, 2000);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && UD.share && currentTab === 'ud') udToggleShare(false); });
+
+async function refreshUnderdog() {
+  let d;
+  try {
+    const res = await fetch('/api/underdog');
+    d = await res.json();
+    if (d.error) throw new Error(d.error);
+  } catch (e) {
+    document.getElementById('udErrors').innerHTML = `<div class="banner bad">Couldn't load Underdog data: ${esc(e.message)}</div>`;
+    return;
+  }
+  document.getElementById('udErrors').innerHTML = '';
+  document.getElementById('lastUpdated').textContent = 'Underdog record · updated ' + new Date(d.generated_ts * 1000).toLocaleTimeString();
+  UD.data = d;
+  if (!UD.unit) {   // default unit = the usual stake
+    const stakes = d.entries_list.map(e => e.cost).sort((a, b) => a - b);
+    UD.unit = stakes.length ? stakes[Math.floor(stakes.length / 2)] : 10;
+  }
+  document.getElementById('udUnitMode').value = UD.units ? 'units' : 'usd';
+  document.getElementById('udUnitSize').value = UD.unit;
+  udToggleShare(UD.share);
+  renderUnderdog(d);
+  fitTables();
+}
+
+function udGroupTable(rows, first) {
+  if (!rows.length) return '<div class="empty">No legs with a kickoff line yet.</div>';
+  return `<table><thead><tr><th>${first}</th><th class="num">Legs</th><th class="num">Beat kickoff</th><th class="num">Avg CLV pts</th><th class="num">Won-Lost</th></tr></thead><tbody>` +
+    rows.map(g => `<tr><td class="wrap">${esc(g.key)}</td><td class="num">${g.legs}</td><td class="num">${g.beat_pct == null ? '—' : pctPlain(g.beat_pct, 0)}</td>
+      <td class="num">${pts(g.avg_clv)}</td><td class="num">${g.won}-${g.lost}</td></tr>`).join('') + '</tbody></table>';
+}
+
+function udChart(series) {
+  const el = document.getElementById('udChart');
+  if (series.length < 2) { el.innerHTML = '<div class="empty">Shows up once two entries have settled.</div>'; return; }
+  const pts0 = [{ts: series[0].ts, actual: 0, expected: 0}].concat(series);
+  const width = 640, height = 240, pad = {top: 18, right: 16, bottom: 26, left: 64};
+  const w = width - pad.left - pad.right, h = height - pad.top - pad.bottom;
+  const a = pts0.map(p => p.actual), e = pts0.map(p => p.expected), all = a.concat(e);
+  const lo = Math.min(...all), hi = Math.max(...all), rg = (hi - lo) || 1;
+  const x = i => pad.left + (i / (pts0.length - 1)) * w, y = v => pad.top + h - ((v - lo) / rg) * h;
+  const path = vs => vs.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" class="chart-svg">
+    <line x1="${pad.left}" y1="${y(0).toFixed(1)}" x2="${width - pad.right}" y2="${y(0).toFixed(1)}" class="chart-zero-line"/>
+    <text x="${pad.left - 8}" y="${pad.top + 4}" class="axis-label" text-anchor="end">${esc(amt(hi, true))}</text>
+    <text x="${pad.left - 8}" y="${pad.top + h}" class="axis-label" text-anchor="end">${esc(amt(lo, true))}</text>
+    <path d="${path(e)}" class="chart-line-clvacc" fill="none"/><path d="${path(a)}" class="chart-line-realized" fill="none"/>
+    <text x="${pad.left}" y="${height - 6}" class="axis-label">${esc(udDate(pts0[0].ts))}</text>
+    <text x="${width - pad.right}" y="${height - 6}" class="axis-label" text-anchor="end">${esc(udDate(pts0[pts0.length - 1].ts))}</text></svg>`;
+}
+
+function udLegLine(l) {
+  let clv;
+  if (l.clv != null) clv = `${pts(l.clv)} <span class="muted">${UD_SRC[l.source] || ''}${l.estimated ? ' · est.' : ''}</span>`;
+  else if (l.beat != null) clv = `<span class="${l.beat ? 'pos' : 'neg'}">${l.beat ? 'beat the line' : 'line moved against'}</span> <span class="muted">${UD_SRC[l.source] || ''}</span>`;
+  else if (l.so_far_clv != null) clv = `<span class="muted">${(l.so_far_clv > 0 ? '+' : '') + (l.so_far_clv * 100).toFixed(1)} so far · ${UD_SRC[l.so_far_src]}</span>`;
+  else clv = `<span class="muted">${l.started ? 'no kickoff line' : 'waiting for kickoff'}</span>`;
+  const res = l.result === 'won' ? '<span class="pos">✓</span>' : l.result === 'lost' ? '<span class="neg">✗</span>' : '<span class="muted">·</span>';
+  return `<li><span>${res} ${esc(l.label)} <span class="muted">${esc(l.pick_odds || '')} · ${udWhen(l.start_ts)}${l.actual != null ? ' · finished ' + esc(l.actual) : ''}</span></span>
+    <span title="your fair chance ${prob(l.your_p)} → kickoff ${prob(l.kick_p)}">${clv}</span></li>`;
+}
+
+function udEntry(e) {
+  const pr = e.proof;
+  const firstStart = Math.min(...e.legs.map(l => l.start_ts || Infinity));
+  const lead = pr && isFinite(firstStart) ? (firstStart - pr.logged_ts) / 3600 : null;
+  const proofLine = !pr ? '<span class="proof-bad">not in the proof log yet</span>'
+    : `<span>#${pr.seq}</span><span>logged ${udWhen(pr.logged_ts)}</span>
+       <span class="${pr.before_start ? 'proof-ok' : 'proof-bad'}">${pr.before_start ? `✓ ${fmtAge(lead)} before the first game` : '✗ logged after the first game started'}</span>
+       <span>hash ${shortHash(pr.hash)}</span>${pr.settle_logged ? '<span>result logged ✓</span>' : ''}`;
+  const result = e.status === 'open' ? '<span class="muted">open</span>'
+    : `<b class="${cls(e.pnl)}">${amt(e.pnl, true)}</b> <span class="muted">${e.result === 'win' ? 'won' : e.result === 'loss' ? 'lost' : 'refunded'}</span>`;
+  return `<div class="ud-entry"><div class="ud-entry-head">
+      <span><b>${esc(e.eff_multiplier)}x</b> ${e.legs.length}-pick · ${amt(e.cost)} stake${e.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : ''}${e.test_entry ? ' <span class="pill">test</span>' : ''}
+        · <span class="muted">placed ${udWhen(e.placed_ts)}</span></span>
+      <span><span class="muted">worth at kickoff:</span> ${e.ev_kickoff == null ? '<span class="muted">—</span>' : `<span class="${cls(e.ev_kickoff)}">${amt(e.ev_kickoff, true)}</span>${e.ev_final ? '' : ' <span class="muted">so far</span>'}`}
+        · ${result}</span></div>
+      <ul class="ud-legs">${e.legs.map(udLegLine).join('')}</ul>
+      <div class="ud-entry-foot">${proofLine}<span>Underdog id ${esc(e.market.slice(0, 8))}</span></div></div>`;
+}
+
+function renderUnderdog(d) {
+  const $ = id => document.getElementById(id);
+  const c = d.clv, ex = d.expected, en = d.entries, pf = d.proof, ch = pf.chain, lh = d.leg_hits, dd = d.drawdown, st = d.streaks, lk = d.luck;
+  $('udSince').textContent = `Every Underdog entry placed since ${udWhen(d.since)} — none left out.`;
+
+  // (01) record + proof
+  const m = amt(en.pnl, true), cut = Math.max(m.search(/\d/), 0), dot = m.lastIndexOf('.');
+  $('udBig').innerHTML = en.settled ? `<span class="cur">${m.slice(0, cut)}</span>${m.slice(cut, dot)}<span class="cents">${m.slice(dot)}</span>` : '<span class="muted">—</span>';
+  $('udBig').className = 'ov-big ' + (en.settled ? cls(en.pnl) : 'muted');
+  $('udLine').innerHTML = en.n ? `<b>${en.n}</b> entries since ${udDate(d.since)} · <b>${en.won}-${en.lost}</b> record
+      · ROI <b class="${en.roi == null ? '' : cls(en.roi)}">${pct(en.roi)}</b> on ${amt(en.staked)} staked${en.open ? ` · ${en.open} still open` : ''}`
+    : `Tracking started ${udWhen(d.since)}. Every entry placed from here on is counted automatically.`;
+  const proofCard = (label, v, sub, ok) => `<div class="venue"><div class="ov-label">${label}</div>
+    <div class="v ${ok == null ? '' : ok ? 'pos' : 'neg'}">${v}</div><div class="r"><span>${sub}</span></div></div>`;
+  $('udProof').innerHTML =
+    proofCard('Entries counted', `${pf.logged} / ${pf.entries}`, 'every entry is in the proof log', pf.entries === 0 ? null : pf.logged === pf.entries) +
+    proofCard('Logged before kickoff', `${pf.logged_before_start} / ${pf.logged}`, 'picks recorded before their games', pf.logged === 0 ? null : pf.logged_before_start === pf.logged) +
+    proofCard('Proof log', ch.ok ? (ch.records ? 'Intact ✓' : 'Ready') : 'BROKEN', ch.records ? `${ch.records} records · <span class="hash">${shortHash(ch.head)}</span>` : 'no records yet', ch.ok);
+  const hero = (l, v, k, s) => heroCard(l, v, k, s);
+  $('udHero').innerHTML =
+    hero('Record', `${en.won}-${en.lost}`, '', en.settled ? `${pctPlain(en.won / en.settled, 0)} of entries won` : 'no settled entries yet') +
+    hero('Legs hit', lh.rate == null ? '—' : pctPlain(lh.rate, 1), lh.rate == null ? '' : lh.needed && lh.rate >= lh.needed ? 'pos' : 'neg',
+      lh.rate == null ? '' : `${lh.won}-${lh.lost} · ${lh.needed ? pctPlain(lh.needed, 1) + ' needed to break even' : ''}`) +
+    hero('Avg CLV', c.avg_clv == null ? '—' : pts(c.avg_clv), '', c.priced ? `${pctPlain(c.beat_pct, 0)} of legs beat the kickoff line` : 'after the first games start') +
+    hero('Staked', amt(en.staked), '', `${en.n} entries${en.at_risk ? ` · ${amt(en.at_risk)} open` : ''}`) +
+    hero('Max drawdown', amt(dd.max, true), dd.max < 0 ? 'neg' : '', dd.current < 0 ? `now ${amt(dd.current, true)} from the high` : 'at the high') +
+    hero('Streaks', `${st.longest_win}W · ${st.longest_loss}L`, '', st.current ? `current: ${st.current.length} ${st.current.kind === 'win' ? 'win' : 'loss'}${st.current.length > 1 ? (st.current.kind === 'win' ? 's' : 'es') : ''}` : 'longest runs');
+
+  // (02) CLV
+  const vlabel = {beating: 'Beating the kickoff line — the 95% range is above zero', losing: 'Behind the kickoff line — the 95% range is below zero',
+    unclear: 'Not clear yet — the range still crosses zero', too_early: `Too early to call — ${c.priced} of 30 priced legs`}[c.verdict];
+  $('udVerdict').innerHTML = `
+    <div class="verdict ${c.verdict}"><h3>Leg CLV — margin removed</h3>
+      <div class="big ${c.avg_clv == null ? 'muted' : cls(c.avg_clv)}">${c.avg_clv == null ? '—' : pts(c.avg_clv) + ' pts'}
+        <span class="sub" style="font-weight:400">avg · ${c.priced} priced legs</span></div>
+      <div class="call">${esc(vlabel)}</div>
+      ${c.ci.lo == null ? '' : rangeBar(c.avg_clv, c.ci.lo, c.ci.hi, 0.1)}
+      <div class="row"><span class="label">95% range</span><span>${c.ci.lo == null ? '—' : `${pts(c.ci.lo)} to ${pts(c.ci.hi)} pts`}</span></div>
+      <div class="row"><span class="label">Legs beating the kickoff line</span><span>${c.beat_pct == null ? '—' : pctPlain(c.beat_pct, 0)} · ${c.beat} of ${c.legs}</span></div>
+      <div class="row"><span class="label">Vs. Underdog's posted odds (same book)</span><span>${c.book.beat_pct == null ? '—' : pctPlain(c.book.beat_pct, 0)} · avg ${pts(c.book.avg_clv)}</span></div>
+      <div class="row"><span class="label">Judged by line direction only</span><span>${c.direction_only}</span></div>
+      <div class="row"><span class="label">Moved-line estimates</span><span>${c.estimated}</span></div>
+    </div>
+    <div class="verdict ${ex.entry_ev.n >= 30 ? (ex.entry_ev.lo > 0 ? 'beating' : ex.entry_ev.hi < 0 ? 'losing' : 'unclear') : 'too_early'}"><h3>Entries at their kickoff lines</h3>
+      <div class="big ${ex.entries ? cls(ex.value) : 'muted'}">${ex.entries ? amt(ex.value, true) : '—'} <span class="sub" style="font-weight:400">expected · ${ex.entries} entries</span></div>
+      <div class="call">${ex.entries ? `${pct(ex.entry_ev.mean)} per $1 staked` : 'Shows up once an entry’s games have started'}</div>
+      <div class="row"><span class="label">Staked on those entries</span><span>${amt(ex.stake)}</span></div>
+      <div class="row"><span class="label">Actual (settled ones)</span><span class="${cls(ex.actual)}">${amt(ex.actual, true)}</span></div>
+      <div class="row"><span class="label">Expected (settled ones)</span><span class="${cls(ex.settled_value)}">${amt(ex.settled_value, true)}</span></div>
+      <div class="note">Expected = stake × (payout × chance every leg hits at the kickoff lines − 1). Unlike CLV, this includes the payout table's cost.</div>
+    </div>`;
+  $('udSources').innerHTML = `<table><thead><tr><th>Kickoff line from</th><th class="num">Legs with a line</th>
+      <th class="num">Beat it</th><th class="num">Avg CLV pts</th><th class="num">95% range</th><th class="num">Used as the main line</th></tr></thead><tbody>` +
+    d.by_source.map(s => `<tr><td>${esc(s.name)}</td><td class="num">${s.legs}</td><td class="num">${s.beat_pct == null ? '—' : pctPlain(s.beat_pct, 0)}</td>
+      <td class="num">${pts(s.avg_clv)}</td><td class="num">${s.ci.lo == null ? '—' : `${pts(s.ci.lo)} to ${pts(s.ci.hi)}`}</td><td class="num">${s.used}</td></tr>`).join('') + '</tbody></table>';
+
+  // (03) profit over time + luck
+  udChart(d.timeline);
+  $('udLuck').innerHTML = lk.z == null ? '' : `Actual ${amt(lk.actual, true)} vs. expected ${amt(lk.expected, true)} over ${lk.entries} entries —
+    <b>${Math.abs(lk.z).toFixed(1)} standard deviations ${lk.z >= 0 ? 'above' : 'below'}</b> expected
+    (${Math.abs(lk.z) < 2 ? 'normal variance: within ±2 is everyday luck' : 'unusually ' + (lk.z > 0 ? 'lucky' : 'unlucky')}).`;
+
+  // (04) day by day
+  $('udDaily').innerHTML = d.daily.length ? `<table><thead><tr><th>Day</th><th class="num">Entries</th><th class="num">Won-Lost</th>
+      <th class="num">Staked</th><th class="num">Profit</th><th class="num">Running total</th></tr></thead><tbody>` +
+    d.daily.slice().reverse().map(x => `<tr><td>${new Date(x.date + 'T12:00:00').toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'})}</td>
+      <td class="num">${x.entries}</td><td class="num">${x.won}-${x.lost}</td><td class="num">${amt(x.staked)}</td>
+      <td class="num ${cls(x.pnl)}">${amt(x.pnl, true)}</td><td class="num ${cls(x.cumulative)}">${amt(x.cumulative, true)}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No settled entries yet.</div>';
+
+  // (05) breakdowns
+  $('udBySport').innerHTML = udGroupTable(d.by_sport, 'Sport');
+  $('udByStat').innerHTML = udGroupTable(d.by_stat, 'Stat');
+  $('udBySide').innerHTML = udGroupTable(d.by_side, 'Pick');
+  $('udByMult').innerHTML = d.by_multiplier.length ? `<table><thead><tr><th>Payout</th><th class="num">Entries</th>
+      <th class="num">Staked</th><th class="num">Expected</th><th class="num">Profit</th></tr></thead><tbody>` +
+    d.by_multiplier.map(m => `<tr><td>${esc(m.key)}</td><td class="num">${m.entries}</td><td class="num">${amt(m.staked)}</td>
+      <td class="num ${cls(m.ev)}">${amt(m.ev, true)}</td><td class="num ${cls(m.pnl)}">${amt(m.pnl, true)}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No entries yet.</div>';
+
+  // (06) entries
+  const shown = UD.allEntries ? d.entries_list : d.entries_list.slice(0, 20);
+  $('udEntries').innerHTML = d.entries_list.length ? shown.map(udEntry).join('') +
+      (d.entries_list.length > shown.length ? `<button class="ghost" onclick="UD.allEntries = true; renderUnderdog(UD.data)">Show all ${d.entries_list.length} entries</button>` : '')
+    : '<div class="empty">No entries since tracking started. Place one on Underdog — it shows up here within ~2 minutes.</div>';
+
+  // (07) private recorder
+  const hb = d.health || {};
+  const loopOk = hb.loop_ts && Date.now() / 1000 - hb.loop_ts < 180;
+  $('udHealth').innerHTML = `
+    <span>Recorder: <b class="${loopOk ? 'pos' : 'neg'}">${loopOk ? 'running' : 'NOT RUNNING'}</b> <span class="muted">(${ago(hb.loop_ts)})</span></span>
+    <span>Underdog entries read: <b>${ago(hb.ud_quick_sync_ts || hb.underdog_sync_ts)}</b></span>
+    <span>Last line snapshot: <b>${ago(hb.snapshot_ts)}</b>${hb.snapshot ? ` <span class="muted">(${hb.snapshot.stored} of ${hb.snapshot.legs} legs on the board)</span>` : ''}</span>
+    ${hb.error ? `<span class="neg">Last error: ${esc(hb.error)}</span>` : ''}`;
+  const cap = d.capture;
+  $('udCapture').innerHTML = cap.length ? `<table><thead><tr><th>Leg</th><th>Starts</th><th>Status</th>
+      <th class="num">Underdog snapshots</th><th class="num">Pinnacle</th><th>Kalshi</th><th class="num">CLV so far</th></tr></thead><tbody>` +
+    cap.map(x => `<tr><td class="wrap">${esc(x.label)} <span class="muted">${esc(x.game || '')}</span></td>
+      <td>${udWhen(x.start_ts)} <span class="muted">${until(x.start_ts)}</span></td>
+      <td><span class="state ${x.state}">${UD_STATE[x.state] || x.state}</span></td>
+      <td class="num">${x.ud_snaps} <span class="muted">${x.ud_last_ts ? ago(x.ud_last_ts) : ''}</span></td>
+      <td class="num">${x.pin_listed ? `${x.pin_snaps} <span class="muted">${esc(x.pin_status || '')}</span>` : '<span class="muted">not listed</span>'}</td>
+      <td class="muted">${esc(x.kalshi_status || '—')}</td>
+      <td class="num">${x.so_far_clv == null ? '—' : pts(x.so_far_clv)}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No open entries. New entries show up here within ~2 minutes of being placed.</div>';
+
+  // (08) method
+  $('udMethod').innerHTML = `
+    <p style="margin-top:0"><b>Every entry counts.</b> Every Underdog Pick'em entry placed since ${udWhen(d.since)} is read straight
+      from the Underdog account and counted automatically: wins, losses, refunds, bonus-funded entries. Nothing is picked out
+      by hand and nothing can be hidden.</p>
+    <p><b>Nothing edited later.</b> Each entry is written to a proof log within about two minutes of being placed: stake, payout,
+      and every pick's player, stat, line, side, odds and game time. When it settles, the result is added. Every record
+      is chained to the one before it with a SHA-256 hash, so changing or deleting any old record changes every hash after it.
+      The latest hash right now is <span class="hash">${esc(ch.head || '—')}</span>. Anyone can download the proof log and
+      recompute the chain to check it.</p>
+    <p><b>Logged before kickoff.</b> Each entry shows when it was logged and how long before its first game that was, so no
+      pick can have been added after the result was known.</p>
+    <p style="margin-bottom:0"><b>Closing line value (CLV).</b> For each pick, the line right before the game starts is compared with
+      the odds the pick got, with the bookmaker's margin removed. The line comes from Pinnacle (a sharp sportsbook) at the same number
+      first, then Kalshi's prediction market, then Underdog's own board. A pick "beats the line" when the market moved toward it
+      after it was made. Over many picks that's the strongest sign of real skill, because it doesn't depend on how the games turned out.</p>`;
+}
+
+// startup - last, after every function and constant above exists
+showTab({'#ev': 'ev', '#arb': 'arb', '#underdog': 'ud'}[location.hash] || 'all');
+// The +EV tab used to refresh every 15s; account data changes only when a
+// sync lands, so the active tab refreshes once a minute (Underdog every 30s:
+// its capture table counts down to game starts).
+setInterval(() => { if (currentTab !== 'ud') tabRefresh()(); }, 60000);
+setInterval(() => { if (currentTab === 'ud') refreshUnderdog(); }, 30000);
 </script>
 </body>
 </html>

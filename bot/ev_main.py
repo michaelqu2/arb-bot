@@ -143,6 +143,13 @@ def _poll_family(sport: str, family: str, cycle_ts: float, risk_manager):
         for rej in rejects:
             log.warning("%s %s vs sharp MATCH REJECT (%s) %s: %s",
                        sport, family, venue, rej.match_key, rej.reason)
+        # every price read -> the tracker's screener + paper simulation
+        # (bot/ev_bridge.py); in-play games are published by bot/ev_live.py
+        try:
+            from . import ev_bridge
+            ev_bridge.publish([m for m in matched if not ev_liveness.is_live(m)])
+        except Exception as e:  # noqa: BLE001
+            log.error("ev_bridge publish failed: %s", e)
         for m in matched:
             try:
                 _process_matched(m, cycle_ts, log_eval, risk_manager)
@@ -184,6 +191,17 @@ def poll_once(risk_manager, cycle_ts: float | None = None):
 
 def main():
     db.init_db()
+    # Polymarket's events list only carries each game's WINNER market since
+    # ~2026-10-16; spreads/totals/team totals need the full event (same fix
+    # bot/live_detector.py got 2026-10-24). Without this the +EV bot saw 0
+    # Polymarket spreads/totals (found 2026-11-26).
+    from . import polymarket_client
+    polymarket_client.enable_full_event_markets()
+    # Track how every bet's line moves after the fill until kickoff (2026-11-26,
+    # Michael: "track the clv line (how lines move right after i bet) very
+    # carefully") - its own thread, read-only, see bot/ev_line_tracker.py.
+    from . import ev_line_tracker
+    ev_line_tracker.start_thread()
     # +EV's OWN, smaller risk caps (config.EV_TRADE_SIZE_DOLLARS/
     # _MAX_DAILY_LOSS_DOLLARS/_MAX_CONCURRENT_POSITIONS), separate from
     # arb's bot/main.py RiskManager instance - a +EV bet is unhedged, so it

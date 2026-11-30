@@ -1,0 +1,8 @@
+{
+  "_about": "Bets the tracker leaves out of every number (bot/account_sync.py all_ledger_rows). Each entry: venue, market, reason.",
+  "excluded": [
+    {"venue": "polymarket_us", "market": "aec-nba-den-hou-2026-11-09", "reason": "2026-11-09 day hedged with someone else, off-exchange (Michael 2026-11-26)"},
+    {"venue": "polymarket_us", "market": "aec-nfl-buf-min-2026-11-09", "reason": "2026-11-09 day hedged with someone else, off-exchange (Michael 2026-11-26)"},
+    {"venue": "polymarket_us", "market": "astatc-nfl-buf-min-2026-11-09-rec-dalkin-gte4", "reason": "2026-11-09 day hedged with someone else, off-exchange (Michael 2026-11-26)"}
+  ]
+}

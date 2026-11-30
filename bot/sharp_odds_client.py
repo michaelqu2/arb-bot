@@ -278,6 +278,49 @@ def _events_cache_lock_for(key: tuple) -> threading.Lock:
         return lock
 
 
+# --- Owls Insight routing (2026-11-29) ------------------------------------------------
+# With SCREENER_SOURCE=owls (.env) the +EV bots' sharp prices come from Owls via
+# bot/owls_feed.py, which builds events in this module's SportsGameOdds shape, so
+# bot/sharp_ingest.py's normalizers run unchanged. Leagues Owls isn't wired for (tennis)
+# return nothing. Historical/backtest queries (odds_present) stay on SportsGameOdds.
+_OWLS_LEAGUE = {"nfl": "NFL", "cfb": "NCAAF", "tennis_atp": "ATP", "tennis_wta": "WTA"}
+_OWLS_PREFIX = {"nfl": "NFL", "ncaaf": "NCAAF", "nba": "NBA", "ncaab": "NCAAB", "nhl": "NHL", "mlb": "MLB",
+                "wnba": "WNBA"}
+
+
+def _owls_mode() -> bool:
+    try:
+        from .ev_screener import source
+        return source() == "owls"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _owls_events(sport: str, starts_after: str | None, starts_before: str | None) -> list[dict]:
+    from . import owls_feed
+    lg = _OWLS_LEAGUE.get(sport)
+    if not lg:
+        return []
+    lo, hi = _iso_ts(starts_after), _iso_ts(starts_before)
+    out = []
+    for e in owls_feed.fetch_league(lg):
+        t = _iso_ts((e.get("status") or {}).get("startsAt"))
+        if (lo is not None and (t is None or t < lo)) or (hi is not None and (t is None or t >= hi)):
+            continue
+        out.append(e)
+    return out
+
+
+def _iso_ts(s) -> float | None:
+    if not s:
+        return None
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def iter_events(
     sport: str,
     starts_after: str | None = None,
@@ -294,6 +337,9 @@ def iter_events(
     (single-flight, short TTL) per the exact call signature - see the
     module comment above `_events_cache` for why.
     """
+    if not odds_present and _owls_mode():
+        yield from _owls_events(sport, starts_after, starts_before)
+        return
     key = (sport, starts_after, starts_before, odds_available, odds_present,
           limit, max_pages)
 
@@ -366,5 +412,22 @@ def get_events_by_ids(event_ids: list) -> list:
     """
     if not event_ids:
         return []
-    data = _get("/events/", {"eventIDs": ",".join(event_ids), "limit": len(event_ids)})
-    return data.get("data", [])
+    from . import owls_feed
+    ow = [i for i in event_ids if owls_feed.is_owls_id(i)]
+    rest = [i for i in event_ids if not owls_feed.is_owls_id(i)]
+    out = []
+    if ow:          # current board games first; a game no longer on the board -> its final score
+        want, found = set(ow), set()
+        for pre in sorted({i.split(":", 1)[0] for i in ow}):
+            lgs = ["ATP", "WTA"] if pre == "tennis" else [_OWLS_PREFIX[pre]] if pre in _OWLS_PREFIX else []
+            for e in (x for lg in lgs for x in owls_feed.fetch_league(lg)):
+                if e.get("eventID") in want:
+                    out.append(e)
+                    found.add(e["eventID"])
+        missing = [i for i in ow if i not in found]
+        if missing:
+            out += owls_feed.fetch_finished(missing)
+    if rest:
+        data = _get("/events/", {"eventIDs": ",".join(rest), "limit": len(rest)})
+        out += data.get("data", [])
+    return out

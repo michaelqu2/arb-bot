@@ -45,7 +45,12 @@ log = logging.getLogger("arb_bot.underdog_lines")
 # or before the start count as the close).
 SOON_S = 75 * 60
 FAST_S = 4 * 60
+# In the last FINAL_S before a start, snapshot every FINAL_EVERY_S so the
+# kickoff line is at most a minute old (2026-11-26: lines move late).
+FINAL_S = 15 * 60
+FINAL_EVERY_S = 60
 _last_snapshot = 0.0
+_seen_entries: set[str] = set()
 
 
 def _open_legs() -> list[dict]:
@@ -101,15 +106,28 @@ def snapshot() -> dict:
             "not_on_board": len(want - {r["ou_id"] for r in rows}), "pinnacle": pin}
 
 
+def due(legs: list[dict], now: float, last: float, seen: set[str]) -> bool:
+    """Pure: snapshot now? Yes for a newly seen open entry (records the board
+    right after the pick), every FINAL_EVERY_S when a leg starts within
+    FINAL_S, every FAST_S when one starts within SOON_S."""
+    if any(leg["entry_id"] not in seen for leg in legs):
+        return True
+    gaps = [leg["scheduled_ts"] - now for leg in legs if leg.get("scheduled_ts")]
+    if any(-10 * 60 < g < FINAL_S for g in gaps):
+        return now - last >= FINAL_EVERY_S
+    if any(-10 * 60 < g < SOON_S for g in gaps):
+        return now - last >= FAST_S
+    return False
+
+
 def snapshot_if_due() -> dict | None:
-    """Called every minute or so by the dashboard: snapshot when an open leg
-    starts soon and the last snapshot is older than FAST_S."""
-    if time.time() - _last_snapshot < FAST_S:
+    """Called every ~30s by the dashboard."""
+    legs = _open_legs()
+    if not legs or not due(legs, time.time(), _last_snapshot, _seen_entries):
         return None
-    now = time.time()
-    soon = [leg for leg in _open_legs()
-            if leg.get("scheduled_ts") and -10 * 60 < leg["scheduled_ts"] - now < SOON_S]
-    return snapshot() if soon else None
+    out = snapshot()
+    _seen_entries.update(leg["entry_id"] for leg in legs)
+    return out
 
 
 def leg_close(leg: dict, snaps: list[dict], created_ts: float) -> dict:

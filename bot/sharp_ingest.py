@@ -110,6 +110,9 @@ class SharpQuote:
     fair_prob: float     # consensus (mean of per-book de-vigged probabilities)
     n_books: int
     per_book: dict = field(default_factory=dict)  # {book: fair_prob} - kept for audit/future weighting
+    # {book: unix time of that book's OLDER side update} (2026-11-29) - lets the
+    # paper bot refuse a lone in-play sharp book whose price is stale.
+    book_updated: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -185,9 +188,11 @@ def _game_date(event: dict) -> date | None:
 
 def _team_names(event: dict) -> tuple[str | None, str | None]:
     teams = event.get("teams") or {}
-    away_name = ((teams.get("away") or {}).get("names") or {}).get("long")
-    home_name = ((teams.get("home") or {}).get("names") or {}).get("long")
-    return away_name, home_name
+    # "school" is set only on Owls college events (Pinnacle's school name, bot/owls_pinnacle.py);
+    # SportsGameOdds events never have it, so they still read "long".
+    an = (teams.get("away") or {}).get("names") or {}
+    hn = (teams.get("home") or {}).get("names") or {}
+    return an.get("school") or an.get("long"), hn.get("school") or hn.get("long")
 
 
 def _consensus(odds_by_outcome: dict, books, line_field: str | None = None,
@@ -225,8 +230,10 @@ def _consensus(odds_by_outcome: dict, books, line_field: str | None = None,
     Returns None if no book qualified at all.
     """
     per_book_fair: dict[str, dict[str, float]] = {}
+    per_book_ts: dict[str, float] = {}
     for book in books:
         book_odds = {}
+        ts_seen = []
         ok = True
         for outcome, entry in odds_by_outcome.items():
             bb = (entry.get("byBookmaker") or {}).get(book)
@@ -243,11 +250,14 @@ def _consensus(odds_by_outcome: dict, books, line_field: str | None = None,
                     ok = False  # this book is quoting a different bet entirely
                     break
             book_odds[outcome] = bb["odds"]
+            ts_seen.append(_updated_ts(bb.get("lastUpdatedAt")))
         if not ok:
             continue
         fair = devig_market(book_odds)
         if fair is not None:
             per_book_fair[book] = fair
+            if ts_seen and all(t is not None for t in ts_seen):
+                per_book_ts[book] = min(ts_seen)
 
     if not per_book_fair:
         return None
@@ -266,8 +276,20 @@ def _consensus(odds_by_outcome: dict, books, line_field: str | None = None,
         quotes[outcome] = SharpQuote(
             outcome=outcome, fair_prob=fair_prob,
             n_books=len(vals), per_book=vals,
+            book_updated={b: per_book_ts[b] for b in vals if b in per_book_ts},
         )
     return quotes
+
+
+def _updated_ts(v) -> float | None:
+    """SportsGameOdds' lastUpdatedAt ("2026-11-29T18:04:11.000Z") -> unix seconds, or None."""
+    if not v:
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 # Empirically derived 2026-09-19 from bot/book_backtest.py run against
@@ -325,9 +347,11 @@ def normalize_sharp_moneyline(event: dict, sport: str, books=SHARP_BOOKS) -> tup
     home_q = quotes["home"]
     sides = {
         away: SharpQuote(outcome=away, fair_prob=away_q.fair_prob,
-                         n_books=away_q.n_books, per_book=away_q.per_book),
+                         n_books=away_q.n_books, per_book=away_q.per_book,
+                         book_updated=away_q.book_updated),
         home: SharpQuote(outcome=home, fair_prob=home_q.fair_prob,
-                         n_books=home_q.n_books, per_book=home_q.per_book),
+                         n_books=home_q.n_books, per_book=home_q.per_book,
+                         book_updated=home_q.book_updated),
     }
 
     fns_match = _MATCH_KEY[sport]["game"]
@@ -450,9 +474,11 @@ def normalize_sharp_spreads(event: dict, sport: str, books=SHARP_BOOKS) -> tuple
             line=home_line, event_ref=ref,
             sides={
                 "cover": SharpQuote("cover", home_cover.fair_prob,
-                                    home_cover.n_books, home_cover.per_book),
+                                    home_cover.n_books, home_cover.per_book,
+                                    home_cover.book_updated),
                 "no_cover": SharpQuote("no_cover", 1.0 - home_cover.fair_prob,
-                                       away_cover.n_books, away_cover.per_book),
+                                       away_cover.n_books, away_cover.per_book,
+                                    away_cover.book_updated),
             },
             match_key=fns_match(game_date, home, home_line),
             game_key=fns_game(game_date, away, home, home, home_line),
@@ -463,9 +489,11 @@ def normalize_sharp_spreads(event: dict, sport: str, books=SHARP_BOOKS) -> tuple
             line=away_line, event_ref=ref,
             sides={
                 "cover": SharpQuote("cover", away_cover.fair_prob,
-                                    away_cover.n_books, away_cover.per_book),
+                                    away_cover.n_books, away_cover.per_book,
+                                    away_cover.book_updated),
                 "no_cover": SharpQuote("no_cover", 1.0 - away_cover.fair_prob,
-                                       home_cover.n_books, home_cover.per_book),
+                                       home_cover.n_books, home_cover.per_book,
+                                    home_cover.book_updated),
             },
             match_key=fns_match(game_date, away, away_line),
             game_key=fns_game(game_date, away, home, away, away_line),
@@ -625,9 +653,11 @@ def normalize_sharp_tennis_match(event: dict, sport: str, books=SHARP_BOOKS) -> 
     a_q, b_q = quotes["a"], quotes["b"]
     sides = {
         player_a: SharpQuote(outcome=player_a, fair_prob=a_q.fair_prob,
-                             n_books=a_q.n_books, per_book=a_q.per_book),
+                             n_books=a_q.n_books, per_book=a_q.per_book,
+                             book_updated=a_q.book_updated),
         player_b: SharpQuote(outcome=player_b, fair_prob=b_q.fair_prob,
-                             n_books=b_q.n_books, per_book=b_q.per_book),
+                             n_books=b_q.n_books, per_book=b_q.per_book,
+                             book_updated=b_q.book_updated),
     }
 
     fns_match = _MATCH_KEY[sport]["match"]

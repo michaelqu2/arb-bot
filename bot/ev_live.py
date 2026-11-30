@@ -66,7 +66,7 @@ import sys
 import time
 from collections import defaultdict
 
-from . import config, db, ev_executor, ev_liveness, ev_matcher, ev_scanner, sharp_ingest
+from . import config, db, ev_bridge, ev_executor, ev_liveness, ev_matcher, ev_scanner, sharp_ingest
 from . import sharp_odds_client
 from .ev_registry import SHARP_INGEST as _SHARP_INGEST
 from .ev_registry import VENUE_INGEST as _VENUE_INGEST
@@ -615,10 +615,15 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
     os.makedirs("data", exist_ok=True)
     out_path = out_path or time.strftime("data/ev_live_windows_%Y%m%d.jsonl")
     out = open(out_path, "a", buffering=1)
+    next_things = None
 
     try:
         while stop is None or not stop.is_set():
-            live_things = _build_live_candidates()
+            # in a thread, and (below) while the last games keep streaming: a full sweep takes ~17 min
+            # and used to leave nothing watched for most of every 22 minutes.
+            live_things = (next_things if next_things is not None
+                           else await asyncio.to_thread(_build_live_candidates))
+            next_things = None
 
             if not live_things:
                 log.info("nothing confirmed live right now - rechecking in %ds",
@@ -641,12 +646,14 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                 for g in by_kalshi_ticker.get(book.market_ticker, []):
                     g.update_kalshi(book.market_ticker, book)
                     g.recompute(out, config.MIN_EV_EDGE, now, risk_manager)
+                ev_bridge.publish([g.matched for g in by_kalshi_ticker.get(book.market_ticker, [])], now, live=True)
 
             def on_pm_change(book: PMBook) -> None:
                 now = time.time()
                 for g in by_pm_slug.get(book.market_slug, []):
                     g.update_polymarket(book)
                     g.recompute(out, config.MIN_EV_EDGE, now, risk_manager)
+                ev_bridge.publish([g.matched for g in by_pm_slug.get(book.market_slug, [])], now, live=True)
 
             kalshi_stream = KalshiOrderBookStream(
                 list(by_kalshi_ticker), on_change=on_kalshi_change)
@@ -670,6 +677,8 @@ async def run(out_path: str | None = None, *, stop: asyncio.Event | None = None,
                     stop_waiter.cancel()
             else:
                 await asyncio.sleep(config.EV_LIVE_RESCAN_SECONDS)
+            if stop is None or not stop.is_set():
+                next_things = await asyncio.to_thread(_build_live_candidates)
 
             kalshi_stream.stop()
             pm_stop.set()
@@ -690,6 +699,9 @@ def main():
     # either process's own in-memory counters.
     db.init_db()  # idempotent - picks up ev_fills' `source` column if this
                   # is the first process to start since it was added
+    # Full Polymarket events (spreads/totals) - see bot/ev_main.py's main().
+    from . import polymarket_client
+    polymarket_client.enable_full_event_markets()
     risk_manager = RiskManager(
         max_trade_size_dollars=config.EV_TRADE_SIZE_MAX_DOLLARS,
         max_daily_loss_dollars=config.EV_MAX_DAILY_LOSS_DOLLARS,

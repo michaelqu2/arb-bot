@@ -141,6 +141,7 @@ class KalshiOrderBookStream:
         self._private_key = private_key or load_private_key()
         self._stop = asyncio.Event()
         self._logged_first_snapshot = False
+        self.connected = False      # True only while subscribed (bot/kalshi_live_books.py trusts books then)
 
     def stop(self) -> None:
         self._stop.set()
@@ -176,6 +177,7 @@ class KalshiOrderBookStream:
                 WS_URL, additional_headers=headers,
                 ping_interval=10, ping_timeout=10, open_timeout=15) as ws:
             log.info("connected; subscribing to %d markets", len(self.tickers))
+            self.connected = True
             await ws.send(json.dumps({
                 "id": 1,
                 "cmd": "subscribe",
@@ -190,10 +192,13 @@ class KalshiOrderBookStream:
                     "market_tickers": self.tickers,
                 },
             }))
-            async for raw in ws:
-                if self._stop.is_set():
-                    return
-                self._handle(json.loads(raw))
+            try:
+                async for raw in ws:
+                    if self._stop.is_set():
+                        return
+                    self._handle(json.loads(raw))
+            finally:
+                self.connected = False
 
     # --- message routing ------------------------------------------------
 

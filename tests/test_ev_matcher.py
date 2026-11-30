@@ -261,3 +261,48 @@ def test_tennis_team_set_mismatch_still_detected_via_fallback():
     assert matched == []
     assert len(rejects) == 1
     assert "team-set mismatch" in rejects[0].reason
+
+
+# --- Paper-only, simulation-matching single-book rule (2026-11-29) ---
+
+def _one_book_sharp(fair_away, ts, live):
+    g = _sharp_game(fair_away=fair_away, fair_home=1 - fair_away, n_books=1)
+    for q in g.sides.values():
+        q.book_updated = {"pinnacle": ts}
+    g.raw = {"event": {"status": {"live": live}}}
+    return g
+
+
+def test_paper_trusts_one_sharp_book_at_the_normal_bar(monkeypatch):
+    monkeypatch.setattr(config, "EV_DRY_RUN", True)
+    monkeypatch.setattr(config, "EV_PAPER_SINGLE_BOOK_MIN_EDGE", 0.02)
+    import time
+    matched, _ = match_against_sharp([_venue_game(ask_away=0.45)],
+                                     [_one_book_sharp(0.48, time.time(), live=False)], "kalshi", "nfl", "game")
+    assert matched[0].flags == []
+
+
+def test_real_orders_keep_the_15pct_single_book_bar(monkeypatch):
+    monkeypatch.setattr(config, "EV_DRY_RUN", False)
+    monkeypatch.setattr(config, "EV_PAPER_SINGLE_BOOK_MIN_EDGE", 0.02)
+    import time
+    matched, _ = match_against_sharp([_venue_game(ask_away=0.45)],
+                                     [_one_book_sharp(0.48, time.time(), live=False)], "kalshi", "nfl", "game")
+    assert any("only 1" in f for f in matched[0].flags)
+
+
+def test_paper_in_play_one_book_must_be_fresh(monkeypatch):
+    monkeypatch.setattr(config, "EV_DRY_RUN", True)
+    monkeypatch.setattr(config, "EV_PAPER_SINGLE_BOOK_MIN_EDGE", 0.02)
+    monkeypatch.setattr(config, "EV_PAPER_LIVE_MAX_SHARP_AGE_S", 120)
+    import time
+    fresh, _ = match_against_sharp([_venue_game(ask_away=0.45)],
+                                   [_one_book_sharp(0.48, time.time() - 30, live=True)], "kalshi", "nfl", "game")
+    stale, _ = match_against_sharp([_venue_game(ask_away=0.45)],
+                                   [_one_book_sharp(0.48, time.time() - 600, live=True)], "kalshi", "nfl", "game")
+    unknown = _sharp_game(fair_away=0.48, fair_home=0.52, n_books=1)
+    unknown.raw = {"event": {"status": {"live": True}}}
+    unk, _ = match_against_sharp([_venue_game(ask_away=0.45)], [unknown], "kalshi", "nfl", "game")
+    assert fresh[0].flags == []
+    assert any("old" in f for f in stale[0].flags)
+    assert any("unknown old" in f for f in unk[0].flags)

@@ -63,19 +63,44 @@ def _sync_loop(interval_s: float) -> None:
         time.sleep(interval_s)
 
 
+# What the Underdog dashboard shows as "capture health": when the snapshot
+# loop last ran, and its last result / error.
+_HEARTBEAT: dict = {}
+# Its own lock, NOT _SYNC_LOCK: the full account sync can run for minutes
+# (CLV backfill), and a kickoff-line snapshot must never wait behind it.
+# Underdog's token refresh has its own cross-process file lock.
+_UD_LOCK = threading.Lock()
+UD_ACTIVE_SYNC_S = 120     # new Underdog entries picked up within ~2 min
+
+
 def _line_snapshot_loop() -> None:
-    """Underdog closing lines: snapshot the board every few minutes while an
-    open leg's game is about to start (bot/underdog_lines.py)."""
-    from . import underdog_lines
+    """Underdog closing lines: snapshot the board while an open leg's game is
+    about to start (bot/underdog_lines.py). Also re-reads Underdog's newest
+    entries every UD_ACTIVE_SYNC_S, so an entry placed shortly before its
+    game is seen in time to record its kickoff line (the full account sync
+    only runs every 15 min)."""
+    from . import pinnacle_props, underdog_lines, underdog_sync
+    last_ud_sync = 0.0
     while True:
+        _HEARTBEAT["loop_ts"] = time.time()
         try:
-            with _SYNC_LOCK:
-                underdog_lines.snapshot_if_due()
-                from . import pinnacle_props
+            with _UD_LOCK:
+                if time.time() - last_ud_sync >= UD_ACTIVE_SYNC_S:
+                    last_ud_sync = time.time()
+                    _HEARTBEAT["ud_quick_sync"] = underdog_sync.sync_underdog(max_pages=1)
+                    _HEARTBEAT["ud_quick_sync_ts"] = time.time()
+                    # proof log: every new entry recorded within ~2 min
+                    from . import underdog_dashboard, underdog_proof
+                    underdog_proof.record(underdog_dashboard.TRACK_START)
+                snap = underdog_lines.snapshot_if_due()
+                if snap is not None:
+                    _HEARTBEAT.update({"snapshot_ts": time.time(), "snapshot": snap})
                 pinnacle_props.snapshot_games_if_due()
-        except Exception:  # noqa: BLE001 - keep the loop alive
+            _HEARTBEAT.pop("error", None)
+        except Exception as e:  # noqa: BLE001 - keep the loop alive
+            _HEARTBEAT.update({"error": str(e)[:300], "error_ts": time.time()})
             log.exception("underdog line snapshot failed")
-        time.sleep(60)
+        time.sleep(30)
 
 
 def _account_filters(query: str) -> dict:
@@ -93,8 +118,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_json(self, obj, status=200):
         body = json.dumps(obj, default=str).encode("utf-8")
+        gz = len(body) > 20000 and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if gz:   # the simulation payload is tens of MB as plain JSON (2026-11-28)
+            import gzip
+            body = gzip.compress(body, 5)
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -103,6 +134,67 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path in ("/", "/index.html"):
             self._send_file("index.html", "text/html")
+        elif url.path in ("/screener", "/screener.html", "/arbs", "/pickem"):   # +EV, arbitrage, pick'em (same file)
+            self._send_file("screener.html", "text/html")
+        elif url.path in ("/game", "/game.html"):
+            self._send_file("game.html", "text/html")
+        elif url.path == "/api/game":
+            from .ev_screener import SCREENER
+            q = parse_qs(url.query)
+            g = lambda k, d: (q.get(k) or [d])[0]  # noqa: E731
+            try:
+                self._send_json(SCREENER.game_api(g("q", ""), g("event", ""), float(g("bankroll", "1000")),
+                                                  float(g("kelly", "0.25")), float(g("max", "50"))))
+            except Exception as e:  # noqa: BLE001
+                log.exception("game api failed")
+                self._send_json({"error": str(e)}, status=500)
+        elif url.path in ("/sim", "/sim.html"):
+            self._send_file("sim.html", "text/html")
+        elif url.path in ("/predicts", "/predicts.html"):
+            self._send_file("predicts.html", "text/html")
+        elif url.path == "/api/screener/fair":
+            from .ev_screener import SCREENER
+            try:
+                q = parse_qs(url.query)
+                self._send_json(SCREENER.fair_api((q.get("q") or [""])[0], (q.get("league") or [""])[0],
+                                                  int((q.get("limit") or ["400"])[0]), demo=q.get("demo") == ["1"]))
+            except Exception as e:  # noqa: BLE001
+                log.exception("fair-line api failed")
+                self._send_json({"error": str(e)}, status=500)
+        elif url.path == "/api/sim/bet":
+            from . import screener_sim
+            try:
+                r = screener_sim.bet_detail(int((parse_qs(url.query).get("id") or ["0"])[0]))
+                self._send_json(r if r else {"error": "not found"}, status=200 if r else 404)
+            except Exception as e:  # noqa: BLE001
+                log.exception("sim bet api failed")
+                self._send_json({"error": str(e)}, status=500)
+        elif url.path == "/api/sim":
+            from . import screener_sim
+            try:
+                q = parse_qs(url.query)
+                dates = [d for d in ((q.get("dates") or [""])[0]).split(",") if d]
+                self._send_json(screener_sim.api_data(float((q.get("days") or ["30"])[0]), dates=dates,
+                                                      tz_offset_min=int(float((q.get("tz") or ["0"])[0])),
+                                                      run=int((q.get("run") or ["0"])[0]) or None))
+            except Exception as e:  # noqa: BLE001
+                log.exception("sim api failed")
+                self._send_json({"error": str(e)}, status=500)
+        elif url.path == "/api/ev/lines":
+            from . import ev_line_tracker
+            try:
+                q = parse_qs(url.query)
+                self._send_json(ev_line_tracker.api_data(float((q.get("days") or ["14"])[0])))
+            except Exception as e:  # noqa: BLE001
+                log.exception("line tracker api failed")
+                self._send_json({"error": str(e)}, status=500)
+        elif url.path == "/api/screener":
+            from .ev_screener import SCREENER
+            try:
+                self._send_json(SCREENER.api(demo=parse_qs(url.query).get("demo") == ["1"]))
+            except Exception as e:  # noqa: BLE001
+                log.exception("screener api failed")
+                self._send_json({"error": str(e)}, status=500)
         elif url.path in ("/accounts", "/accounts.html"):
             # The separate accounts page was folded into the main tracker.
             self.send_response(302)
@@ -124,6 +216,31 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 log.exception("account api_data() failed")
                 self._send_json({"error": str(e)}, status=500)
+        elif url.path in ("/api/underdog/entries.csv", "/api/underdog/proof.json"):
+            try:
+                from . import underdog_dashboard
+                csv_text, proof = underdog_dashboard.export_data()
+                stamp = time.strftime("%Y%m%d")
+                if url.path.endswith(".csv"):
+                    body, ctype, name = csv_text.encode("utf-8"), "text/csv", f"underdog-record-{stamp}.csv"
+                else:
+                    body, ctype, name = json.dumps(proof, indent=2).encode("utf-8"), "application/json", f"underdog-proof-{stamp}.json"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:  # noqa: BLE001
+                log.exception("underdog export failed")
+                self._send_json({"error": str(e)}, status=500)
+        elif url.path == "/api/underdog":
+            try:
+                from . import underdog_dashboard
+                self._send_json(underdog_dashboard.api_data(dict(_HEARTBEAT)))
+            except Exception as e:  # noqa: BLE001
+                log.exception("underdog dashboard failed")
+                self._send_json({"error": str(e)}, status=500)
         elif self.path == "/api/data":
             try:
                 self._send_json(ev_bet_analysis.api_data())
@@ -133,7 +250,77 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
     def do_POST(self):  # noqa: N802
+        if self.path.startswith("/api/screener/"):
+            from . import ev_screener
+            try:
+                body = self._body()
+                if self.path == "/api/screener/bet":
+                    bet = ev_screener.SCREENER.find(body.get("key", ""), demo=bool(body.get("demo")))
+                    if bet is None:
+                        return self._send_json({"error": "that price is no longer on the board"}, status=404)
+                    stake = float(body["stake"]) if body.get("stake") not in (None, "") else None
+                    odds = float(body["odds"]) if body.get("odds") not in (None, "") else None
+                    self._send_json({"id": ev_screener.log_bet(bet, stake, odds, demo=bool(body.get("demo")))})
+                elif self.path == "/api/screener/arb":
+                    arb = ev_screener.SCREENER.find(body.get("key", ""), demo=bool(body.get("demo")), kind="arbs")
+                    if arb is None:
+                        return self._send_json({"error": "that arb is no longer on the board"}, status=404)
+                    self._send_json({"ids": ev_screener.log_arb(arb, body.get("legs") or [], demo=bool(body.get("demo")))})
+                elif self.path == "/api/screener/bet/result":
+                    ev_screener.set_result(int(body["id"]), body.get("result") or None)
+                    self._send_json({"ok": True})
+                elif self.path == "/api/screener/bet/delete":
+                    ev_screener.delete_bet(int(body["id"]))
+                    self._send_json({"ok": True})
+                else:
+                    self.send_error(404)
+            except (KeyError, ValueError) as e:
+                self._send_json({"error": str(e)}, status=400)
+            except Exception as e:  # noqa: BLE001
+                log.exception("screener action failed")
+                self._send_json({"error": str(e)}, status=500)
+            return
+        if self.path == "/api/sim/manual":
+            from . import screener_sim
+            from .ev_screener import SCREENER
+            try:
+                body = self._body()
+                line = SCREENER.find_fair(body.get("key", ""))
+                if line is None:
+                    return self._send_json({"error": "that line is no longer on the board - refresh"}, status=404)
+                cents = float(body["price"])
+                self._send_json(screener_sim.record_manual(line, body.get("side", "a"), cents / 100,
+                                                           body.get("book") or "fanduelpredicts"))
+            except (KeyError, ValueError, TypeError) as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
+        if self.path == "/api/sim/runs":      # {action: "new", name} | {action: "rename", id, name}
+            from . import screener_sim
+            try:
+                b = self._body()
+                if b.get("action") == "new":
+                    r = screener_sim.new_run(str(b.get("name") or ""))
+                elif b.get("action") == "rename":
+                    screener_sim.rename_run(int(b["id"]), str(b.get("name") or ""))
+                    r = {}
+                else:
+                    raise ValueError("unknown action")
+                self._send_json({"ok": True, **r})
+            except (KeyError, ValueError, TypeError) as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
+        if self.path == "/api/sim/settings":
+            from . import screener_sim
+            try:
+                self._send_json({"ok": True, "settings": screener_sim.save_settings(self._body())})
+            except (KeyError, ValueError, TypeError) as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
         if self.path == "/api/accounts/sync":
             try:
                 self._send_json(_run_account_sync())
@@ -177,6 +364,11 @@ def main():
         threading.Thread(target=_line_snapshot_loop, daemon=True, name="underdog-lines").start()
         print(f"Syncing Kalshi + Polymarket account history every "
               f"{config.ACCOUNT_SYNC_INTERVAL_S / 60:.0f} min (All bets tab)")
+    from .ev_screener import SCREENER
+    threading.Thread(target=SCREENER.loop, daemon=True, name="ev-screener").start()
+    from . import screener_sim
+    screener_sim.start_live_thread()     # live paper bets: in-play games every few seconds
+    print(f"+EV screener: http://127.0.0.1:{args.port}/screener (live once SPORTSGAMEODDS_API_KEY works)")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), _Handler)
     print(f"Dashboard running at http://127.0.0.1:{args.port} (Ctrl+C to stop)")
     print("Real trading data - stays on this machine, nothing is uploaded anywhere.")

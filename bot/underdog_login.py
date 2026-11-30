@@ -162,6 +162,16 @@ def capture(refresh: bool = False, minutes: float = 20.0) -> bool:
             try:
                 while time.time() < deadline and ctx.pages:
                     ctx.pages[0].wait_for_timeout(1000)
+                    # Close as soon as the login is complete (token + refresh
+                    # token; bet-history params fall back to underdog_sync's
+                    # defaults, which work). Found 2026-11-26: a window
+                    # left open keeps renewing the single-use refresh token
+                    # itself, and a sync running at the same time spent the
+                    # same token -> Underdog revoked the whole login.
+                    if state["headers"] and state["refresh"]:
+                        ctx.pages[0].wait_for_timeout(3000)   # let the last writes land
+                        print("  Login saved - closing the window.")
+                        break
             except Exception:  # noqa: BLE001 - the user closed the window
                 pass
         try:

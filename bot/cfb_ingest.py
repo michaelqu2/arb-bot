@@ -1328,7 +1328,7 @@ def normalize_kalshi_team_total(mk: dict) -> tuple:
                           ask_size=_num(mk.get("yes_ask_size_fp"))),
         "no": SpreadSide(side="no", ref=ticker,
                          bid=_num(mk.get("no_bid_dollars")), ask=no_ask,
-                         price_source="kalshi_top_of_book"),
+                         price_source="kalshi_top_of_book", kalshi_side="no"),
     }
 
     total = NormalizedTeamTotal(
@@ -1547,7 +1547,7 @@ def normalize_kalshi_overtime(mk: dict) -> tuple:
                           ask_size=_num(mk.get("yes_ask_size_fp"))),
         "no": SpreadSide(side="no", ref=ticker,
                          bid=_num(mk.get("no_bid_dollars")), ask=no_ask,
-                         price_source="kalshi_top_of_book"),
+                         price_source="kalshi_top_of_book", kalshi_side="no"),
     }
 
     ot = NormalizedOvertime(

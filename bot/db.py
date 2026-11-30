@@ -1511,9 +1511,30 @@ CREATE TABLE IF NOT EXISTS acct_sync_state (
 """
 
 
+_WAL_DONE: set = set()
+
+
+def _ensure_wal(conn, path) -> None:
+    """Switch the file to WAL once per process (2026-11-28: the tracker, ev_main and
+    ev_live share one 4 GB file; in the default journal mode a reader waits on any
+    writer, and the tracker hit "database is locked" 143 times in a morning). WAL
+    lets reads run while one process writes. The setting is stored in the file, so
+    this is a no-op after the first success; a failure (another process mid-write)
+    is retried on the next connection."""
+    if path in _WAL_DONE or path == ":memory:":
+        return
+    try:
+        if conn.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal":
+            _WAL_DONE.add(path)
+    except sqlite3.OperationalError:
+        pass
+
+
 @contextmanager
 def get_conn():
-    conn = sqlite3.connect(config.DB_PATH)
+    # 30 s wait instead of the default 5 s before giving up on a lock
+    conn = sqlite3.connect(config.DB_PATH, timeout=30)
+    _ensure_wal(conn, config.DB_PATH)
     try:
         yield conn
         conn.commit()

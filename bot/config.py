@@ -1095,7 +1095,26 @@ EV_LIVE_SNAPSHOT_DELAYS_S = tuple(
 # isn't flagged - nothing was above threshold at the moment of the flip
 # (BYU-Colorado State had just converged to ~0% edge), so this armed the
 # pipeline for the NEXT signal rather than firing immediately.
-EV_DRY_RUN = False
+# 2026-11-27: back to paper (Michael: "right now just start with simulation and
+# testing"), after ev_live bought an in-play team total on ONE sharp book
+# (+20% "edge") and lost. Set EV_DRY_RUN=0 in .env to send real orders again.
+EV_DRY_RUN = os.getenv("EV_DRY_RUN", "1").strip().lower() not in ("0", "false", "no", "")
+# Paper-only lower bet bar (2026-11-28, Michael: "yea lower it"): at 5% the
+# paper bot placed nothing (best edge in a day was ~2.9%), so its simulation row
+# stayed empty. EV_PAPER_BOT_MIN_EDGE (default 0.02) replaces MIN_EV_EDGE ONLY
+# while EV_DRY_RUN is on - turning real orders on (EV_DRY_RUN=0) puts the 5%
+# bar back automatically.
+REAL_MIN_EV_EDGE = MIN_EV_EDGE
+if EV_DRY_RUN:
+    MIN_EV_EDGE = float(os.getenv("EV_PAPER_BOT_MIN_EDGE", "0.02"))
+# Paper-only rules matching the simulation (2026-11-29, Michael: "start first
+# step"): a lone sharp book counts at the normal bet bar (real orders keep
+# EV_SINGLE_BOOK_MIN_EDGE, 15%), in play only while its price is <= 120 s old;
+# and the wide scan may bet a game more often. None of these apply with
+# EV_DRY_RUN=0.
+EV_PAPER_SINGLE_BOOK_MIN_EDGE = float(os.getenv("EV_PAPER_SINGLE_BOOK_MIN_EDGE", str(MIN_EV_EDGE)))
+EV_PAPER_LIVE_MAX_SHARP_AGE_S = float(os.getenv("EV_PAPER_LIVE_MAX_SHARP_AGE_S", "120"))
+EV_PAPER_MAX_BETS_PER_GAME = int(os.getenv("EV_PAPER_MAX_BETS_PER_GAME", "20"))
 # +EV's own trade-size/risk caps, deliberately SEPARATE from and smaller
 # than MAX_TRADE_SIZE_DOLLARS/MAX_DAILY_LOSS_DOLLARS/MAX_CONCURRENT_
 # POSITIONS above: a +EV bet is UNHEDGED (can lose the full stake outright,

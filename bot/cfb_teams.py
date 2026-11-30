@@ -109,6 +109,9 @@ _ALIASES = {
     # Kalshi abbreviates the whole "North Carolina" prefix, not just
     # "State" - the general suffix rule alone isn't enough here.
     "nc state": "north carolina state",
+    # Pinnacle's name (via Owls, 2026-11-29) for the school Kalshi calls "Miami" -
+    # "Miami (OH)" is a different team and keeps its own key.
+    "miami florida": "miami",
     # Genuinely different short forms per venue, not a State/St. pattern.
     "umass": "massachusetts",
     "uconn": "connecticut",

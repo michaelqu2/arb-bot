@@ -768,24 +768,51 @@ def filter_rows(rows: list[dict], days: int | None = None, origin: str | None = 
     return out
 
 
+_EXCLUDED_PATH = __import__("pathlib").Path(__file__).with_name("excluded_bets.json")
+
+
+def excluded_bets() -> set[tuple[str, str]]:
+    """(venue, market) pairs the tracker leaves out of every number - bets
+    hedged off-exchange, e.g. the 2026-11-09 day Michael hedged with someone
+    else. Listed in bot/excluded_bets.json."""
+    try:
+        data = json.loads(_EXCLUDED_PATH.read_text())
+    except (OSError, ValueError):
+        return set()
+    return {(e["venue"], e["market"]) for e in data.get("excluded", [])}
+
+
 def all_ledger_rows() -> list[dict]:
-    """Every bet on every venue, with CLV attached - one row shape."""
-    from . import account_clv as clv, underdog_clv, underdog_lines, underdog_sync as ud
+    """Every bet on every venue, with CLV attached - one row shape.
+    Bets in bot/excluded_bets.json are dropped."""
+    skip = excluded_bets()
+    return [r for r in _all_ledger_rows() if (r["venue"], r["market"]) not in skip]
+
+
+def _all_ledger_rows() -> list[dict]:
+    from . import account_clv as clv
     fills = db.list_acct_fills()
     rows = build_ledger(fills, db.list_acct_settlements())
     clv.attach_clv(rows, fills, db.list_acct_clv())
     from . import cross_venue_clv, pinnacle_props
     cross_venue_clv.attach(rows)
     pinnacle_props.attach_games(rows)
+    return rows + underdog_ledger_rows()
+
+
+def underdog_ledger_rows() -> list[dict]:
+    """Underdog entries with every kickoff line attached (Kalshi props,
+    Underdog's own board, Pinnacle) and one CLV per leg. Used by the All-bets
+    tab and on its own by the Underdog dashboard (bot/underdog_dashboard.py)."""
+    from . import pinnacle_props, underdog_clv, underdog_lines, underdog_sync as ud
     ud_rows = ud.ledger_rows(db.list_ud_entries())
     underdog_clv.attach(ud_rows)
     underdog_lines.attach(ud_rows)
-    from . import pinnacle_props
     pinnacle_props.attach(ud_rows)
     underdog_clv.combine(ud_rows)
     for r in ud_rows:
         r.update({"clv_kind": None, "clv_pts": None, "clv_status": "pickem"})
-    return rows + ud_rows
+    return ud_rows
 
 
 def bet_detail(venue: str, market: str) -> dict | None:

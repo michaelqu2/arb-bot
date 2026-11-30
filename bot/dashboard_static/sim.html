@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Paper Bet Simulation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+  /* Odds screeners (2026-11-26), in the Bet Tracker's "Studio" style. One
+     file, two separate pages: /screener = +EV, /arbs = arbitrage (Michael:
+     "i like it more seperated and utilize both the side and the top dashboard
+     options"). The TOP bar switches between pages (Bet Tracker / +EV / Arb);
+     the SIDE bar holds this page's own views and every adjustment, so the
+     board itself stays uncluttered. Theme + accent come from the tracker's
+     Options (localStorage "betTrackerOptions"), so the pages always match. */
+  :root {
+    --sans: "Inter", -apple-system, "Segoe UI", sans-serif; --serif: "Instrument Serif", Georgia, serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace; --display: "Archivo", "Inter", sans-serif;
+    --bg: #ebe6dd; --panel: #f3efe8; --panel-2: #e6e0d5; --row-hover: rgba(11,11,10,.035);
+    --border: rgba(11,11,10,.14); --border-2: rgba(11,11,10,.26); --text: #0b0b0a; --muted: #5f5a52; --muted-2: #6f695f;
+    --ev: #1d7a4b; --ev-dim: rgba(29,122,75,.12); --on-ev: #ffffff; --red: #c23a2c; --gold: #8a600c;
+    --accent: #ff6b2b; --glow: none; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #0b0b0a; --panel: #141412; --panel-2: #1e1d1a; --row-hover: rgba(235,230,221,.035);
+    --border: rgba(235,230,221,.14); --border-2: rgba(235,230,221,.28); --text: #ebe6dd; --muted: #a29b8f; --muted-2: #8f887c;
+    --ev: #4cc58a; --ev-dim: rgba(76,197,138,.13); --on-ev: #06130c; --red: #ff6a5a; --gold: #e9c46a;
+    --glow: radial-gradient(ellipse 900px 520px at 50% -140px, rgba(255,107,43,.16), transparent 70%); color-scheme: dark; } }
+  :root[data-theme="dark"] {
+    --bg: #0b0b0a; --panel: #141412; --panel-2: #1e1d1a; --row-hover: rgba(235,230,221,.035);
+    --border: rgba(235,230,221,.14); --border-2: rgba(235,230,221,.28); --text: #ebe6dd; --muted: #a29b8f; --muted-2: #8f887c;
+    --ev: #4cc58a; --ev-dim: rgba(76,197,138,.13); --on-ev: #06130c; --red: #ff6a5a; --gold: #e9c46a;
+    --glow: radial-gradient(ellipse 900px 520px at 50% -140px, rgba(255,107,43,.16), transparent 70%); color-scheme: dark; }
+  :root[data-accent="flare"] { --accent: #ff6b2b; }
+  :root[data-accent="cobalt"] { --accent: #4262ff; }
+  :root[data-accent="moss"] { --accent: #3e7d5b; }
+  :root[data-accent="brass"] { --accent: #b39469; }
+  :root { --accent-dim: color-mix(in srgb, var(--accent) 16%, transparent); --pad: 11px; }
+  :root[data-density="compact"] { --pad: 6px; }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0 auto; max-width: 1640px; padding: 0 clamp(16px, 3vw, 40px) 60px; color: var(--text);
+    font: 14px/1.45 var(--sans); background: var(--glow) no-repeat, var(--bg); }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: inherit; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+
+  /* --- top bar: switch between pages ----------------------------------------- */
+  .topnav { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border); margin-bottom: 22px; flex-wrap: wrap; }
+  .brand { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 15px; letter-spacing: -0.02em; text-transform: uppercase; text-decoration: none; }
+  .brand i { color: var(--accent); font-style: normal; }
+  .pages { display: flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .pages::-webkit-scrollbar { display: none; }
+  .pages a { text-decoration: none; color: var(--muted); padding: 7px 15px; border-radius: 999px; font-weight: 500; font-size: 13px; white-space: nowrap; }
+  .pages a:hover { color: var(--text); }
+  .pages a.on { color: var(--bg); background: var(--text); }
+  .pages .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
+  .topnav .sp { flex: 1; }
+
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+  h1 { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: clamp(26px, 4.4vw, 52px); overflow-wrap: anywhere; line-height: .95;
+    margin: 0; letter-spacing: -0.03em; text-transform: uppercase; }
+  h1 i { color: var(--accent); font-family: var(--serif); font-weight: 400; font-stretch: 100%; text-transform: none; font-size: 1.1em; padding: 0 .06em; }
+  .head .line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  .meta { color: var(--muted); font: 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+  .tagline { font-family: var(--serif); font-style: italic; font-size: 20px; color: var(--muted); line-height: 1.35; max-width: 520px; text-align: right; }
+  .status { display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); letter-spacing: .08em;
+    text-transform: uppercase; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-2); color: var(--muted); }
+  .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-2); }
+  .status.live { color: var(--ev); border-color: var(--ev); }
+  .status.live i { background: var(--ev); animation: pulse 2s infinite; }
+  .status.demo { color: var(--gold); border-color: var(--gold); }
+  .status.demo i { background: var(--gold); }
+  .status.off { color: var(--red); border-color: var(--red); }
+  .status.off i { background: var(--red); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+  .btn { background: transparent; border: 1px solid var(--text); color: var(--text); padding: 8px 14px; border-radius: 999px;
+    cursor: pointer; font: 500 13px var(--sans); white-space: nowrap; text-decoration: none; display: inline-block; }
+  .btn:hover { background: var(--panel-2); }
+  .btn.primary { background: var(--text); color: var(--bg); }
+  .btn.primary:hover { filter: brightness(1.15); background: var(--text); }
+  .btn.sm { padding: 4px 11px; font-size: 12px; }
+  .icon { width: 36px; height: 36px; padding: 0; display: inline-grid; place-items: center; }
+
+  /* --- side bar: this page's views + every adjustment --------------------------- */
+  .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 36px; align-items: start; }
+  .side { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; scrollbar-width: thin; padding-right: 4px; }
+  .views { display: flex; flex-direction: column; gap: 3px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); margin-bottom: 18px; }
+  .view { background: none; border: 0; border-radius: 10px; padding: 9px 12px; text-align: left; cursor: pointer; color: var(--muted); font-weight: 500; }
+  .view:hover { color: var(--text); }
+  .view.on { color: var(--bg); background: var(--text); }
+  .view .tn { font-family: var(--mono); font-size: 11px; opacity: .6; margin-right: 6px; }
+  .view .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
+  .view .td { display: block; font-size: 11px; opacity: .75; font-weight: 400; margin-top: 1px; }
+  .side-title { font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; margin: 0 0 8px 4px;
+    display: flex; justify-content: space-between; align-items: center; }
+  .side-title button { background: none; border: 0; color: var(--muted); font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; text-decoration: underline; }
+  details.grp { border-top: 1px solid var(--border); padding: 4px 4px 10px; }
+  details.grp:last-of-type { border-bottom: 1px solid var(--border); }
+  details.grp summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0;
+    font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  details.grp summary::-webkit-details-marker { display: none; }
+  details.grp summary::after { content: "+"; color: var(--muted); font-weight: 400; margin-left: auto; }
+  details.grp[open] summary::after { content: "–"; }
+  .ctl { margin: 8px 0 12px; }
+  .ctl > label, .ctl .lab { display: flex; justify-content: space-between; gap: 8px; font: 500 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .ctl .val { color: var(--text); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field { width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; min-width: 0; font-size: 13px; }
+  .field:focus { outline: 2px solid var(--accent-dim); border-color: var(--accent); }
+  /* run tabs: the simulation recording now, and every finished one (2026-11-30) */
+  .runs { display: flex; align-items: flex-end; gap: 4px; border-bottom: 1px solid var(--border-2); margin: 4px 0 20px; overflow-x: auto; scrollbar-width: thin; }
+  .run { border: 1px solid transparent; border-bottom: 0; background: transparent; border-radius: 10px 10px 0 0; padding: 10px 16px 9px; cursor: pointer; color: var(--muted); text-align: left; white-space: nowrap; margin-bottom: -1px; }
+  .run:hover { color: var(--text); }
+  .run.on { background: var(--panel); border-color: var(--border-2); color: var(--text); box-shadow: 0 1px 0 var(--panel); }
+  .run b { display: block; font-size: 14px; font-weight: 600; }
+  .run b i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ev); margin-right: 7px; vertical-align: 1px; }
+  .run span { font-family: var(--mono); font-size: 11px; color: var(--muted-2); }
+  .runs .sp { flex: 1; }
+  .runs .btn { margin: 0 0 8px; white-space: nowrap; }
+  .oldrun { margin: -6px 0 16px; padding: 9px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
+  .more { display: block; margin: 10px auto; }
+  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seg button { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 5px 12px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  .seg button:hover { color: var(--text); }
+  .dp-m { font-size: 11.5px; color: var(--muted); margin: 8px 0 4px; display: flex; justify-content: space-between; }
+  .dp-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .dp-g .h { font-size: 10px; color: var(--muted); text-align: center; }
+  .dp-d { border: 1px solid var(--border); background: transparent; border-radius: 6px; padding: 3px 0; cursor: pointer; color: var(--muted); font-size: 11px; line-height: 1.2; text-align: center; }
+  .dp-d b { display: block; font-size: 12px; color: var(--text); font-weight: 600; }
+  .dp-d.none { opacity: .35; cursor: default; }
+  .dp-d.pos { border-color: color-mix(in srgb, var(--ev) 60%, var(--border)); }
+  .dp-d.neg { border-color: color-mix(in srgb, var(--red) 60%, var(--border)); }
+  .dp-d.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .dp-d.on b { color: var(--bg); }
+  .dp-clear { margin-top: 6px; border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 3px 10px; cursor: pointer; color: var(--muted); font-size: 12px; }
+  .seg button.on { border-color: var(--text); color: var(--bg); background: var(--text); }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; cursor: pointer; }
+  .chk input { accent-color: var(--accent); }
+  .chk .n { margin-left: auto; font: 11px var(--mono); color: var(--muted-2); }
+  .booklist { max-height: 260px; overflow: auto; margin-top: 6px; }
+  .help { color: var(--muted-2); font-size: 12px; margin-top: 6px; line-height: 1.45; }
+  .help code { font-family: var(--mono); font-size: 11.5px; }
+  .adj-toggle { display: none; }
+
+  .banner { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-radius: 4px;
+    margin-bottom: 22px; border: 1px solid; font-size: 13px; }
+  .banner.demo { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 9%, transparent); }
+  .banner.off { border-color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
+  .banner code { font-family: var(--mono); font-size: 12px; border: 1px solid var(--border); padding: 2px 7px; border-radius: 4px; }
+
+  /* stat strip = the tracker's hero grid */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border); margin-bottom: 22px; counter-reset: hn; }
+  .stat { padding: 14px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); counter-increment: hn; }
+  .stat .l { font-family: var(--mono); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 6px; }
+  .stat .l::before { content: counter(hn, decimal-leading-zero) " / "; color: var(--accent); }
+  .stat .v { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 26px; letter-spacing: -0.04em; line-height: 1.05; }
+  .stat .s { font-size: 12px; color: var(--muted-2); margin-top: 4px; }
+  .pos { color: var(--ev); } .neg { color: var(--red); } .muted { color: var(--muted); } .dim { color: var(--muted-2); }
+  .tbl { border-top: 1px solid var(--text); }
+  table { width: 100%; border-collapse: collapse; }
+  thead th { text-align: left; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+    padding: 10px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+  thead th.r, td.r { text-align: right; }
+  thead th.sorted { color: var(--text); }
+  thead th.nosort { cursor: default; }
+  tbody tr.bet { border-bottom: 1px solid var(--border); cursor: pointer; }
+  tbody tr.bet:hover, tbody tr.bet.open { background: var(--row-hover); }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: 12px; color: var(--muted); }
+  .chip:hover { color: var(--text); }
+  .chip.on { color: var(--bg); border-color: var(--text); background: var(--text); }
+  .chip .c { opacity: .7; margin-left: 5px; font-family: var(--mono); font-size: 11px; }
+  .tagline { font-family: var(--serif); font-style: italic; font-size: 20px; color: var(--muted); line-height: 1.35; max-width: 520px; text-align: right; }
+    .tagline { text-align: left; }
+  .tag { display: inline-block; font: 600 10px var(--mono); letter-spacing: .04em; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--border-2); color: var(--muted); margin-left: 4px; }
+  .tag.warn { color: var(--gold); border-color: var(--gold); }  /* Simulation page (2026-11-27): paper bets the screeners would have
+     placed, per book; pregame judged by the closing line, live by how the
+     line moved after the bet. Same look as the screeners. */
+  .sec { margin-bottom: 34px; }
+  .sec h2 { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 22px; letter-spacing: -0.03em; text-transform: uppercase; margin: 0 0 4px; }
+  .sec h2 .n { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 500; letter-spacing: .06em; margin-right: 8px; }
+  .sec .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; max-width: 820px; }
+  .bookhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 18px 0 6px; }
+  .bookhead b { font-family: var(--display); font-weight: 800; font-stretch: 115%; font-size: 17px; text-transform: uppercase; letter-spacing: -0.02em; }
+  .bookhead .meta { margin-left: auto; }
+  .scorebar { display: inline-block; width: 46px; height: 6px; border-radius: 3px; background: var(--panel-2); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .scorebar i { display: block; height: 100%; background: var(--ev); }
+  .scorebar.lo i { background: var(--muted-2); }
+  .tag.ok { color: var(--ev); border-color: var(--ev); }
+  .tag.live { color: var(--red); border-color: var(--red); }
+  td.r, th.r { text-align: right; }
+  .tbl { overflow-x: auto; }
+  .tbl td { white-space: nowrap; }
+  .tbl td.wrap { white-space: normal; min-width: 220px; }
+  tr.click { cursor: pointer; border-bottom: 1px solid var(--border); }
+  tr.click:hover { background: var(--row-hover); }
+  tbody tr { border-bottom: 1px solid var(--border); }
+  tr.detail td { background: var(--row-hover); padding: 12px 16px; white-space: normal; }
+  .marks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .mk { border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font: 12px var(--mono); }
+  .mk .t { color: var(--muted); display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; }
+  .curve { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .cv { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; background: var(--panel); }
+  .cv .t { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .cv .v { font-family: var(--display); font-weight: 800; font-stretch: 120%; font-size: 21px; letter-spacing: -0.03em; margin-top: 3px; }
+  .cv .s { font-size: 11.5px; color: var(--muted-2); }
+  main { min-width: 0; }
+  .empty { padding: 26px 0; color: var(--muted); }
+  .note { color: var(--muted-2); font-size: 12px; margin-top: 8px; }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; gap: 18px; }
+    .side { position: static; max-height: none; }
+  }
+  .setgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .setcard { border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; background: var(--panel); }
+  .setcard h3 { margin: 0 0 10px; font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .setrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 8px 0; font-size: 13px; }
+  .setrow input.field { width: 110px; text-align: right; }
+  .setrow select.field { width: 170px; }
+  .ptbl td, .ptbl th { padding: 4px 6px; font-size: 12px; }
+  .ptbl input.field { width: 64px; padding: 4px 8px; text-align: right; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; max-width: 720px; }
+  .sidebox { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
+  .sidebox.me { border-color: var(--ev); }
+  .sidebox .t { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .legs { display: flex; flex-direction: column; gap: 2px; }
+  .lb th[data-es] { cursor: pointer; user-select: none; white-space: nowrap; }
+  .lb th[data-es]:hover { color: var(--text); }
+  .lb th.on { color: var(--accent); }
+  .lb tr.lbrow { cursor: pointer; }
+  .lb tr.lbrow:hover td { background: var(--accent-dim); }
+  .lb tr.lbrow.open td { background: var(--accent-dim); border-bottom-color: transparent; }
+  .lb tbody#eachTop tr td { background: var(--panel-2); font-weight: 600; }
+  .lb tbody#eachTop tr:last-child td { border-bottom: 2px solid var(--border); }
+  .lb td.bk { white-space: nowrap; }
+  .lb td { vertical-align: top; }
+  .nw { white-space: nowrap; }
+  .lb th, .lb td { padding-left: 8px; padding-right: 8px; }
+  .lb th:first-child, .lb td.bk { position: sticky; left: 0; z-index: 1; background: var(--bg); }
+  .lb tbody#eachTop td.bk { background: var(--panel-2); }
+  .lb tr.lbrow:hover td.bk, .lb tr.lbrow.open td.bk { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
+  .lb td { white-space: normal; } .lb .sub2 { white-space: normal; line-height: 1.3; }
+  .lb .sub2 { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+  .vd { display: inline-block; font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; background: var(--panel-2); color: var(--muted); white-space: nowrap; }
+  .vd.ok { background: color-mix(in srgb, var(--ev) 16%, transparent); color: var(--ev); }
+  .vd.bad { background: color-mix(in srgb, var(--red) 16%, transparent); color: var(--red); }
+  .vd.mid { background: color-mix(in srgb, #b98a1a 18%, transparent); color: #b98a1a; }
+  .lb tr.lbdetail > td { padding: 0 0 14px; background: var(--accent-dim); }
+  .lb tr.lbdetail .eachbox { margin: 0 10px; }
+  .lb-tools { display: flex; gap: 16px; align-items: center; margin: 10px 0 6px; flex-wrap: wrap; }
+  .explain { margin: 10px 0 4px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; background: var(--panel); }
+  .explain summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  .ex-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px 22px; margin-top: 10px; font-size: 13px; line-height: 1.5; }
+  .spark { width: 100%; height: 120px; display: block; }
+  .eachbox { border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<header class="topnav">
+  <a class="brand" href="/">Bet<i>·</i>Tracker</a>
+  <nav class="pages" aria-label="Pages">
+    <a href="/">Bet Tracker</a>
+    <a href="/screener">+EV Screener</a>
+    <a href="/arbs">Arb Screener</a>
+    <a href="/pickem">Pick'em</a>
+    <a href="/game">Game</a>
+    <a href="/predicts">FanDuel Predicts</a>
+    <a href="/sim" class="on">Simulation</a>
+  </nav>
+  <span class="sp"></span>
+  <span class="status" id="status"><i></i><span>loading</span></span>
+  <button class="btn icon" id="themeBtn" title="Light / dark (shared with the Bet Tracker)">◐</button>
+</header>
+
+<div class="head">
+  <div>
+    <h1>Paper <i>bets</i></h1>
+    <div class="line"><span class="meta" id="meta"></span></div>
+  </div>
+  <div class="tagline">What the screeners would have bet, by book: +EV bets, pick'em entries and arbs. Pregame is judged by the closing line; live by where the line went in the seconds after the bet.</div>
+</div>
+
+<div class="runs" id="runs"></div>
+<div class="oldrun" id="oldRun" hidden></div>
+
+<div class="layout">
+  <aside class="side">
+    <div class="views" id="views">
+      <button class="view on" data-view="now"><span class="tn">01</span>Likely placed now<span class="cnt" id="cNow"></span><span class="td">Bets on the board, best first, by book</span></button>
+      <button class="view" data-view="books"><span class="tn">02</span>+EV results by book<span class="td">Won, lost, profit, CLV per book</span></button>
+      <button class="view" data-view="each"><span class="tn">03</span>Each book on its own<span class="td">One simulation per book, plus overall</span></button>
+      <button class="view" data-view="moves"><span class="tn">04</span>Line after the bet<span class="td">Pregame CLV · live 5 s to 5 min</span></button>
+      <button class="view" data-view="bets"><span class="tn">05</span>Every +EV bet<span class="cnt" id="cBets"></span><span class="td">Both sides, every reading</span></button>
+      <button class="view" data-view="slips"><span class="tn">06</span>Pick'em entries<span class="cnt" id="cSlips"></span><span class="td">Paper entries built from the best picks</span></button>
+      <button class="view" data-view="arbs"><span class="tn">07</span>Arbs<span class="cnt" id="cArbs"></span><span class="td">Locked profit, how long they lasted</span></button>
+      <button class="view" data-view="settings"><span class="tn">08</span>Thresholds<span class="td">What counts as a bet to place</span></button>
+    </div>
+    <div class="side-title">Filters <button id="reset">Reset</button></div>
+    <details class="grp" open><summary>Bets</summary>
+      <div class="ctl"><div class="lab">Pregame or live</div><div class="seg" id="sPhase"><button data-v="all">All</button><button data-v="pregame">Pregame</button><button data-v="live">Live</button></div></div>
+      <div class="ctl"><div class="lab">Kind</div><div class="seg" id="sKind"><button data-v="all">All</button><button data-v="ev">Sportsbook +EV</button><button data-v="pickem">Pick'em picks</button></div></div>
+      <div class="ctl"><div class="lab">Books</div><div class="seg" id="sRegion"><button data-v="all">All</button><button data-v="california">California</button><button data-v="pickem">Pick'em apps</button><button data-v="offshore">Offshore</button><button data-v="us">US legal</button></div></div>
+      <div class="ctl"><label>One book</label><select class="field" id="fBook"><option value="">Every book</option></select></div>
+      <div class="ctl"><label>League</label><select class="field" id="fLeague"><option value="">Every league</option></select></div>
+      <div class="ctl" id="daysCtl"><div class="lab">Placed in the last</div><div class="seg" id="sDays"><button data-v="1">Day</button><button data-v="7">Week</button><button data-v="30">Month</button><button data-v="3650">All</button></div></div>
+      <div class="ctl"><div class="lab">Or pick days <span class="dim" id="dpSel"></span></div><div id="dayPick"></div>
+        <div class="help">Click a day to show only bets placed that day; click more days to add them, shift-click for a range. Every view (stats, books, bets, entries, arbs) follows the pick. Numbers are bets placed with the filters above.</div></div>
+    </details>
+    <details class="grp" open><summary>Your book's move</summary>
+      <div class="ctl"><div class="seg" id="sBookMv"><button data-v="raw">Posted price</button><button data-v="nv">No-vig</button></div></div>
+      <div class="help">Posted price: the book's own price on your side, as posted (margin changes count as movement). No-vig: the book's two sides with its margin removed, same method as the sharp books. Needs the book to post both sides; readings from before 2026-11-28 don't have it.</div>
+    </details>
+    <details class="grp" open><summary>Board</summary>
+      <div class="ctl"><label>Show from score <span class="val" id="vScore"></span></label><input type="range" id="fScore" min="0" max="100" step="5" style="width:100%"></div>
+      <div class="help">This only changes what the board shows. What gets recorded is set under Thresholds.</div>
+    </details>
+  </aside>
+
+  <main>
+    <div class="stats" id="stats"></div>
+
+    <section class="sec" data-sec="now">
+      <h2><span class="n">01</span>Likely placed now</h2>
+      <p class="sub">Every +EV bet and pick on the board, scored 0-100 for how likely someone could and would actually place it: sharp books behind the fair price, how fresh the price is, whether it held for more than one update, whether the edge is believable, and whether the odds are normal. Live bets also need fresh sharp prices (an edge against a sharp price that's minutes old isn't real). Bets clearing your thresholds are recorded automatically, once per side per book.</p>
+      <div id="now"></div>
+    </section>
+
+    <section class="sec" data-sec="books" hidden>
+      <h2><span class="n">02</span>+EV results by book</h2>
+      <p class="sub">Flat stake per bet (set under Thresholds). Expected = what the sharp fair price says the bets are worth. CLV (pregame) = the bet's EV at the closing sharp price; "Beat close" = the closing fair chance was better than the price taken. Live bets have no close: "Sharp +30 s" is how far the same-line fair chance moved in the 30 seconds after the bet (positive = towards the bet). "Your book moved" is the betting book's own price: live 30 s later, pregame at kickoff; positive = the book cut your price (you got the better number). "Still there" = the book still offered that price 5-10 s later.</p>
+      <div class="tbl"><table><thead><tr><th>Book</th><th>Pregame / live</th><th class="r">Bets</th><th class="r">Open</th><th class="r">W-L-P</th><th class="r">Win %</th><th class="r">Expected win %</th><th class="r">Profit</th><th class="r">ROI</th><th class="r">Expected</th><th class="r">Avg EV</th><th class="r">Avg CLV</th><th class="r">Beat close</th><th class="r">Sharp +30 s</th><th class="r">Your book moved</th><th class="r">Still there</th></tr></thead><tbody id="books"></tbody></table></div>
+      <h3 class="meta" style="margin:22px 0 8px">By EV when placed — which threshold actually pays</h3>
+      <div class="tbl"><table><thead><tr><th>EV when placed</th><th class="r">Bets</th><th class="r">W-L-P</th><th class="r">Win %</th><th class="r">Expected win %</th><th class="r">Profit</th><th class="r">ROI</th><th class="r">Avg CLV</th><th class="r">Beat close</th><th class="r">Sharp +30 s</th><th class="r">Your book +30 s</th></tr></thead><tbody id="buckets"></tbody></table></div>
+      <p class="note">Win % should approach the expected win % over many bets. With fewer than ~100 settled bets per book, profit is mostly luck; CLV and the live markouts tell you sooner.</p>
+    </section>
+
+    <section class="sec" data-sec="each" hidden>
+      <h2><span class="n">03</span>Each book on its own</h2>
+      <p class="sub">One row per book: what you'd have if that book were the only one you used. Click a column to sort, click a row to open it right there. The two <b>Overall</b> rows stay on top. Filters on the left apply.</p>
+      <details class="explain" id="eachExplain" open><summary>How to read this table</summary>
+        <div class="ex-grid">
+          <div><b>Fair chance.</b> Take the sharp books' (Pinnacle, Circa…) odds on your bet, remove their margin, and you get the chance your bet really wins, e.g. <b>55%</b>. Your price is good if it pays as if the chance were lower, e.g. +100 pays like 50%, so 55% fair = <b>+10% edge</b>.</div>
+          <div><b>pts = percentage points of a chance.</b> 55% → 56% is <b class="pos">+1 pt</b>. <b>Sharp moved</b> = how the fair chance changed after your bet (pregame: to kickoff; live: the last reading, up to 5 min later). <b>Your book moved</b> = how your own book's price changed: <b class="pos">+</b> means the book cut your price (you got the better number, the book was slow), <b class="neg">−</b> means it now pays more than you got.</div>
+          <div><b>Why sharp moved can be negative while the bet is still good.</b> The edge is how far your price beat the fair chance, not which way the line went. Bet at +10% edge; the fair chance then slips 1 pt (−1 pt ≈ −2% of edge); you still have about <b>+8%</b> left. That is <b>Edge left</b>: your price against the LATER sharp price. Expected profit uses the edge at the bet, so it stays positive.</div>
+          <div><b>Verdict = Edge left</b>, averaged with a 95% range. <span class="vd ok">Working</span> whole range above 0 · <span class="vd bad">Not working</span> below 0 · <span class="vd mid">Unclear</span> could be either · <span class="vd">Too early</span> under 10 bets. Profit / W-L-P are mostly luck until there are hundreds of settled bets.</div>
+        </div></details>
+      <div class="lb-tools"><label class="chk"><input type="checkbox" id="eachEmpty"> Show books with no bets</label><span class="dim" id="eachCount"></span></div>
+      <div class="tbl"><table class="lb"><thead id="eachHead"></thead><tbody id="eachTop"></tbody><tbody id="eachBody"></tbody></table></div>
+    </section>
+
+    <section class="sec" data-sec="moves" hidden>
+      <h2><span class="n">04</span>The line after the bet</h2>
+      <p class="sub"><b>How to read it.</b> For each bet, the sharp books' no-vig chance of that same side at that same line is read again after the bet. Positive = the market moved towards the bet, meaning the price taken was good. <b>Pregame</b> bets count to the closing line (the last reading before the start); a bet that keeps beating the close is profitable over time. <b>Live</b> bets have no close, so they're judged the way trading desks judge a fill, by <i>markouts</i>: the move 5, 10, 20, 30, 60, 120 and 300 seconds later. A live edge that's real holds or grows; one that disappears or reverses within seconds means the book was right and the sharp price was behind (you'd be picked off). "EV at +30 s" re-prices the bet at the fair chance 30 seconds later. <b>Your book's own price</b> is read at the same moments: positive = the book cut your price afterwards (it was slow and you got the better number); in the table each cell shows sharp first, your book underneath.</p>
+      <h3 class="meta" style="margin:14px 0 8px">Pregame: sharp line towards the close</h3><div class="curve" id="curvePre"></div>
+      <h3 class="meta" style="margin:10px 0 8px">Pregame: your book's own price (+ = it cut your price)</h3><div class="curve" id="bcurvePre"></div>
+      <h3 class="meta" style="margin:18px 0 8px">Live: sharp line, seconds after the bet</h3><div class="curve" id="curveLive"></div>
+      <h3 class="meta" style="margin:10px 0 8px">Live: your book's own price (+ = it cut your price)</h3><div class="curve" id="bcurveLive"></div>
+      <div class="tbl"><table><thead><tr><th>Book</th><th>Pregame / live</th><th class="r">Bets read</th><th class="r" id="mh1"></th><th class="r" id="mh2"></th><th class="r" id="mh3"></th><th class="r" id="mh4"></th><th class="r">EV at bet</th><th class="r" id="mh5"></th></tr></thead><tbody id="moveBooks"></tbody></table></div>
+    </section>
+
+    <section class="sec" data-sec="bets" hidden>
+      <h2><span class="n">05</span>Every +EV bet</h2>
+      <p class="sub">Click a bet to see both sides side by side and every reading after it was placed.</p>
+      <div class="tbl"><table><thead><tr><th>Placed</th><th></th><th>Book</th><th>Bet</th><th class="r">Odds</th><th class="r">Fair</th><th class="r">EV</th><th class="r">Score</th><th class="r">Close / +30 s</th><th class="r">Your book moved</th><th class="r">CLV / EV after</th><th>Result</th><th class="r">Profit</th></tr></thead><tbody id="bets"></tbody></table></div>
+    </section>
+
+    <section class="sec" data-sec="slips" hidden>
+      <h2><span class="n">06</span>Pick'em entries</h2>
+      <p class="sub">Paper entries built automatically from the best picks: each pick must clear the per-pick edge, picks come from different games, each pick is used in one entry only, and the whole entry must clear the entry-EV threshold. Entry EV = payout × each pick's multiplier × chance all hit − 1 (assumes the picks are independent). Graded like the app: a lost pick loses the entry, a void pick drops it to the next size down, fewer than 2 picks left is a refund. "EV at close" re-prices the entry with each pick's closing sharp chance.</p>
+      <div class="stats" id="slipStats"></div>
+      <div class="tbl"><table><thead><tr><th>Placed</th><th>App</th><th>Picks</th><th class="r">Pays</th><th class="r">Chance</th><th class="r">EV</th><th class="r">EV at close</th><th>Result</th><th class="r">Profit</th></tr></thead><tbody id="slips"></tbody></table></div>
+    </section>
+
+    <section class="sec" data-sec="arbs" hidden>
+      <h2><span class="n">07</span>Arbs</h2>
+      <p class="sub">Every arb that cleared the profit threshold and survived a second update, staked to pay the same whichever side wins (after exchange fees). "Lasted" = how long it stayed on the board after it was first seen: an arb that's gone in seconds usually can't be filled by hand. Settled profit should equal the locked profit unless a leg pushed or was voided.</p>
+      <div class="stats" id="arbStats"></div>
+      <div class="tbl"><table><thead><tr><th>Placed</th><th></th><th>Game / market</th><th>Legs</th><th class="r">Profit</th><th class="r">Locked</th><th class="r">Lasted</th><th>Result</th><th class="r">Settled</th></tr></thead><tbody id="arbs"></tbody></table></div>
+    </section>
+
+    <section class="sec" data-sec="settings" hidden>
+      <h2><span class="n">08</span>Thresholds</h2>
+      <p class="sub">What counts as a bet worth placing. Saved on the server; applies to new paper bets from the next update (bets already recorded keep their numbers).</p>
+      <div class="setgrid">
+        <div class="setcard"><h3>+EV bets</h3>
+          <div class="setrow"><span>Minimum EV to bet (%)</span><input class="field" data-set="ev_min_ev" data-pct="1" type="number" step="0.5" min="0"></div>
+          <div class="setrow"><span>Skip edges above (%)</span><input class="field" data-set="ev_max_ev" data-pct="1" type="number" step="1" min="0"></div>
+          <div class="setrow"><span>Minimum "likely placed" score</span><input class="field" data-set="ev_min_score" type="number" step="5" min="0" max="100"></div>
+          <div class="setrow"><span>Stake per bet ($)</span><input class="field" data-set="ev_stake" type="number" step="1" min="0"></div>
+          <div class="setrow"><span>Books</span><select class="field" data-set="ev_books"><option value="all">All usable books</option><option value="california">California (Kalshi, Polymarket, Underdog Predict, FanDuel Predicts) + pick'em</option></select></div>
+          <div class="setrow"><span>Live bets</span><select class="field" data-set="live_on" data-bool="1"><option value="true">Record</option><option value="false">Off</option></select></div>
+          <div class="setrow"><span>Live: sharp prices at most (s old)</span><input class="field" data-set="live_max_sharp_age_s" type="number" step="10" min="0"></div>
+        </div>
+        <div class="setcard"><h3>Pick'em entries</h3>
+          <div class="setrow"><span>Minimum edge per pick (%)</span><input class="field" data-set="pk_min_edge" data-pct="1" type="number" step="0.5" min="0"></div>
+          <div class="setrow"><span>Minimum entry EV (%)</span><input class="field" data-set="pk_min_entry_ev" data-pct="1" type="number" step="1" min="0"></div>
+          <div class="setrow"><span>Stake per entry ($)</span><input class="field" data-set="pk_stake" type="number" step="1" min="0"></div>
+          <div class="setrow"><span>Entry sizes</span><span id="pkSizes" class="seg"></span></div>
+          <div class="help">Payout for an entry that hits every pick (before Underdog's per-pick multipliers). Underdog 2-pick 3.5× is confirmed from your own entries; the rest are standard tables, edit them if your app shows different.</div>
+          <table class="ptbl" id="payouts"></table>
+        </div>
+        <div class="setcard"><h3>Arbs</h3>
+          <div class="setrow"><span>Minimum profit (%)</span><input class="field" data-set="arb_min_profit" data-pct="1" type="number" step="0.1" min="0"></div>
+          <div class="setrow"><span>Skip profits above (%)</span><input class="field" data-set="arb_max_profit" data-pct="1" type="number" step="1" min="0"></div>
+          <div class="setrow"><span>Total stake per arb ($)</span><input class="field" data-set="arb_stake" type="number" step="10" min="0"></div>
+          <div class="setrow"><span>Books</span><select class="field" data-set="arb_books"><option value="all">All usable books</option><option value="california">California only</option></select></div>
+        </div>
+      </div>
+      <div style="margin-top:14px;display:flex;gap:10px;align-items:center"><button class="btn primary" id="saveSet">Save thresholds</button><button class="btn" id="defSet">Back to defaults</button><span class="dim" id="setMsg"></span></div>
+      <p class="note">California = Kalshi, Polymarket and FanDuel Predicts (FanDuel Predicts only from prices you type in on the FanDuel Predicts page). Novig and ProphetX are simulated but marked 21+. Kalshi's prices also stand for Robinhood, Coinbase and Webull, which trade on Kalshi's book.</p>
+    </section>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const DEF = {view: 'now', phase: 'all', kind: 'all', region: 'all', book: '', league: '', days: '30', score: 60, bookMv: 'raw', open: null, eachBook: '', eachSort: 'verdict', eachDir: -1, eachEmpty: false, pick: [], run: 0};
+let S = {...DEF};
+try { S = {...DEF, ...JSON.parse(localStorage.getItem('simPage') || '{}'), open: null}; } catch (e) { /* defaults */ }
+const save = () => { try { localStorage.setItem('simPage', JSON.stringify(S)); } catch (e) { /* not saved */ } };
+let D = null, EDIT = null, LOADED_AT = 0;
+let SHOW = {bets: 600, slips: 400, arbs: 400};   // table rows drawn; "Show more" adds 2,000
+const isOld = () => !!(D && D.run !== D.current_run);
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const pct = (x, d = 1) => x == null ? '—' : (100 * x).toFixed(d) + '%';
+const spct = (x, d = 1) => x == null ? '—' : (x > 0 ? '+' : '') + (100 * x).toFixed(d) + '%';
+const pts = (x, d = 1) => x == null ? '—' : (x > 0 ? '+' : '') + (100 * x).toFixed(d) + ' pts';
+const money = x => x == null ? '—' : (x < 0 ? '−$' : '+$') + Math.abs(x).toFixed(2);
+const cls = x => x == null ? '' : x > 0 ? 'pos' : x < 0 ? 'neg' : '';
+const am = x => x == null ? '—' : (x > 0 ? '+' : '') + Math.round(x);
+const fairAm = p => p == null ? '—' : am(p >= 0.5 ? -100 * p / (1 - p) : 100 * (1 - p) / p);
+const ago = s => s == null ? '—' : s < 90 ? Math.round(s) + 's' : s < 5400 ? Math.round(s / 60) + 'm' : (s / 3600).toFixed(1) + 'h';
+const when = ts => { const d = new Date(ts * 1000); return d.toLocaleDateString([], {month: 'short', day: 'numeric'}) + ' ' + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
+const offTxt = s => s < 60 ? `+${s} s` : s < 3600 ? `+${s / 60} min` : `+${s / 3600} h`;
+const avg = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+const REGION = {california: 'California', pickem: "Pick'em", offshore: 'Offshore', us: 'US legal', other: 'Other'};
+const bookName = b => (D && D.book_names && D.book_names[b]) || (b ? b.charAt(0).toUpperCase() + b.slice(1) : '');
+const priceTxt = r => r.kind === 'pickem' ? `${(r.mult || 1).toFixed(2)}×` : am(r.odds);
+// exchange order-book depth when recorded (2026-11-28): full / partial / unknown size
+const liqTag = r => r.liq_status === 'partial' ? `<span class="tag" title="The order book only had $${(r.liq_usd || 0).toFixed(2)} at a +EV price">filled $${(+r.stake).toFixed(2)} of $${(+r.req_stake).toFixed(2)}</span>`
+  : r.liq_status === 'unknown' ? '<span class="tag" title="Exchange price with no order book to check: size not confirmed">size unknown</span>'
+  : r.liq_status === 'full' ? '<span class="tag ok" title="The order book had enough at a +EV price">fillable</span>' : '';
+const botTag = r => r.source === 'bot' ? '<span class="tag live" title="Placed by the +EV bot (paper)">+EV bot</span>' : '';
+const phaseTag = ph => ph === 'live' ? '<span class="tag live">Live</span>' : '<span class="tag">Pre</span>';
+const decOf = a => a > 0 ? 1 + a / 100 : 1 + 100 / -a;
+
+function keep(r) {
+  if (S.phase !== 'all' && r.phase !== S.phase) return false;
+  if (S.kind !== 'all' && r.kind && r.kind !== S.kind) return false;
+  if (S.region !== 'all' && r.region && r.region !== S.region) return false;
+  if (S.book && r.book && r.book !== S.book) return false;
+  if (S.league && r.league !== S.league) return false;
+  return true;
+}
+// a picked day = the local calendar day the bet was placed (2026-11-28, Michael: "select which day placed bets")
+const dkey = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+let PICK = new Set(S.pick || []), LAST_PICK = null;
+const inDays = r => PICK.size ? PICK.has(dkey(r.placed_ts)) : isOld() || r.placed_ts >= D.now - (+S.days) * 86400;
+function renderDayPick() {
+  const by = {};
+  for (const [k, phase, kind, region, book, league, n, done, pnl] of (D.daily || [])) {
+    if (!keep({phase, kind, region, book, league})) continue;
+    const x = by[k] || (by[k] = {n: 0, pnl: 0, done: 0}); x.n += n; x.done += done; x.pnl += pnl;
+  }
+  const keys = Object.keys(by).sort();
+  const first = keys.length ? new Date(keys[0] + 'T12:00') : new Date(), today = isOld() && keys.length ? new Date(keys[keys.length - 1] + 'T12:00') : new Date();
+  const months = [];
+  for (let d = new Date(today.getFullYear(), today.getMonth(), 1); d >= new Date(first.getFullYear(), first.getMonth(), 1) && months.length < 3; d = new Date(d.getFullYear(), d.getMonth() - 1, 1)) months.push(d);
+  const todayK = dkey(Date.now() / 1000);
+  $('dayPick').innerHTML = months.map(m => {
+    const lead = (m.getDay() + 6) % 7, days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+    let cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(h => `<div class="h">${h}</div>`).join('') + '<div></div>'.repeat(lead);
+    let mn = 0;
+    for (let i = 1; i <= days; i++) {
+      const k = dkey(new Date(m.getFullYear(), m.getMonth(), i, 12).getTime() / 1000), x = by[k];
+      if (x) mn += x.n;
+      const c = !x ? 'none' : x.done ? (x.pnl > 0 ? 'pos' : x.pnl < 0 ? 'neg' : '') : '';
+      const tip = x ? `${x.n} bets placed · ${x.done} graded · ${money(x.pnl)}` : (k > todayK ? '' : 'no bets');
+      cells += `<button class="dp-d ${c} ${PICK.has(k) ? 'on' : ''}" data-day="${k}" title="${tip}" ${x ? '' : 'disabled'}><b>${i}</b>${x ? x.n : '·'}</button>`;
+    }
+    return `<div class="dp-m"><span>${m.toLocaleDateString([], {month: 'long', year: 'numeric'})}</span><span>${mn} bets</span></div><div class="dp-g">${cells}</div>`;
+  }).join('') + (PICK.size ? '<button class="dp-clear" id="dpClear">Clear days</button>' : '');
+  const sel = [...PICK].sort();
+  $('dpSel').textContent = !sel.length ? '' : '· ' + (sel.length === 1 ? new Date(sel[0] + 'T12:00').toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}) : `${sel.length} days`);
+}
+function setPick(p) { PICK = new Set(p); S.pick = [...PICK]; save(); render(); load(); }
+function bets() { return D.bets.filter(r => inDays(r) && keep(r)); }
+
+function summ(rows) {
+  const done = rows.filter(r => ['win', 'loss', 'push'].includes(r.result));
+  const w = done.filter(r => r.result === 'win').length, l = done.filter(r => r.result === 'loss').length;
+  const staked = done.reduce((a, r) => a + r.stake, 0), profit = done.reduce((a, r) => a + (r.pnl || 0), 0);
+  const wl = done.filter(r => r.result !== 'push'), live = rows.filter(r => r.phase === 'live');
+  const still = live.filter(r => r.still_there != null);
+  return {n: rows.length, open: rows.filter(r => r.result == null).length, w, l, p: done.length - w - l, staked, profit,
+    roi: staked ? profit / staked : null, expAll: rows.reduce((a, r) => a + r.stake * r.ev, 0),
+    expected: done.reduce((a, r) => a + r.stake * r.ev, 0), avgEv: avg(rows.map(r => r.ev)),
+    win: w + l ? w / (w + l) : null, expWin: avg(wl.map(r => r.fair_p)),
+    clv: avg(rows.map(r => r.clv_ev)), nClv: rows.filter(r => r.clv_ev != null).length, beat: avg(rows.filter(r => r.beat != null).map(r => r.beat ? 1 : 0)),
+    m30: avg(live.map(r => r.markouts[30])), nM30: live.filter(r => r.markouts[30] != null).length,
+    bm30: avg(live.map(r => r.book_moves && r.book_moves[30])), nBm30: live.filter(r => r.book_moves && r.book_moves[30] != null).length,
+    bClose: avg(rows.filter(r => r.phase === 'pregame').map(r => r.book_close_pts)), nBClose: rows.filter(r => r.phase === 'pregame' && r.book_close_pts != null).length,
+    m5: avg(live.map(r => r.markouts[5])), still: still.length ? still.filter(r => r.still_there).length / still.length : null, nStill: still.length};
+}
+const statCard = ([l, v, s]) => `<div class="stat"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+
+function renderStats(rows) {
+  const t = summ(rows), sp = summ(rows.filter(r => r.phase === 'pregame')), sl = summ(rows.filter(r => r.phase === 'live'));
+  $('stats').innerHTML = [
+    ['+EV paper bets', t.n, `${t.open} open · ${sp.n} pregame · ${sl.n} live`],
+    ['Settled', `${t.w}-${t.l}-${t.p}`, t.win == null ? 'no results yet' : `won ${pct(t.win)} · fair price said ${pct(t.expWin)}`],
+    ['Profit', `<span class="${cls(t.profit)}">${money(t.profit)}</span>`, t.roi == null ? '—' : `ROI ${spct(t.roi)} on $${t.staked.toFixed(0)}`],
+    ['Expected profit', `<span class="${cls(t.expAll)}">${money(t.expAll)}</span>`, `avg EV ${spct(t.avgEv)} when placed`],
+    ['Pregame CLV', `<span class="${cls(sp.clv)}">${spct(sp.clv)}</span>`, sp.nClv ? `beat the close ${pct(sp.beat, 0)} of ${sp.nClv}` : 'no game has started yet'],
+    ['Live: 30 s later', `<span class="${cls(sl.m30)}">${pts(sl.m30)}</span> <span style="font-size:.5em;color:var(--muted)">sharp</span><br><span class="${cls(sl.bm30)}">${pts(sl.bm30)}</span> <span style="font-size:.5em;color:var(--muted)">your book</span>`,
+      sl.nM30 ? `${sl.nM30} live bets · + = moved your way / book cut your price · still there ${pct(sl.still, 0)}` : 'no live bets read yet'],
+  ].map(statCard).join('');
+}
+
+function renderNow() {
+  const min = +S.score;
+  const c = D.candidates.filter(x => keep(x) && x.score >= min);
+  $('cNow').textContent = c.length;
+  if (!c.length) { $('now').innerHTML = `<div class="empty">Nothing on the board scores ${min}+ with these filters right now.</div>`; return; }
+  const by = {};
+  c.forEach(x => (by[x.book] = by[x.book] || []).push(x));
+  const books = Object.keys(by).sort((a, b) => by[b].length - by[a].length);
+  $('now').innerHTML = books.map(b => {
+    const rows = by[b];
+    return `<div class="bookhead"><b>${esc(rows[0].book_name || bookName(b))}</b><span class="tag">${REGION[rows[0].region] || ''}</span>
+      <span class="meta">${rows.length} bet${rows.length > 1 ? 's' : ''} · best EV ${spct(Math.max(...rows.map(r => r.ev)))}</span></div>
+      <div class="tbl"><table><thead><tr><th>Score</th><th></th><th>Bet</th><th>Game</th><th class="r">Price</th><th class="r">Fair</th><th class="r">EV</th><th>Other side</th><th class="r">Sharp</th><th class="r">Price age</th><th>Recorded</th></tr></thead><tbody>
+      ${rows.slice(0, 40).map(r => `<tr><td><span class="scorebar ${r.score < 60 ? 'lo' : ''}"><i style="width:${r.score}%"></i></span><span class="mono">${r.score.toFixed(0)}</span></td>
+        <td>${phaseTag(r.phase)}</td>
+        <td class="wrap"><b>${esc(r.selection)}</b><div class="dim">${esc(r.market)}</div></td>
+        <td class="wrap">${esc(r.event)}<div class="dim">${esc(r.league)}${r.start_ts ? ' · ' + when(r.start_ts) : ''}</div></td>
+        <td class="r mono">${priceTxt(r)}</td><td class="r mono">${pct(r.fair_p)}</td><td class="r mono pos">${spct(r.ev)}</td>
+        <td class="wrap dim">${r.opp ? `${esc(r.opp.selection)} · fair ${pct(r.opp.fair_p)}${r.opp.prices && r.opp.prices[r.book] != null ? ` · ${esc(bookName(r.book))} ${am(r.opp.prices[r.book])}` : ''}` : '—'}</td>
+        <td class="r mono">${r.n_sharp}${r.phase === 'live' && r.sharp_age_s != null ? ` · ${ago(r.sharp_age_s)}` : ''}</td><td class="r mono">${ago(r.age_s)}</td>
+        <td>${D.recorded.has(r.side_key) ? '<span class="tag ok">Recorded</span>' : ''}</td></tr>`).join('')}
+      </tbody></table></div>${rows.length > 40 ? `<p class="note">${rows.length - 40} more at this book.</p>` : ''}`;
+  }).join('');
+}
+
+function renderBooks(rows) {
+  const g = {};
+  rows.forEach(r => { const k = r.book + '|' + r.phase; (g[k] = g[k] || []).push(r); });
+  const line = (name, ph, s, bold) => `<tr${bold ? ' style="font-weight:600"' : ''}><td>${name}</td><td>${ph}</td><td class="r mono">${s.n}</td><td class="r mono">${s.open}</td>
+    <td class="r mono">${s.w}-${s.l}-${s.p}</td><td class="r mono">${pct(s.win)}</td><td class="r mono">${pct(s.expWin)}</td>
+    <td class="r mono ${cls(s.profit)}">${money(s.profit)}</td><td class="r mono ${cls(s.roi)}">${spct(s.roi)}</td>
+    <td class="r mono ${cls(s.expAll)}">${money(s.expAll)}</td><td class="r mono">${spct(s.avgEv)}</td>
+    <td class="r mono ${cls(s.clv)}">${ph === 'Live' ? '—' : spct(s.clv)}</td><td class="r mono">${ph === 'Live' ? '—' : pct(s.beat, 0)}</td>
+    <td class="r mono ${cls(s.m30)}">${ph === 'Pregame' ? '—' : pts(s.m30)}</td><td class="r mono ${cls(ph === 'Pregame' ? s.bClose : s.bm30)}">${ph === 'Pregame' ? pts(s.bClose) : ph === 'Live' ? pts(s.bm30) : pts(s.bm30) + ' / ' + pts(s.bClose)}</td><td class="r mono">${ph === 'Pregame' ? '—' : pct(s.still, 0)}</td></tr>`;
+  const keys = Object.keys(g).sort((a, b) => g[b].length - g[a].length);
+  $('books').innerHTML = keys.length ? keys.map(k => { const [b, ph] = k.split('|'); return line(bookName(b), ph === 'live' ? 'Live' : 'Pregame', summ(g[k])); }).join('')
+    + line('All books', 'Both', summ(rows), true) : '<tr><td colspan="16" class="empty">No paper bets yet with these filters.</td></tr>';
+}
+
+const BUCKETS = [[0, 0.02, 'under 2%'], [0.02, 0.03, '2-3%'], [0.03, 0.05, '3-5%'], [0.05, 0.08, '5-8%'], [0.08, 9, '8% +']];
+function renderBuckets(rows) {
+  $('buckets').innerHTML = BUCKETS.map(([lo, hi, label]) => {
+    const s = summ(rows.filter(r => r.ev >= lo && r.ev < hi));
+    if (!s.n) return '';
+    return `<tr><td>${label}</td><td class="r mono">${s.n}</td><td class="r mono">${s.w}-${s.l}-${s.p}</td><td class="r mono">${pct(s.win)}</td><td class="r mono">${pct(s.expWin)}</td>
+      <td class="r mono ${cls(s.profit)}">${money(s.profit)}</td><td class="r mono ${cls(s.roi)}">${spct(s.roi)}</td><td class="r mono ${cls(s.clv)}">${spct(s.clv)}</td>
+      <td class="r mono">${pct(s.beat, 0)}</td><td class="r mono ${cls(s.m30)}">${pts(s.m30)}</td><td class="r mono ${cls(s.bm30)}">${pts(s.bm30)}</td></tr>`;
+  }).join('') || '<tr><td colspan="11" class="empty">No bets yet.</td></tr>';
+}
+function renderMoves(rows) {
+  const curve = (ph, el, offs) => {
+    const rs = rows.filter(r => r.phase === ph);
+    const cells = offs.map(o => [offTxt(o), rs.map(r => r.markouts[o]).filter(x => x != null)]);
+    if (ph === 'pregame') cells.push(['At close', rs.filter(r => r.clv_pts != null).map(r => r.clv_pts)]);
+    $(el).innerHTML = cells.map(([t, v]) => {
+      const a = avg(v), up = v.filter(x => x > 0).length, dn = v.filter(x => x < 0).length;
+      return `<div class="cv"><div class="t">${t}</div><div class="v ${cls(a)}">${pts(a)}</div><div class="s">${v.length ? `${v.length} bets · ${up} up / ${dn} down` : 'no data yet'}</div></div>`;
+    }).join('');
+  };
+  curve('pregame', 'curvePre', D.pregame_marks.slice(0, 6)); curve('live', 'curveLive', D.live_marks);
+  // the betting book's own price, same offsets (+ = the book cut your price)
+  const bcurve = (ph, el, offs) => {
+    const rs = rows.filter(r => r.phase === ph);
+    const cells = offs.map(o => [offTxt(o), rs.map(r => r.book_moves && r.book_moves[o]).filter(x => x != null)]);
+    if (ph === 'pregame') cells.push(['At kickoff', rs.map(r => r.book_close_pts).filter(x => x != null)]);
+    $(el).innerHTML = cells.map(([t, v]) => {
+      const a = avg(v), up = v.filter(x => x > 0).length, dn = v.filter(x => x < 0).length;
+      return `<div class="cv"><div class="t">${t}</div><div class="v ${cls(a)}">${pts(a)}</div><div class="s">${v.length ? `${v.length} bets · ${up} cut / ${dn} better` : 'no data yet'}</div></div>`;
+    }).join('');
+  };
+  bcurve('pregame', 'bcurvePre', D.pregame_marks.slice(0, 6)); bcurve('live', 'bcurveLive', D.live_marks);
+  const live = S.phase === 'live';
+  const cols = live ? [5, 10, 30, 60] : [60, 900, 3600, 14400];
+  [['mh1', cols[0]], ['mh2', cols[1]], ['mh3', cols[2]], ['mh4', cols[3]]].forEach(([id, o]) => $(id).textContent = offTxt(o));
+  $('mh5').textContent = live ? 'EV at +30 s' : 'EV at close';
+  const g = {};
+  rows.filter(r => S.phase === 'all' || r.phase === S.phase).forEach(r => { const k = r.book + '|' + r.phase; (g[k] = g[k] || []).push(r); });
+  $('moveBooks').innerHTML = Object.keys(g).sort((a, b) => g[b].length - g[a].length).map(k => {
+    const [b, ph] = k.split('|'), rs = g[k], cs = ph === 'live' ? [5, 10, 30, 60] : [60, 900, 3600, 14400];
+    const c = o => { const a = avg(rs.map(r => r.markouts[o])), bb = avg(rs.map(r => r.book_moves && r.book_moves[o]));
+      return `<td class="r mono"><span class="${cls(a)}">${pts(a)}</span><div class="dim ${cls(bb)}" style="font-size:11px">book ${pts(bb)}</div></td>`; };
+    const after = ph === 'live' ? avg(rs.map(r => r.ev_after[30])) : avg(rs.map(r => r.clv_ev));
+    return `<tr><td>${bookName(b)}</td><td>${ph === 'live' ? 'Live' : 'Pregame'}</td><td class="r mono">${rs.filter(r => r.n_marks ?? r.marks.length).length}</td>
+      ${cs.map(c).join('')}<td class="r mono">${spct(avg(rs.map(r => r.ev)))}</td><td class="r mono ${cls(after)}">${spct(after)}</td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="empty">No line readings yet.</td></tr>';
+}
+
+const RES = {win: '<span class="tag ok">Won</span>', loss: '<span class="tag live">Lost</span>', push: '<span class="tag">Push</span>',
+  void: '<span class="tag">Void</span>', refund: '<span class="tag">Refund</span>', unresolvable: '<span class="tag warn">Not graded</span>'};
+function bothSides(r) {
+  const me = `<div class="sidebox me"><div class="t">This bet</div><b>${esc(r.selection)}</b><div class="mono">${priceTxt(r)} at ${esc(bookName(r.book))} · fair ${pct(r.fair_p)} (${fairAm(r.fair_p)})</div><div class="mono pos">EV ${spct(r.ev)}</div></div>`;
+  if (!r.opp) return `<div class="sides">${me}</div>`;
+  const op = r.opp, prices = Object.entries(op.prices || {}).sort((a, b) => decOf(b[1]) - decOf(a[1]));
+  const best = prices[0], evb = best ? op.fair_p * decOf(best[1]) - 1 : null;
+  return `<div class="sides">${me}<div class="sidebox"><div class="t">Other side</div><b>${esc(op.selection)}</b>
+    <div class="mono">fair ${pct(op.fair_p)} (${fairAm(op.fair_p)})${op.prices && op.prices[r.book] != null ? ` · ${esc(bookName(r.book))} ${am(op.prices[r.book])}` : ''}</div>
+    ${best ? `<div class="mono ${cls(evb)}">best ${am(best[1])} at ${esc(bookName(best[0]))} · EV ${spct(evb)}</div>` : ''}</div></div>`;
+}
+function renderBets(rows) {
+  $('cBets').textContent = rows.length;
+  $('bets').innerHTML = rows.slice(0, SHOW.bets).map(r => {
+    const after = r.phase === 'live' ? pts(r.markouts[30]) : r.close_fair_p != null ? pct(r.close_fair_p) + (r.closed ? '' : ' so far') : '—';
+    const ev2 = r.phase === 'live' ? r.ev_after[30] : r.clv_ev;
+    const bmv = r.phase === 'live' ? (r.book_moves || {})[30] : r.book_close_pts;
+    const row = `<tr class="click" data-id="${r.id}"><td class="mono">${when(r.placed_ts)}</td><td>${phaseTag(r.phase)}</td>
+      <td>${esc(bookName(r.book))} ${botTag(r)}<div>${liqTag(r)}</div></td><td class="wrap"><b>${esc(r.selection)}</b><div class="dim">${esc(r.market)} · ${esc(r.event)}</div></td>
+      <td class="r mono">${priceTxt(r)}</td><td class="r mono">${pct(r.fair_p)}</td><td class="r mono pos">${spct(r.ev)}</td><td class="r mono">${(+r.score).toFixed(0)}</td>
+      <td class="r mono ${r.phase === 'live' ? cls(r.markouts[30]) : ''}">${after}</td><td class="r mono ${cls(bmv)}">${pts(bmv)}</td><td class="r mono ${cls(ev2)}">${spct(ev2)}</td>
+      <td>${r.result ? RES[r.result] || esc(r.result) : '<span class="dim">Open</span>'}${r.final_score && r.result ? ` <span class="dim mono">${esc(r.final_score)}</span>` : ''}</td>
+      <td class="r mono ${cls(r.pnl)}">${r.result ? money(r.pnl) : '—'}</td></tr>`;
+    if (S.open !== 'b' + r.id) return row;
+    const mk = r.marks.length ? r.marks.map(m => `<div class="mk"><span class="t">${offTxt(m.offset_s)}</span>${m.fair_p == null ? 'no price' : pct(m.fair_p)} <span class="${cls(m.fair_p == null ? null : m.fair_p - r.fair_p)}">${m.fair_p == null ? '' : pts(m.fair_p - r.fair_p)}</span>${m.book_odds != null ? `<br><span class="dim">book ${am(m.book_odds)}${m.book_opp_odds != null ? ` / other side ${am(m.book_opp_odds)}` : ''}</span> <span class="${cls((r.book_moves || {})[m.offset_s])}">${pts((r.book_moves || {})[m.offset_s])}</span>` : m.book_line != null && m.book_line !== r.line ? `<br><span class="dim">line now ${m.book_line}</span>` : '<br><span class="dim">book: gone</span>'}</div>`).join('') : `<span class="dim">${r.slim ? 'Loading readings…' : 'No readings yet.'}</span>`;
+    const extra = r.phase === 'pregame'
+      ? `At the close ${pct(r.close_fair_p)} (${fairAm(r.close_fair_p)})${r.close_odds != null ? ` · book's own closing price ${am(r.close_odds)}` : ''}${r.closed ? '' : ' — game not started yet'}`
+      : `Sharp prices behind the fair price were ${r.sharp_age_s == null ? '?' : ago(r.sharp_age_s)} old at the bet.${r.still_there == null ? '' : r.still_there ? ' The book still offered this price 5-10 s later.' : ' The book no longer offered this price 5-10 s later.'}`;
+    return row + `<tr class="detail"><td colspan="13"><div>${esc(r.league)} · starts ${r.start_ts ? when(r.start_ts) : '—'} · ${r.n_sharp} sharp book${r.n_sharp === 1 ? '' : 's'} · stake $${r.stake.toFixed(2)}${r.kind === 'pickem' ? ` · payout multiplier ${(r.mult || 1).toFixed(2)}×` : ''}</div>
+      ${bothSides(r)}<div class="dim" style="margin-top:8px">${extra}</div><div class="marks">${mk}</div></td></tr>`;
+  }).join('') || '<tr><td colspan="13" class="empty">No paper bets yet with these filters.</td></tr>';
+}
+
+function renderSlips() {
+  const rows = D.slips.filter(s => inDays(s) && (!S.book || s.app === S.book) && (S.region === 'all' || S.region === 'pickem'));
+  $('cSlips').textContent = rows.length;
+  const done = rows.filter(s => ['win', 'loss', 'refund'].includes(s.result)), w = done.filter(s => s.result === 'win').length;
+  const profit = done.reduce((a, s) => a + (s.pnl || 0), 0), staked = done.filter(s => s.result !== 'refund').reduce((a, s) => a + s.stake, 0);
+  const closed = rows.filter(s => s.close_final && s.close_ev != null);
+  $('slipStats').innerHTML = [
+    ['Entries', rows.length, `${rows.filter(s => !s.result).length} open · ${[...new Set(rows.map(s => s.app))].map(bookName).join(', ') || '—'}`],
+    ['Settled', `${w}-${done.length - w}`, done.length ? `hit ${pct(w / done.length)} · expected ${pct(avg(done.map(s => s.prob)))}` : 'no results yet'],
+    ['Profit', `<span class="${cls(profit)}">${money(profit)}</span>`, staked ? `ROI ${spct(profit / staked)}` : '—'],
+    ['Expected profit', money(rows.reduce((a, s) => a + s.stake * s.ev, 0)), `avg entry EV ${spct(avg(rows.map(s => s.ev)))}`],
+    ['EV at close', `<span class="${cls(avg(closed.map(s => s.close_ev)))}">${spct(avg(closed.map(s => s.close_ev)))}</span>`, closed.length ? `${closed.length} entries closed` : 'no entry has started yet'],
+  ].map(statCard).join('');
+  $('slips').innerHTML = rows.slice(0, SHOW.slips).map(s => {
+    const row = `<tr class="click" data-sid="${s.id}"><td class="mono">${when(s.placed_ts)}</td><td>${esc(bookName(s.app))}</td>
+      <td class="wrap"><div class="legs">${s.legs.map(l => `<span>${l.result === 'win' ? '✓ ' : l.result === 'loss' ? '✗ ' : l.result === 'void' ? '○ ' : ''}${esc(l.selection)}${l.mult !== 1 ? ` <span class="dim">×${l.mult}</span>` : ''}</span>`).join('')}</div></td>
+      <td class="r mono">${(s.payout * s.mult).toFixed(2)}×</td><td class="r mono">${pct(s.prob)}</td><td class="r mono pos">${spct(s.ev)}</td>
+      <td class="r mono ${cls(s.close_ev)}">${spct(s.close_ev)}${s.close_ev != null && !s.close_final ? ' so far' : ''}</td>
+      <td>${s.result ? RES[s.result] || esc(s.result) : '<span class="dim">Open</span>'}</td><td class="r mono ${cls(s.pnl)}">${s.result ? money(s.pnl) : '—'}</td></tr>`;
+    if (S.open !== 's' + s.id) return row;
+    return row + `<tr class="detail"><td colspan="9"><div class="tbl"><table><thead><tr><th>Pick</th><th>Game</th><th class="r">Chance</th><th class="r">Close</th><th class="r">Multiplier</th><th>Result</th></tr></thead><tbody>${s.legs.map(l => `<tr><td>${esc(l.selection)}</td><td class="dim">${esc(l.event)} · ${esc(l.league)}${l.start_ts ? ' · ' + when(l.start_ts) : ''}</td><td class="r mono">${pct(l.p)}</td><td class="r mono ${cls(l.close_p == null ? null : l.close_p - l.p)}">${pct(l.close_p)}</td><td class="r mono">×${l.mult}</td><td>${l.result ? RES[l.result] || l.result : '<span class="dim">Open</span>'}</td></tr>`).join('')}</tbody></table></div></td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="empty">No paper entries yet. Entries are built when enough picks clear the per-pick edge and the entry EV threshold.</td></tr>';
+}
+
+function renderArbs() {
+  const rows = D.arbs.filter(a => inDays(a) && (S.phase === 'all' || a.phase === S.phase) && (!S.league || a.league === S.league)
+    && (!S.book || a.legs.some(l => l.book === S.book)));
+  $('cArbs').textContent = rows.length;
+  const done = rows.filter(a => a.result && a.result !== 'unresolvable'), lasted = rows.map(a => a.lasted_s).filter(x => x != null).sort((a, b) => a - b);
+  const med = lasted.length ? lasted[Math.floor(lasted.length / 2)] : null;
+  $('arbStats').innerHTML = [
+    ['Arbs', rows.length, `${rows.filter(a => a.phase === 'live').length} live · ${rows.filter(a => !a.result).length} open`],
+    ['Avg profit', spct(avg(rows.map(a => a.profit)), 2), `locked ${money(rows.reduce((x, a) => x + a.locked, 0))} in total`],
+    ['Lasted (median)', ago(med), lasted.length ? `${pct(lasted.filter(x => x >= 30).length / lasted.length, 0)} lasted 30 s or more` : '—'],
+    ['Settled profit', `<span class="${cls(done.reduce((x, a) => x + (a.pnl || 0), 0))}">${money(done.reduce((x, a) => x + (a.pnl || 0), 0))}</span>`, `${done.length} settled`],
+  ].map(statCard).join('');
+  $('arbs').innerHTML = rows.slice(0, SHOW.arbs).map(a => `<tr><td class="mono">${when(a.placed_ts)}</td><td>${phaseTag(a.phase)}</td>
+    <td class="wrap">${esc(a.event)}<div class="dim">${esc(a.market)} · ${esc(a.league)}</div></td>
+    <td class="wrap"><div class="legs">${a.legs.map(l => `<span>${esc(l.selection)} <span class="mono">${am(l.odds)}</span> <span class="dim">${esc(bookName(l.book))} · $${(a.stake * l.share).toFixed(2)}${l.liq_usd != null ? ` · book has $${(+l.liq_usd).toFixed(0)}` : ''}</span></span>`).join('')}</div>${a.liq_status === 'partial' ? `<span class="tag">sized to the order book: $${(+a.stake).toFixed(2)} of $${(+a.req_stake).toFixed(2)}</span>` : a.liq_status === 'unknown' ? '<span class="tag">size unknown on an exchange leg</span>' : ''}</td>
+    <td class="r mono pos">${spct(a.profit, 2)}</td><td class="r mono">${money(a.locked)}</td>
+    <td class="r mono">${ago(a.lasted_s)}${a.gone_ts ? '' : ' <span class="dim">+</span>'}</td>
+    <td>${a.result ? esc(a.result) : '<span class="dim">Open</span>'}</td><td class="r mono ${cls(a.pnl)}">${a.result ? money(a.pnl) : '—'}</td></tr>`).join('')
+    || '<tr><td colspan="9" class="empty">No arbs recorded yet. They are rare and short-lived; each one has to survive a second update to count.</td></tr>';
+}
+
+
+// --- each book on its own -----------------------------------------------------------
+function bestOnly(rows) {
+  const by = {};
+  for (const r of rows) {
+    const k = r.kind === 'pickem' ? r.side_key : r.bet_key;
+    if (!by[k] || r.ev > by[k].ev || (r.ev === by[k].ev && r.placed_ts < by[k].placed_ts)) by[k] = r;
+  }
+  return Object.values(by);
+}
+function eachRows() {
+  return D.bets.filter(r => inDays(r) && (S.phase === 'all' || r.phase === S.phase) && (S.kind === 'all' || r.kind === S.kind)
+    && (!S.league || r.league === S.league) && (S.region === 'all' || r.region === S.region));
+}
+function spark(rows) {
+  const done = rows.filter(r => ['win', 'loss', 'push'].includes(r.result)).sort((a, b) => (a.settled_ts || a.placed_ts) - (b.settled_ts || b.placed_ts));
+  if (done.length < 2) return '<div class="dim">Profit over time appears once a couple of bets have settled.</div>';
+  let p = 0, e = 0;
+  const pp = [0], ee = [0];
+  done.forEach(r => { p += r.pnl || 0; e += r.stake * r.ev; pp.push(p); ee.push(e); });
+  const lo = Math.min(0, ...pp, ...ee), hi = Math.max(0, ...pp, ...ee), W = 600, H = 120, n = pp.length - 1;
+  const y = v => H - 6 - (hi === lo ? 0.5 : (v - lo) / (hi - lo)) * (H - 12), x = i => (i / n) * W;
+  const line = a => a.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Profit and expected profit over settled bets">
+    <line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--border)" stroke-width="1"/>
+    <polyline points="${line(ee)}" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>
+    <polyline points="${line(pp)}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <div class="dim" style="font-size:12px">Solid = profit, dashed = expected (stake × EV), over ${done.length} settled bets. ${money(p)} actual vs ${money(e)} expected.</div>`;
+}
+// per-bet "line move": pregame = kickoff fair - fair at bet; live = 30 s markout (both in fair-chance points)
+// live: the LATEST reading (up to 5 min after the bet)
+const lastOf = o => { if (!o) return null; const k = Object.keys(o).map(Number).sort((a, b) => b - a)[0]; return k == null ? null : o[k]; };
+const moveOf = r => r.phase === 'live' ? lastOf(r.markouts) : (r.closed && r.close_fair_p != null ? r.close_fair_p - r.fair_p : null);
+// your own book: implied chance after minus at the bet (+ = the book cut your price)
+const bookMoveOf = r => r.phase === 'live' ? lastOf(r.book_moves) : r.book_close_pts;
+// edge left = your price against the LATER sharp fair price (pregame: kickoff, live: latest reading)
+const edgeLeftOf = r => r.phase === 'live' ? lastOf(r.ev_after) : r.clv_ev;
+const meanOf = (rows, f) => { const v = rows.map(f).filter(x => x != null); return {n: v.length, m: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null}; };
+function verdict(rows) {
+  const v = rows.map(edgeLeftOf).filter(x => x != null), n = v.length;
+  if (!n) return {n, mean: null, lo: null, hi: null, label: 'Too early', k: 'none', rank: 1};
+  const m = v.reduce((a, b) => a + b, 0) / n, sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : 0;
+  const h = n > 1 ? 1.96 * sd / Math.sqrt(n) : Infinity, lo = m - h, hi = m + h;
+  if (n < 10) return {n, mean: m, lo, hi, label: 'Too early', k: 'none', rank: 1};
+  if (lo > 0) return {n, mean: m, lo, hi, label: 'Working', k: 'ok', rank: 3};
+  if (hi < 0) return {n, mean: m, lo, hi, label: 'Not working', k: 'bad', rank: 0};
+  return {n, mean: m, lo, hi, label: 'Unclear', k: 'mid', rank: 2};
+}
+const ECOLS = [
+  ['book', 'Book', ''], ['verdict', 'Verdict', ''], ['edge', 'Edge left', 'r'], ['ev', 'Edge at bet', 'r'], ['move', 'Sharp moved', 'r'],
+  ['bmove', 'Your book moved', 'r'], ['n', 'Bets', 'r'], ['wlp', 'W-L-P', 'r'], ['profit', 'Profit', 'r']];
+function bookStats(id, name, tag, rows) {
+  const s = summ(rows), sp = summ(rows.filter(r => r.phase === 'pregame')), sl = summ(rows.filter(r => r.phase === 'live')), vd = verdict(rows);
+  const mv = meanOf(rows, moveOf), bm = meanOf(rows, bookMoveOf), ev0 = meanOf(rows.filter(r => edgeLeftOf(r) != null), r => r.ev);
+  return {id, name, tag, rows, s, sp, sl, vd, mv, bm, ev0,
+    key: {book: name.toLowerCase(), verdict: vd.rank * 1e3 + (vd.mean ?? -9) * 100, edge: vd.mean, ev: s.avgEv, move: mv.m, bmove: bm.m,
+          n: s.n, wlp: s.w + s.l + s.p, profit: s.profit}};
+}
+function lbRow(x, top) {
+  const {s, sp, sl, vd, mv, bm, ev0} = x, open = S.eachBook === x.id;
+  const tip = vd.mean == null ? 'No bet has a later sharp price yet' : `Average over ${vd.n} bets` + (vd.n > 1 && isFinite(vd.lo) ? `; 95% range ${spct(vd.lo, 2)} to ${spct(vd.hi, 2)}` : '');
+  return `<tr class="lbrow ${open ? 'open' : ''}" data-each="${esc(x.id)}">
+    <td class="bk"><b>${open ? '▾' : '▸'} ${esc(x.name)}</b><span class="sub2">${esc(x.tag || '')}</span></td>
+    <td><span class="vd ${vd.k === 'none' ? '' : vd.k}">${vd.label}</span></td>
+    <td class="r mono ${cls(vd.mean)}" title="${esc(tip)}"><span class="nw">${spct(vd.mean, 2)}</span><span class="sub2">${vd.n} bets${vd.n > 1 && isFinite(vd.lo) ? ` · ${spct(vd.lo, 1)} to ${spct(vd.hi, 1)}` : ''}</span></td>
+    <td class="r mono"><span class="nw">${spct(ev0.m ?? s.avgEv, 2)}</span><span class="sub2">same bets</span></td>
+    <td class="r mono ${cls(mv.m)}"><span class="nw">${pts(mv.m, 2)}</span><span class="sub2">${mv.n} read</span></td>
+    <td class="r mono ${cls(bm.m)}"><span class="nw">${pts(bm.m, 2)}</span><span class="sub2">${bm.n} read</span></td>
+    <td class="r mono">${s.n}<span class="sub2">${sp.n} pre · ${sl.n} live</span></td>
+    <td class="r mono">${s.w}-${s.l}-${s.p}<span class="sub2">${s.win == null ? (s.open ? s.open + ' open' : '') : `won ${pct(s.win, 0)} · fair ${pct(s.expWin, 0)}`}</span></td>
+    <td class="r mono ${cls(s.profit)}">${s.w + s.l + s.p ? money(s.profit) : '—'}<span class="sub2">expected ${money(s.expAll)} · ROI ${spct(s.roi)}</span></td></tr>`
+    + (open ? `<tr class="lbdetail"><td colspan="${ECOLS.length}">${eachDetail(x)}</td></tr>` : '');
+}
+function eachDetail(x) {
+  const sel = x.rows;
+  const bk = BUCKETS.map(([lo, hi, label]) => { const t = summ(sel.filter(r => r.ev >= lo && r.ev < hi)), v = verdict(sel.filter(r => r.ev >= lo && r.ev < hi)); return t.n ? `<tr><td>${label}</td><td class="r mono">${t.n}</td><td class="r mono ${cls(v.mean)}">${spct(v.mean, 2)}</td><td class="r mono">${t.w}-${t.l}-${t.p}</td><td class="r mono ${cls(t.profit)}">${money(t.profit)}</td><td class="r mono ${cls(t.roi)}">${spct(t.roi)}</td><td class="r mono ${cls(t.clv)}">${spct(t.clv)}</td></tr>` : ''; }).join('');
+  const mk = (ph, offs) => offs.map(o => { const v = sel.filter(r => r.phase === ph).map(r => r.markouts[o]).filter(x => x != null); return `<div class="cv"><div class="t">${offTxt(o)}</div><div class="v ${cls(avg(v))}">${pts(avg(v))}</div><div class="s">${v.length} bets</div></div>`; }).join('');
+  const recent = [...sel].sort((a, b) => b.placed_ts - a.placed_ts).slice(0, 12);
+  const extra = [];
+  if (x.slips && x.slips.length) { const d = x.slips.filter(s => s.result && s.result !== 'refund'); extra.push(`Pick'em entries: ${x.slips.length} · ${money(d.reduce((a, s) => a + (s.pnl || 0), 0))}`); }
+  if (x.arbs && x.arbs.length) extra.push(`Arbs with a leg here: ${x.arbs.length} · avg ${spct(avg(x.arbs.map(a => a.profit)), 2)}`);
+  return `<div class="eachbox">${extra.length ? `<p class="dim" style="margin:0 0 8px">${extra.join(' · ')}</p>` : ''}${spark(sel)}
+    <h3 class="meta" style="margin:16px 0 6px">By EV when placed</h3>
+    <div class="tbl"><table><thead><tr><th>EV</th><th class="r">Bets</th><th class="r">Edge left</th><th class="r">W-L-P</th><th class="r">Profit</th><th class="r">ROI</th><th class="r">Avg CLV</th></tr></thead><tbody>${bk || '<tr><td colspan="7" class="empty">No bets yet.</td></tr>'}</tbody></table></div>
+    <h3 class="meta" style="margin:16px 0 6px">Sharp line after the bet · pregame (fair chance now minus at the bet)</h3><div class="curve">${mk('pregame', D.pregame_marks.slice(0, 6))}</div>
+    <h3 class="meta" style="margin:16px 0 6px">Sharp line after the bet · live</h3><div class="curve">${mk('live', D.live_marks)}</div>
+    <h3 class="meta" style="margin:16px 0 6px">Your book's own price after the bet · live (+ = the book cut your price)</h3><div class="curve">${D.live_marks.map(o => { const v = sel.filter(r => r.phase === 'live').map(r => r.book_moves && r.book_moves[o]).filter(x => x != null); return `<div class="cv"><div class="t">${offTxt(o)}</div><div class="v ${cls(avg(v))}">${pts(avg(v))}</div><div class="s">${v.length} bets</div></div>`; }).join('')}</div>
+    <h3 class="meta" style="margin:16px 0 6px">Latest bets</h3>
+    <div class="tbl"><table><thead><tr><th>Placed</th><th></th><th>Book</th><th>Bet</th><th class="r">Price</th><th class="r">Edge at bet</th><th class="r">Sharp moved</th><th class="r">Your book moved</th><th class="r">Edge left</th><th>Result</th><th class="r">Profit</th></tr></thead><tbody>
+    ${recent.map(r => `<tr><td class="mono">${when(r.placed_ts)}</td><td>${phaseTag(r.phase)}</td><td>${esc(bookName(r.book))}</td><td class="wrap"><b>${esc(r.selection)}</b><div class="dim">${esc(r.event)}</div></td><td class="r mono">${priceTxt(r)}</td><td class="r mono pos">${spct(r.ev)}</td><td class="r mono ${cls(moveOf(r))}">${pts(moveOf(r), 2)}</td><td class="r mono ${cls(bookMoveOf(r))}">${pts(bookMoveOf(r), 2)}</td><td class="r mono ${cls(edgeLeftOf(r))}">${spct(edgeLeftOf(r), 2)}</td><td>${r.result ? RES[r.result] || esc(r.result) : '<span class="dim">Open</span>'}</td><td class="r mono ${cls(r.pnl)}">${r.result ? money(r.pnl) : '—'}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">No bets at this book yet.</td></tr>'}
+    </tbody></table></div></div>`;
+}
+function renderEach() {
+  const rows = eachRows(), books = {};
+  rows.forEach(r => (books[r.book] = books[r.book] || []).push(r));
+  if (S.eachEmpty) for (const b of (D.regions.california || [])) if (S.region === 'all' || S.region === 'california') books[b] = books[b] || [];
+  const best = bestOnly(rows);
+  const botRows = rows.filter(r => r.source === 'bot');
+  const top = [bookStats('__best', 'Overall · best price only', `${best.length} bets`, best),
+               bookStats('__all', 'Overall · every book', `${Object.keys(books).length} books`, rows),
+               bookStats('__bot', '+EV bot · its own bets', `${botRows.length} placed (paper)`, botRows)];
+  const list = Object.keys(books).map(b => {
+    const reg = D.regions.not_usable.includes(b) ? '21+' : REGION[(books[b][0] || {}).region || (D.regions.california.includes(b) ? 'california' : 'other')] || '';
+    const x = bookStats(b, bookName(b), reg, books[b]);
+    x.slips = D.slips.filter(s => s.app === b && inDays(s));
+    x.arbs = D.arbs.filter(a => inDays(a) && a.legs.some(l => l.book === b) && (S.phase === 'all' || a.phase === S.phase));
+    return x;
+  });
+  const k = S.eachSort || 'verdict', dir = S.eachDir || -1;
+  list.sort((a, b) => {
+    const va = a.key[k], vb = b.key[k];
+    if (va == null && vb == null) return a.name.localeCompare(b.name);
+    if (va == null) return 1; if (vb == null) return -1;
+    return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir || b.s.n - a.s.n;
+  });
+  $('eachHead').innerHTML = '<tr>' + ECOLS.map(([id, t, c]) => `<th data-es="${id}" class="${c} ${k === id ? 'on' : ''}">${t}${k === id ? (dir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('') + '</tr>';
+  $('eachTop').innerHTML = top.map(x => lbRow(x, true)).join('');
+  $('eachBody').innerHTML = list.map(x => lbRow(x, false)).join('') || `<tr><td colspan="${ECOLS.length}" class="empty">No paper bets match the filters.</td></tr>`;
+  const cnt = {ok: 0, bad: 0, mid: 0, none: 0}; list.forEach(x => cnt[x.vd.k]++);
+  $('eachCount').textContent = `${list.length} books · ${cnt.ok} working · ${cnt.bad} not working · ${cnt.mid} unclear · ${cnt.none} too early`;
+  $('eachEmpty').checked = !!S.eachEmpty;
+}
+
+// --- thresholds --------------------------------------------------------------------
+function renderSettings() {
+  if (!EDIT) EDIT = JSON.parse(JSON.stringify(D.settings));
+  document.querySelectorAll('[data-set]').forEach(el => {
+    const v = EDIT[el.dataset.set];
+    el.value = el.dataset.bool ? String(v) : el.dataset.pct ? +(100 * v).toFixed(3) : v;
+  });
+  $('pkSizes').innerHTML = [2, 3, 4, 5, 6].map(n => `<button data-size="${n}" class="${EDIT.pk_sizes.includes(n) ? 'on' : ''}">${n}</button>`).join('');
+  const apps = Object.keys(EDIT.pk_payouts);
+  $('payouts').innerHTML = `<tr><th>Picks</th>${apps.map(a => `<th class="r">${esc(bookName(a))}</th>`).join('')}</tr>` +
+    [2, 3, 4, 5, 6].map(n => `<tr><td>${n}</td>${apps.map(a => `<td class="r"><input class="field" data-pay="${a}|${n}" type="number" step="0.5" min="1" value="${EDIT.pk_payouts[a][n] ?? ''}"></td>`).join('')}</tr>`).join('');
+}
+function readSettings() {
+  document.querySelectorAll('[data-set]').forEach(el => {
+    const k = el.dataset.set;
+    EDIT[k] = el.dataset.bool ? el.value === 'true' : el.dataset.pct ? +el.value / 100 : el.tagName === 'SELECT' ? el.value : +el.value;
+  });
+  document.querySelectorAll('[data-pay]').forEach(el => { const [a, n] = el.dataset.pay.split('|'); if (el.value) EDIT.pk_payouts[a][n] = +el.value; else delete EDIT.pk_payouts[a][n]; });
+}
+async function saveSettings(body) {
+  $('setMsg').textContent = 'Saving…';
+  try {
+    const r = await fetch('/api/sim/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    D.settings = j.settings; EDIT = null; renderSettings(); $('setMsg').textContent = 'Saved — applies from the next update.';
+  } catch (e) { $('setMsg').textContent = 'Not saved: ' + e.message; }
+}
+
+function renderSide() {
+  document.querySelectorAll('.view').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
+  document.querySelectorAll('.sec').forEach(s => s.hidden = s.dataset.sec !== S.view);
+  $('stats').hidden = ['slips', 'arbs', 'settings'].includes(S.view);
+  for (const [id, k] of [['sPhase', 'phase'], ['sKind', 'kind'], ['sRegion', 'region'], ['sDays', 'days'], ['sBookMv', 'bookMv']])
+    $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(S[k]) && !(k === 'days' && PICK.size)));
+  renderDayPick();
+  $('fScore').value = S.score; $('vScore').textContent = S.score;
+}
+function fillSelect(id, vals, cur, label) {
+  const el = $(id);
+  el.innerHTML = `<option value="">${label}</option>` + vals.map(v => `<option value="${esc(v[0])}">${esc(v[1])}</option>`).join('');
+  el.value = cur;
+}
+// which "your book moved" numbers every view reads: posted price or no-vig (2026-11-28)
+function applyBookMv() {
+  if (!D) return;
+  const nv = S.bookMv === 'nv';
+  for (const r of D.bets) {
+    if (r._bm === undefined) r._bm = [r.book_moves, r.book_close_pts];
+    [r.book_moves, r.book_close_pts] = nv ? [r.book_moves_nv || {}, r.book_close_nv] : r._bm;
+  }
+}
+function render() {
+  if (!D) return;
+  renderSide();
+  const rows = bets();
+  renderStats(rows); renderNow(); renderBooks(rows); renderEach(); renderBuckets(rows); renderMoves(rows); renderBets(rows); renderSlips(); renderArbs();
+  if (S.view === 'settings') renderSettings();
+  renderRuns(); renderMore();
+}
+
+// one tab per run: the one recording first, then every finished run (nothing is ever deleted)
+function renderRuns() {
+  const day = ts => new Date(ts * 1000).toLocaleDateString([], {month: 'short', day: 'numeric'});
+  $('runs').innerHTML = D.runs.map(r => {
+    const cur = r.id === D.current_run, a = r.started_ts ? day(r.started_ts) : '', z = r.ended_ts ? day(r.ended_ts) : 'now';
+    return `<button class="run ${r.id === D.run ? 'on' : ''}" data-run="${r.id}" title="Double-click to rename"><b>${cur ? '<i></i>' : ''}${esc(r.name)}</b><span>${a && a !== z ? a + ' – ' : ''}${z} · ${r.bets.toLocaleString()} bets · ${r.entries} entries · ${r.arbs.toLocaleString()} arbs</span></button>`;
+  }).join('') + '<span class="sp"></span><button class="btn" id="newRun" title="Saves the current run in its own tab and starts an empty one">Start a new run</button>';
+  const r = D.runs.find(x => x.id === D.run), open = isOld() ? r.open_bets + r.open_entries + r.open_arbs : 0;
+  $('oldRun').hidden = !isOld();
+  if (isOld()) $('oldRun').textContent = `Saved run: all ${r.bets.toLocaleString()} bets, ${r.entries} entries and ${r.arbs.toLocaleString()} arbs. Nothing new is added here.`
+    + (open ? ` ${open.toLocaleString()} still open; they keep being graded as games finish.` : ' Everything is graded.');
+  $('daysCtl').hidden = isOld();
+}
+function renderMore() {
+  for (const [id, n] of [['bets', bets().length], ['slips', document.querySelectorAll('#slips tr.click').length < SHOW.slips ? 0 : D.slips.length], ['arbs', document.querySelectorAll('#arbs > tr').length < SHOW.arbs ? 0 : D.arbs.length]]) {
+    const box = $(id).closest('.tbl'); let b = box.nextElementSibling;
+    if (!b || !b.classList.contains('more')) { b = document.createElement('button'); b.className = 'btn more'; b.dataset.more = id; box.after(b); }
+    b.hidden = n <= SHOW[id]; b.textContent = `Show more (${SHOW[id].toLocaleString()} shown)`;
+  }
+}
+async function runAction(body) {
+  const r = await fetch('/api/sim/runs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}), j = await r.json();
+  if (!r.ok) { alert(j.error || 'failed'); return false; }
+  return true;
+}
+function openRun(id) {
+  S.run = id; S.open = null; S.eachBook = ''; PICK = new Set(); S.pick = []; SHOW = {bets: 600, slips: 400, arbs: 400};
+  if (id && D && id !== D.current_run && S.view === 'now') S.view = 'books';   // the live board isn't part of a saved run
+  save(); load();
+}
+
+let LOAD_SEQ = 0;
+// an older bet arrives without its readings; fetch them when its detail is open
+function fillDetail() {
+  const r = S.open && S.open[0] === 'b' && D.bets.find(x => 'b' + x.id === S.open);
+  if (!r || !r.slim || r._loading) return;
+  r._loading = true;
+  fetch(`/api/sim/bet?id=${r.id}`).then(x => x.json()).then(full => {
+    const i = D.bets.indexOf(r); if (full.error || i < 0) return;
+    full._bm = [full.book_moves, full.book_close_pts];
+    if (S.bookMv === 'nv') [full.book_moves, full.book_close_pts] = [full.book_moves_nv || {}, full.book_close_nv];
+    D.bets[i] = full; render();
+  }).catch(() => { r._loading = false; });
+}
+async function load() {
+  try {
+    const q = PICK.size ? `dates=${[...PICK].sort().join(',')}` : `days=${S.days}`;
+    const seq = ++LOAD_SEQ; const run = S.run || 0; if (!D || D._q !== q + run) $('status').querySelector('span').textContent = 'loading…';
+    const r = await fetch(`/api/sim?${q}&run=${run}&tz=${new Date().getTimezoneOffset()}`), j = await r.json();
+    if (seq !== LOAD_SEQ) return;   // a newer period was picked while this loaded
+    j._q = q + run; LOADED_AT = Date.now();
+    if (j.error) throw new Error(j.error);
+    D = {...j, _q: j._q, recorded: new Set(j.bets.map(b => b.side_key))};
+    applyBookMv();
+    j.candidates.forEach(c => { if (c.book_name) D.book_names[c.book] = c.book_name; });
+    const books = [...new Set([...j.bets.map(b => b.book), ...j.candidates.map(c => c.book), ...j.slips.map(s => s.app)])].sort().map(b => [b, bookName(b)]);
+    fillSelect('fBook', books, S.book, 'Every book');
+    fillSelect('fLeague', [...new Set([...j.bets.map(b => b.league), ...j.candidates.map(c => c.league)])].filter(Boolean).sort().map(x => [x, x]), S.league, 'Every league');
+    const s = $('status'), lv = j.live_last || {};
+    const ok = j.on && j.last && j.last.ts && j.now - j.last.ts < 600;
+    s.className = 'status ' + (ok ? 'live' : 'off');
+    s.querySelector('span').textContent = !j.on ? 'simulation off' : !j.last || !j.last.ts ? 'waiting for the screener'
+      : `running · pregame ${ago(j.now - j.last.ts)} ago${lv.ts ? ` · live ${ago(j.now - lv.ts)} ago` : ''}`;
+    $('meta').textContent = `${j.n_bets} paper bets · ${j.slips.length} entries · ${j.arbs.length} arbs · ${j.candidates.length} on the board`
+      + (lv.ts ? ` · ${lv.events} games in play` : '');
+    render(); fillDetail();
+  } catch (e) {
+    $('status').className = 'status off'; $('status').querySelector('span').textContent = 'error: ' + e.message;
+  }
+}
+
+document.addEventListener('dblclick', async e => {
+  const t = e.target.closest('.run'); if (!t) return;
+  const r = D.runs.find(x => x.id === +t.dataset.run), name = prompt('Name for this run', r.name);
+  if (name && name.trim() && await runAction({action: 'rename', id: r.id, name})) load();
+});
+document.addEventListener('click', async e => {
+  const t = e.target.closest('.run'); if (t) { if (+t.dataset.run !== D.run) openRun(+t.dataset.run === D.current_run ? 0 : +t.dataset.run); return; }
+  const m = e.target.closest('[data-more]'); if (m) { SHOW[m.dataset.more] += 2000; render(); return; }
+  if (e.target.id !== 'newRun') return;
+  const name = prompt('Start a new, empty run. The current one is saved in its own tab.\n\nName for the new run:', `Run ${D.current_run + 1}`);
+  if (name !== null && await runAction({action: 'new', name})) openRun(0);
+});
+document.addEventListener('change', e => { if (e.target.id === 'eachEmpty') { S.eachEmpty = e.target.checked; save(); render(); } });
+document.addEventListener('click', e => {
+  const dd = e.target.closest('.dp-d[data-day]');
+  if (dd && !dd.disabled) {
+    const k = dd.dataset.day, p = new Set(PICK);
+    if (e.shiftKey && LAST_PICK) {
+      const [a, b] = [LAST_PICK, k].sort();
+      document.querySelectorAll('.dp-d[data-day]').forEach(x => { if (!x.disabled && x.dataset.day >= a && x.dataset.day <= b) p.add(x.dataset.day); });
+    } else if (p.has(k)) p.delete(k); else p.add(k);
+    LAST_PICK = k; setPick(p); return;
+  }
+  if (e.target.id === 'dpClear') { setPick([]); return; }
+  const v = e.target.closest('.view'); if (v) { S.view = v.dataset.view; save(); render(); return; }
+  const es = e.target.closest('[data-es]'); if (es) { const id = es.dataset.es; if (S.eachSort === id) S.eachDir = -(S.eachDir || -1); else { S.eachSort = id; S.eachDir = id === 'book' ? 1 : -1; } save(); render(); return; }
+  const ec = e.target.closest('[data-each]'); if (ec) { S.eachBook = S.eachBook === ec.dataset.each ? '' : ec.dataset.each; save(); render(); return; }
+  const sz = e.target.closest('[data-size]');
+  if (sz) { readSettings(); const n = +sz.dataset.size; EDIT.pk_sizes = EDIT.pk_sizes.includes(n) ? EDIT.pk_sizes.filter(x => x !== n) : [...EDIT.pk_sizes, n].sort(); renderSettings(); return; }
+  const b = e.target.closest('.seg button');
+  if (b) { const k = {sPhase: 'phase', sKind: 'kind', sRegion: 'region', sDays: 'days', sBookMv: 'bookMv'}[b.parentElement.id]; if (k) { S[k] = b.dataset.v; if (k === 'days') { PICK = new Set(); S.pick = []; } save(); if (k === 'bookMv') applyBookMv(); render(); if (k === 'days') load(); } return; }
+  const tr = e.target.closest('tr.click');
+  if (tr) {
+    const id = tr.dataset.id ? 'b' + tr.dataset.id : 's' + tr.dataset.sid; S.open = S.open === id ? null : id; render();
+    fillDetail();
+  }
+});
+$('fBook').onchange = e => { S.book = e.target.value; save(); render(); };
+$('fLeague').onchange = e => { S.league = e.target.value; save(); render(); };
+$('fScore').oninput = e => { S.score = +e.target.value; save(); render(); };
+$('reset').onclick = () => { S = {...DEF, view: S.view, run: S.run}; PICK = new Set(); save(); load(); };
+$('saveSet').onclick = () => { readSettings(); saveSettings(EDIT); };
+$('defSet').onclick = () => saveSettings(JSON.parse(JSON.stringify(D.defaults)));
+
+function trackerOpts() { try { return JSON.parse(localStorage.getItem('betTrackerOptions') || '{}'); } catch (e) { return {}; } }
+function applyTheme() {
+  const o = trackerOpts(), root = document.documentElement;
+  if (!o.theme || o.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = o.theme;
+  if (!o.accent || o.accent === 'default') delete root.dataset.accent; else root.dataset.accent = o.accent;
+}
+$('themeBtn').onclick = () => {
+  const o = trackerOpts(), dark = document.documentElement.dataset.theme === 'dark' ||
+    (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  o.theme = dark ? 'light' : 'dark';
+  try { localStorage.setItem('betTrackerOptions', JSON.stringify(o)); } catch (e) { /* not saved */ }
+  applyTheme();
+};
+window.addEventListener('storage', e => { if (e.key === 'betTrackerOptions') applyTheme(); });
+applyTheme();
+load();
+// a saved run is big and only changes when its last open bets are graded
+setInterval(() => { if (S.view !== 'settings' && (!isOld() || Date.now() - LOADED_AT > 300000)) load(); }, 30000);
+</script>
+</body>
+</html>

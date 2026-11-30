@@ -519,6 +519,8 @@ def pikkit_rows(rows: list[dict]) -> list[dict]:
                 ev = lambda k: None if k is None else stake * (k * o - 1)
                 mine.append({**base, "label": f'{leg["label"]} ({i + 1} of {n} · {r.get("eff_multiplier") or r.get("multiplier")}x slip)',
                             "sport": leg.get("sport") or r["sport"], "kind": "leg", "legs": 1, "stake": stake,
+                            "leg_idx": i, "stat": leg.get("stat"), "player": leg.get("player"),
+                            "choice": leg.get("choice"), "line": leg.get("line"),
                             "fees": 0.0, "kickoff_ts": leg.get("scheduled_ts"), "leg_result": leg.get("result"),
                             "pnl": None if r.get("pnl") is None else r["pnl"] / n,
                             "your_prob": {"novig": your, "book": your_bk},

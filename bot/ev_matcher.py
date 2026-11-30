@@ -75,6 +75,14 @@ class MatchReject:
     reason: str
 
 
+def _sharp_in_play(sharp_record) -> bool:
+    """SportsGameOdds' own event.status.live for this sharp record (False if unknown)."""
+    try:
+        return bool(sharp_record.raw["event"]["status"]["live"])
+    except (AttributeError, KeyError, TypeError):
+        return False
+
+
 def sharp_flags(venue_record, sharp_record) -> list:
     """
     Re-callable flag-derivation (same stale-flags-safe pattern as
@@ -113,6 +121,14 @@ def sharp_flags(venue_record, sharp_record) -> list:
     """
     single_book_min_edge = _dynamic_param(
         "EV_SINGLE_BOOK_MIN_EDGE", config.EV_SINGLE_BOOK_MIN_EDGE)
+    # Paper only (2026-11-29, Michael: "start first step"): the simulation bets a
+    # lone sharp book at the normal bar, so the paper bot does too - but in play
+    # only while that book's price is fresh (the simulation's rule). Real orders
+    # (EV_DRY_RUN=0) keep the self-tuned single-book bar above.
+    paper = config.EV_DRY_RUN
+    if paper:
+        single_book_min_edge = min(single_book_min_edge, config.EV_PAPER_SINGLE_BOOK_MIN_EDGE)
+    in_play = paper and _sharp_in_play(sharp_record)
     max_book_disagreement = _dynamic_param(
         "EV_MAX_BOOK_DISAGREEMENT", config.EV_MAX_BOOK_DISAGREEMENT)
 
@@ -130,6 +146,16 @@ def sharp_flags(venue_record, sharp_record) -> list:
                     f"apparent edge against)")
                 continue
             edge_estimate = quote.fair_prob - ask
+            if in_play:
+                ts = min((quote.book_updated or {}).values(), default=None) \
+                    if getattr(quote, "book_updated", None) else None
+                if ts is None or time.time() - ts > config.EV_PAPER_LIVE_MAX_SHARP_AGE_S:
+                    age = "unknown" if ts is None else f"{time.time() - ts:.0f}s"
+                    flags.append(
+                        f"sharp consensus for {outcome!r} backed by only 1 "
+                        f"book, in play, and that book's price is {age} old "
+                        f"(need <= {config.EV_PAPER_LIVE_MAX_SHARP_AGE_S:.0f}s)")
+                    continue
             if abs(edge_estimate) < single_book_min_edge:
                 flags.append(
                     f"sharp consensus for {outcome!r} backed by only 1 "

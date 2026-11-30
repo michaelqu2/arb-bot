@@ -499,3 +499,38 @@ def test_ingest_sharp_tennis_match_smoke(monkeypatch):
     result = ingest_sharp_tennis_match("tennis_wta", books=BOOKS)
     assert len(result.records) == 1
     assert result.rejects == []
+
+
+def test_consensus_records_each_books_older_update_time():
+    from bot.sharp_ingest import _consensus
+    odds = {
+        "a": {"byBookmaker": {"pinnacle": {"odds": "-110", "lastUpdatedAt": "2026-11-29T18:00:10.000Z"},
+                              "circa": {"odds": "-105"}}},
+        "b": {"byBookmaker": {"pinnacle": {"odds": "-110", "lastUpdatedAt": "2026-11-29T18:00:00.000Z"},
+                              "circa": {"odds": "-115"}}},
+    }
+    q = _consensus(odds, ("pinnacle", "circa"))
+    from datetime import datetime, timezone
+    assert q["a"].book_updated == {"pinnacle": datetime(2026, 11, 29, 18, 0, 0, tzinfo=timezone.utc).timestamp()}
+    assert q["a"].n_books == 2   # a book with no timestamp still counts toward the consensus
+
+
+def test_every_normalizer_keeps_each_books_update_time():
+    """Regression (2026-11-30): moneyline/spread/tennis rebuilt their SharpQuotes without
+    book_updated, so every lone in-play sharp book read 'age unknown' and was refused."""
+    from bot import owls_feed as of, sharp_ingest as si
+    def ev(home, away, league, eid):
+        b = {"key": "pinnacle", "last_update": "2026-11-30T10:00:00Z", "markets": [
+            {"key": "h2h", "last_update": "2026-11-30T10:00:00Z", "outcomes": [{"name": home, "price": -150}, {"name": away, "price": 130}]},
+            {"key": "spreads", "last_update": "2026-11-30T10:00:00Z", "outcomes": [
+                {"name": home, "price": -110, "point": -3.5}, {"name": away, "price": -110, "point": 3.5}]}]}
+        return of.build_events(league, {"pinnacle": [{"home_team": home, "away_team": away, "eventId": eid,
+            "commence_time": "2026-11-30T18:00:00Z", "status": "scheduled", "league": "ATP", "bookmakers": [b]}]}, now=0)[0]
+    nfl = ev("Kansas City Chiefs", "Los Angeles Rams", "NFL", "nfl:R@K-20261130")
+    ten = ev("Lorenzo Rottoli", "Vladislav Melnic", "ATP", "tennis:V@L-20261130")
+    ten["odds"] = {k: v for k, v in ten["odds"].items() if "-ml-" in k}
+    sp, rej = si.normalize_sharp_spreads(nfl, "nfl")
+    assert sp, rej
+    for rec in (si.normalize_sharp_moneyline(nfl, "nfl")[0], sp[0],
+                si.normalize_sharp_tennis_match(ten, "tennis_atp")[0]):
+        assert all(q.book_updated.get("pinnacle") for q in rec.sides.values()), rec

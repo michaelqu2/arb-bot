@@ -5210,3 +5210,812 @@ agree within 1-2c. Also: cross-venue attempt log now records `leg_s`
 (each venue's round trip) and `quote_to_send_s`. Deploy + turning
 cross-venue back on (`CROSS_VENUE_LIVE=1`, `ARB_LEG_MODE=parallel`) is
 waiting on Michael's OK.
+
+## Server disk filled; cleanup + redeploy — 2026-11-24
+
+The AWS server's 19GB disk filled around 2026-11-21 02:13 UTC (`data/arb_bot.db`
+had grown to 7.7GB, mostly `price_snapshots` + `*_evals`; plus ~2.3GB of
+uncompressed `data/*.jsonl` play-probe captures). From then on every DB/log/
+risk-state write failed with "No space left on device" while the bots kept
+running. On 2026-11-23 04:52 UTC a session from the PC stopped AND disabled
+all four units. Kalshi account checked afterwards: no open positions, only 4
+fills Nov 20-23, all far larger than bot sizes (manual trades).
+
+Fixed from the Mac (`ssh arb-bot`, key `~/.ssh/arb-bot-us-east-1.pem`; the
+`arb-bot-ssh` security group must allow the Mac's current IP - a VPN changes it):
+full DB backup (zstd) at `~/arb-bot-server-backups/arb_bot_20261121.db.zst`
+on the Mac; server jsonl files zstd-compressed (`zstd -dc` to read); server DB
+trimmed to the last 14 days of `price_snapshots`/`*_evals` (trade tables
+untouched) and VACUUMed; current code deployed. `tools/prune_server_data.sh`
+does the same trim + compression weekly (cron, Mon 09:00 UTC) - it deletes in
+20k-row batches because one big DELETE needs a rollback journal about as large
+as the table, which a nearly-full disk can't hold.
+
+## Underdog dashboard — 2026-11-26
+
+Michael: "create another tab that disregard everything except the underdog
+... start tracking from this point now ... clv is the most important". The
+tracker's tabs are now a left sidebar ("Dashboards") on wide screens: All
+bets, Underdog, Arb bot, +EV bot. The Underdog tab (`#underdog`,
+`/api/underdog`, `bot/underdog_dashboard.py`) shows ONLY Underdog entries
+placed since `TRACK_START` (2026-11-26 15:20 PT; env `UNDERDOG_TRACK_START`).
+CLV math is the existing code (underdog_clv.combine, account_clv.pikkit_rows
+/ _slip_ev) - nothing re-derived. Adds a "kickoff-line capture" table: every
+open leg and whether its kickoff line is being recorded (missed = no
+snapshot before the start).
+Capture made more reliable (bot/dashboard.py, bot/underdog_lines.py): the
+snapshot loop runs every 30s on its OWN lock (the 15-min account sync used to
+block it for minutes), re-reads Underdog's newest entries every 2 min, takes
+a snapshot as soon as a new entry appears, and every 60s in the last 15 min
+before a start (was every 4 min).
+OPEN PROBLEM, same day: renewing the Underdog login (refresh token ->
+login.underdogsports.com/oauth/token) returns 403 from this Mac even with a
+fresh, unused token (each login window made exactly ONE token request, so
+it was not the browser spending it - an earlier guess that was wrong). So a
+sync only works for the ~10 min the access token from a browser login lasts.
+Likely Underdog's login server now rejects non-browser requests; not yet
+confirmed. `bot/underdog_login.py` still closes its window by itself once
+the token is captured (harmless, and avoids two holders of the token).
+Excluded bets: `bot/excluded_bets.json` (venue + market) are dropped from
+every tracker number - the 2026-11-09 Polymarket day Michael hedged
+off-exchange is listed there.
+Same day, the tab became a public PROOF record for Michael's planned course
+("start showing proofs of the profit"): `bot/underdog_proof.py` keeps an
+append-only, SHA-256 hash-chained log (`ud_proof_log`) - a "placed" record
+(stake, payout, every leg's line/side/odds/start, logged within ~2 min by the
+dashboard loop) and a "settled" record per entry since TRACK_START. Editing or
+deleting any old record breaks every later hash. Downloads:
+`/api/underdog/entries.csv`, `/api/underdog/proof.json`; anyone can check the
+JSON with `tools/verify_underdog_proof.py` (plain Python). logged_ts is hashed
+as a 3-decimal STRING (a float came back from SQLite as "10.0" vs "10" and
+broke the hash - caught by a test). The Underdog tab ignores
+bot/excluded_bets.json and keeps $1 test entries (real money; CLV still
+skips them). "Share view" hides buttons, the sidebar and the private
+recorder section, for screenshots. Units toggle (default unit = median stake).
+
+## +EV screener (OddsJam-style) — 2026-11-26, built ahead of the SportsGameOdds purchase
+
+Michael: "a clean dashboard that pushes out +ev bets ... with all the
+sportsbooks available. use oddsjam as a very good example ... I want
+everything set and ready". Same server/DB as the Bet Tracker, its own page:
+`/screener` (`bot/dashboard_static/screener.html`), also in the tracker's
+Dashboards menu. Engine `bot/ev_screener.py`: for every two-way SportsGameOdds
+market (ml/sp/ou/yn incl. periods and player props; pairs by opposingOddID
+or the swapped side; 3-way soccer skipped), every book's price vs. the sharp
+books' no-vig price at the SAME line (power devig; Pinnacle + Bookmaker
+weight 2, Circa + BetOnline 1; a sharp book is judged only against the
+others). Background thread polls `SCREENER_LEAGUES` every `SCREENER_POLL_S`
+(60s) when the key works; otherwise the page shows clearly-labelled DEMO data
+(`demo_events()`). Page: filters (league, market, my books, min EV, min sharp
+books, odds range, stale/live), Kelly stakes from a bankroll setting, row
+detail (every book + each sharp book's price), browser notifications, "Log"
+-> `screener_bets` table with the closing sharp price recorded until the
+start (CLV) and W/L/P buttons. Optional Discord push: `SCREENER_DISCORD_WEBHOOK`
+(+ `SCREENER_PUSH_MIN_EV`, `SCREENER_PUSH_BOOKS`, `SCREENER_PUSH_MIN_SHARP`).
+UNVERIFIED until a live key: leagueIDs other than NFL/NCAAF/MLB/ATP/WTA,
+player names under `event.players`, `lastUpdatedAt`/`deeplink`/`available`
+on byBookmaker entries (each fails soft: no events / name from the ID /
+no age / no link). Detection only - never places bets.
+
+**Arb screener, separate pages, one-click bets — 2026-11-26** (Michael:
+"create a dashboard for arbitrage too", then "i dont like how both pages are
+one page ... more seperated and utilize both the side and the top dashboard
+options ... more options ... the one click where it instnatly brings u to
+that bet"). `ev_screener.scan_arbs()`: per two-way market, the best price on
+each side across ALL books at exactly matching lines (spread -3.5 vs +3.5,
+total 47.5 vs 47.5 - a gap between numbers is a middle, not an arb); implied
+< 100% -> profit = 1/implied - 1, stake shares = (1/decimal)/implied.
+Exchange commissions not deducted (the page says so). Pages: `/` tracker,
+`/screener` +EV, `/arbs` arbitrage (same screener.html, mode from the path).
+TOP bar on every page switches pages; each page's SIDE bar has its own
+views (board / logged bets) and, on the screeners, every adjustment (EV or
+profit range, starts-within, odds range, sharp-books count, which sharp
+books set the fair price - recomputed client-side from each bet's per-book
+chances, my books, no exchanges, stakes/Kelly/rounding, arb amount as total
+or bigger bet, alerts, density). One-click "Bet": SportsGameOdds' per-price
+`deeplink` (bet slip; documented, unverified live) > event `links.bookmakers`
+page > book home page; "Bet both" opens both legs (pop-ups must be allowed)
+and copies names/odds/stakes. Logging an arb saves both legs with a shared
+`screener_bets.arb_key`; Discord pushes arbs at >= `SCREENER_PUSH_ARB_MIN`
+(1%). The "NEW" row tags are gone. Readiness: `key_status()` re-reads .env,
+so a new SPORTSGAMEODDS_API_KEY goes live within ~60s with no restart;
+`startsBefore` uses the "%Y-%m-%dT%H:%M:%SZ" format already proven live.
+
+**SportsGameOdds Pro key live in the screeners — 2026-11-26.** Key in .env;
+`/account/usage/` = Pro, 300 req/min, 250k entities/hour. First live scan:
+346 games / 18 leagues in ~36s (every league ID confirmed via `/leagues/`;
+empty ones were off-season). Confirmed live: `byBookmaker` entries carry
+`odds`, `lastUpdatedAt`, `available` (always), `spread`/`overUnder`, and a
+bet-slip `deeplink` on ~40% (e.g. DraftKings `...event/34118209?outcomes=...`);
+events carry `links.bookmakers` and `players`. 65 books. Two real-data traps
+fixed: (1) pick'em apps (Underdog, PrizePicks, Sleeper...) list a flat +100
+placeholder on props - ~40% of "+EV bets" and ~60% of "arbs" were fake until
+`ev_screener.EXCLUDE_BOOKS` dropped them; (2) European/Australian books
+(1xBet, Unibet, LiveScore Bet, Virgin Bet...) can't be used from the US and
+produced fake +12-14% NHL total edges - the page's Region setting (default
+"US + offshore") hides them. Default ceilings EV <= 20%, arb <= 10% (the very
+top was always a broken price, e.g. +3995 on a 2nd-half moneyline).
+
+## +EV bot restarted with a line tracker — 2026-11-26
+
+Michael: "start the kalshi polymarket ev bot again. this time I need you to
+track the clv line (how lines move right after i bet) very carefully".
+September's real record first: 146 resolved real bets, -$101.52 on $880
+staked (-11.5%); 14 more still 'open' (games long over, ungraded while the
+SportsGameOdds key was dead).
+
+`bot/ev_line_tracker.py` (thread started by `bot/ev_main.py`): for EVERY
+ev_fills row it takes marks at 5s, 15s, 30s, 1m, 2m, 5m, 10m, 15m, 30m, 1h,
+2h, 4h after the fill, then every 30 min, every 10 min in the last 2 h,
+every 2 min in the last 15 min, and one 30 s before kickoff (= the close);
+live bets 5 s .. 30 min. Each mark (table `ev_line_marks`, kickoff in
+`ev_line_track`) stores, for the exact contract side held: the venue's ask /
+bid / mid (Kalshi live orderbook, Polymarket bbo), the sharp no-vig fair
+chance for the SAME bet at the SAME line (one targeted SportsGameOdds call
+for every due game, re-normalised with the bot's own sharp_ingest functions)
+and the sharp books' current line. A missed slot is skipped, never
+back-filled with a later price (bug caught by its own test). Moves are in
+OUR direction: exchange = mid - paid (starts at minus half the spread, since
+we buy at the ask), sharp = fair now - fair at bet, CLV = fair now - paid;
+line moves signed for us. The close counts only once the game has started.
+Checked live against real markets: the tracker's ask / fair / line equal the
+bot's own decision-time values. Shown at the top of the tracker's +EV bot
+tab ("Line movement after each bet", `/api/ev/lines`), and
+`python -m bot.ev_line_tracker [--days N]` prints the same.
+Also fixed: the +EV bots never saw Polymarket spreads/totals/team totals
+(the events list carries only winners since ~10-16) - `ev_main`/`ev_live`
+now call `polymarket_client.enable_full_event_markets()` like live_detector.
+A full dry pass (scratch DB) on real markets: 0 errors, venue prices within
+~1.5 pts of sharp fair on average in every family, 0 bets at current
+thresholds.
+
+**Screener limited to California — 2026-11-26** (Michael: "my location is
+limited to california ... limit the sportsbook option"). California has no
+legal sportsbooks and AB 831 banned sweepstakes books from 2026-01-01, so
+the screener's Region setting defaults to "California" = Kalshi, Polymarket,
+ProphetX, Novig (also: California + offshore / US legal / everywhere).
+Because that's all exchanges, EV, Kelly and arbs are now AFTER fees:
+`ev_screener.FEE_COEF` (Kalshi 0.07, Polymarket 0.06 x P x (1-P);
+override with SCREENER_FEES=book:coef) and `eff_decimal()`, mirrored on the
+page. Seen live: SportsGameOdds' Polymarket player props can be mapped to
+the wrong game (LaMelo Ball under Grizzlies @ Timberwolves at "+90% EV") -
+the default 20% EV ceiling hides those; check props before betting.
+
+**Pick'em screener — 2026-11-27** (Michael: "where is the underdog and all the
+fantasy pick em platform"). The +EV/arb boards exclude pick'em apps (their
+"+100" in SportsGameOdds is a placeholder). New page `/pickem` (same
+screener.html, PAGE 'pickem'): every Underdog / PrizePicks / Sleeper line vs
+the sharp books' fair chance at the SAME line (`ev_screener.pickem_fair`;
+optional nearby-line estimate via bot/line_shift.py, only for moves <=
+max(1, 20% of the line), off by default; optional "other books" average).
+Edge per pick = fair x payout multiplier / break-even - 1; break-even is set
+on the page (Underdog: n-pick paying M -> (1/M)^(1/n), default 2-pick 3.5x;
+PrizePicks/Sleeper: a % per pick, default 54.2). Underdog rows come from
+Underdog's PUBLIC board (`bot/pickem_board.py`, GET
+api.underdogfantasy.com/v1/over_under_lines, no login, ~4 MB gzipped, every
+120s) with each option's real `payout_multiplier` (favourites ~0.76x,
+underdogs ~1.12x - confirmed against fair chances); matched to SportsGameOdds
+by league + normalised name + stat/period (`UD_STAT_MAP`, checked against
+SportsGameOdds' own copy of Underdog's lines) + start within 3h, exactly one
+candidate or skipped. PrizePicks/Sleeper payouts aren't known (Sleeper varies
+its multipliers too), so lines with fair > 60% are tagged "check payout" and
+hidden by default. Slip builder: EV = M x prod(fair x mult) - 1, assumes
+independence. First read: ~4,200 Underdog lines matched; with >= 2 sharp books
+at the exact line, 8 Underdog picks >= 1% (best +4.5%), PrizePicks 11,
+Sleeper 168 (inflated - payout unknown).
+
+**Paper simulations — 2026-11-27** (Michael: "run simulation on the side...
+seperate live with pregame", then "15 minutes after is very stupid. do it right
+after... a new simulation for pickem too... a treshold ev value of what is
+supposed to bet. add a simulation for arb betting too"). `bot/screener_sim.py`,
+page `/sim` (`sim.html`, `/api/sim`, POST `/api/sim/settings`). Paper only.
+- Thresholds live in `sim_settings` (DB), edited on the page: EV range
+  (default 2-15%), "likely placed" score (60), stakes, books ("all" usable or
+  "california"), pick'em per-pick edge (2%) + entry EV (5%) + sizes + payout
+  tables, arb profit range (0.5-10%). Novig/ProphetX never simulated (21+).
+- +EV bets (`sim_bets`): 0-100 score (sharp books, price age, held > 1 update,
+  believable EV, normal odds). Pregame: CLV at the last same-line sharp reading
+  before the start, plus marks 1 min..24 h. LIVE: a separate fast loop
+  (`live_loop`, every SIM_LIVE_POLL_S=6 s, `/events/?live=true`, ~30 games in
+  ~2 s) records live bets and MARKOUTS at 5/10/20/30/60/120/300 s (same-line
+  sharp chance after the bet) + "still there" (book's price 5-10 s later).
+  Measured 2026-11-27: in play usually only ONE sharp book (Pinnacle) is fresh
+  -> one fresh Pinnacle counts as 2; many sharp quotes in the feed are 10+ min
+  old in play, so live edges need sharp quotes <= live_max_sharp_age_s (120);
+  live book prices sit 60-90 s between changes (score thresholds 60/180 s).
+- Pick'em entries (`sim_slips`): picks -> entries (distinct games, each pick
+  once, biggest size first), entry EV = payout x prod(p x mult) - 1; graded
+  like the app (void drops a size, < 2 picks = refund). Underdog 2-pick 3.5x
+  confirmed from 108 of Michael's entries; other sizes/apps are assumptions.
+- Arbs (`sim_arbs`): profit range, survived a 2nd update, live legs <= 30 s
+  old (older = frozen quote), swapped-leg duplicates merged (canonical key),
+  one per game market per 2 min; "lasted" = seconds on the board.
+- Grading from `odds[oddID].score` (ml/sp vs opposing score, ou vs line, eo
+  parity, yn > 0; cancelled/no score = void). Screener rows now carry `opp`
+  (other side: selection, fair, prices) and `sharp_age_s`.
+Volume research 2026-11-27: of ~3,000 pregame +EV prices only 17 were on
+Kalshi/Polymarket (1 at 2%+); the feed has ~6k Kalshi / ~4k Polymarket prices
+vs ~13.6k Kalshi markets the arb bot sees directly. Extra SGO leagues add ~0
+(soccer is 3-way, skipped). Biggest lever = read Kalshi + Polymarket directly
+and compare to the sharp prices; then 3-way soccer; then live.
+
+**FanDuel Predicts + one simulation per book — 2026-11-27** (Michael: "u dont
+need to remove them. can we add fnaduel predict for now. also for simulation.
+add a section that simulates for each sportsbook individually"). FanDuel
+Predicts has no public API, api.predicts.fanduel.com answers 403 to outside
+requests and CME's pages block automated reads, so its prices can't be read
+automatically. Instead, page `/predicts` (`predicts.html`, GET
+`/api/screener/fair`) lists every game-level two-way line
+(`ev_screener.fair_lines()`: moneyline/spread/total/yes-no, every period, no
+player props, both sides' sharp no-vig chance, Kalshi/Polymarket price at the
+same line for reference), with "pay at most" = fair / (1 + edge wanted) - fee.
+Typing the app's price shows EV; "Record" -> POST `/api/sim/manual` ->
+`screener_sim.record_manual()` saves a paper bet (book `fanduelpredicts`) that is
+tracked/graded like any other. Fee: `ev_screener.FLAT_FEE` 2c per contract
+(`FANDUEL_PREDICTS_FEE`; reported by review sites, FanDuel's own fee page not
+readable - check the order preview). California set = kalshi, polymarket,
+fanduelpredicts. Novig/ProphetX are simulated again (in "all", not
+California; labelled 21+). Simulation view "03 Each book on its own": one card
+per book (its own bets, W-L-P, profit, expected, CLV, live +30 s, pick'em
+entries, arbs with a leg there) plus "Overall · best price only" (each bet once,
+at the book with the best EV when recorded) and "Overall · every book"; a card
+opens profit vs expected over time, EV ranges, line curves, latest bets.
+
+**Pick'em page made comparable + lopsided-line rule tightened — 2026-11-27**
+(Michael: "the pickem screen looks very odd. its hard to compare the odds").
+Each row now shows the app's price per pick as American odds (break-even,
+e.g. 54.2% = -118) next to the sharp fair price (-148), and the sharp books'
+own line beside every app's line for that prop (a different number is
+outlined red). A note explains live games: the sharp books stop pricing
+player props once a game starts (0 of 243 live NBA lines had one), so live
+pick'em only works with "Use the other books". Underdog's own board showed
+that at a 55%+ fair chance most picks pay a reduced multiplier (x0.82 at
+60%, only ~3% standard), so PrizePicks/Sleeper lines (payout unknown) over
+55% are flagged/hidden on the page and skipped by the simulation (was 60%).
+Result: the +10% Sleeper "edges" were all such lines; the board dropped from
+61 to ~2 picks; Underdog (real multipliers) had none at 2+ sharp books.
+
+**Sharp-book check + pick'em layout - 2026-11-27** (Michael: "it is very
+disorganized... why is the stale price hidden... other side info should also
+have other sportsbook... I've seen cases where every odds agree except 1 sharp
+book which has really bad odds, check the other side"). Every sharp book was
+already devigged from its own two sides (power method). New
+`ev_screener.sharp_check()` (used by scan_event and pickem_fair) also: drops a
+sharp book whose two sides add to < 99.5% (one side stale) or whose margin is
+> SCREENER_SHARP_MAX_HOLD (10%); drops a LONE outlier (> SCREENER_SHARP_OUTLIER,
+4 pts, from the other sharp books AND from the median of every other book,
+devigged; or from 2+ other sharp books when no market) - sharp books moving
+together away from soft books are kept (that's the edge); in play outliers are
+only flagged (the odd one out is often the one that moved first). Flags: sharp
+books disagree; only 1 sharp book and the market disagrees; the betting book's
+own two sides add to < 100%. Bets carry sharp_detail/mkt_p/check; the +EV page
+hides failed checks by default (sidebar toggle) and shows a check table (each
+sharp book's two prices, margin, fair, used/dropped + why) and every book's
+price on the other side. Stale prices are now shown (tagged) by default; on
+pick'em the app's line age is ignored (45% of lines are "old" only because the
+app didn't change them). Pick'em page: Picks / Build an entry tabs, rows grouped
+by game, sort by best edge or soonest, collapsible how-to, and every
+sportsbook's over/under at the line (devigged) in each row's detail.
+
+## +EV bot merged into the screener, paper only — 2026-11-27
+
+Michael: "try to incorporate the ev kalshi polymarket bot with this. right now
+just start with simulation and testing". Found first: bot.ev_main/ev_live were
+running with REAL orders (EV_DRY_RUN=False since 2026-09-16); that day ev_live
+bought $6.63 of an in-play CFB team total on ONE sharp book (+20% "edge") and
+lost. Asked; Michael chose paper only. `config.EV_DRY_RUN` now reads the env
+(default ON = paper; .env has EV_DRY_RUN=1; EV_DRY_RUN=0 sends real orders).
+`bot/ev_bridge.py`: ev_main (pre-game, every market it reads) and ev_live (in
+play, WebSocket ticks, throttled 2s per market) publish every matched side's
+ask into `ev_venue_quotes`, mapped to the SportsGameOdds oddID + line of the
+same bet using only the sharp record they already matched (moneyline/tennis
+match, total, spread incl. sign, team total; anything unmappable is skipped).
+The tracker's screener overlays them onto the events as books `kalshi_bot` /
+`polymarket_bot` (fresh for 15 min pre-game, 90 s live; the sim's 6s live loop
+overlays the live ones too), so they get the same sharp check, +EV board, paper
+simulation (CLV, markouts, grading) and per-book sim cards as every book, next
+to the feed's own "kalshi"/"polymarket" copy for comparison. Both count as
+California. The two copies of one exchange never make an "arb" together.
++EV page: "The +EV bot's own prices" panel (every bot price incl. negative EV:
+count, median/best edge, passed check, top 10). Fees: kalshi_bot 0.07,
+polymarket_bot 0.06 (MLB Kalshi is really 0.035 - conservative).
+
+**Exchange liquidity on the +EV board — 2026-11-28** (Michael: "for the ev
+bet screen. display the liquidity for exchange market too"). SportsGameOdds
+gives Kalshi/Polymarket PRICES only, no size (checked live). `bot/exchange_depth.py`
+reads the real order book for every Kalshi/Polymarket bet on the board once a
+minute (cache 30s): Kalshi via the public `/markets/{t}/orderbook` (no login,
+~0.12s), Polymarket via one short WebSocket read of all slugs (its REST is
+rate-limited from the Mac by ev_main's own bbo reads). The market comes from
+the +EV bot's quote for the same bet: `ev_venue_quotes` gained `side`
+(Kalshi yes/no, Polymarket long/short via `ev_bridge.book_side`) and `size`;
+feed rows ("kalshi"/"polymarket") reuse it when the bot has the same
+event+oddID+line, otherwise "size: n/a" (NCAAB, player props, MLS - sports the
+bot doesn't read). Per bet: best ask + size, contracts/$ buyable while each is
+still +EV after the fee, the first 6 levels, and "book now X" when the book's
+best ask is 3c+ off the board price. Shown under Stake on each row, in the row
+detail, and in the bot panel. Read-only. Note: ev_main's full cycle takes
+~an hour, so many bot prices pass the 15-min freshness limit between cycles.
+
+**Bet detail redesign — 2026-11-28** (CURRENT, v3: `.cz` dense quiet tables - one combined table, a row per book with this side price/needs/edge, other side price/edge, the book's margin; beside it a small sharp-books table and the bet math; a plain-text reliability line on top; no logos, tinted rows or pills - Michael: "more info but smaller", "too many shapes colors". Earlier the same day, a compact tile version, Michael: "too big... compare to other odds, other side, reliable to place": `.cx` - a reliability strip (verdict + reason chips), this side and the other side as side-by-side tile grids of every book with fair value first and edge per tile, one line for the sharp books, one for the order book, one for the bet math). Original: (Michael: "when i click the bet it is
+still hard to read especially for pick em and +ev... add line with the bet
+itself so i dont need to look up"). +EV and pick'em details (`detailRow`/
+`pkDetail` in screener.html) are now: a summary bar (the bet, price + what it
+needs, sharp fair, edge, stake) then titled sections. +EV: Compare prices (this
+bet at every book, fair row first), Sharp check, then Liquidity + Other side.
+Pick'em: Compare prices (your app's pick, sharp fair, every sportsbook at the
+number with both sides, margin, chance), Fair chance (per sharp book, line
+moves in red), Same prop on other apps (only when another app has it), Other
+side, The math. Over/Under are coloured badges everywhere (`ou()`: ▲ blue Over, ▼ orange Under; tokens --over/--under). Every comparison row has a "Bet" column naming the bet (e.g.
+"Over 3.5 Assists"). CSS `.dx*`. Also: `tr.detail > td` (the old
+`tr.detail td` zeroed padding in every nested table).
+
+**Simulation "Each book on its own" → sortable leaderboard — 2026-11-28**
+(Michael: "easier to sort and not forced to scroll... i want to see which
+book is working which one is not. also explain the pts thing"). sim.html: one
+row per book (Overall rows pinned on top), click a header to sort, click a row
+to open its detail in place. Verdict per book from the per-bet "line move" in
+fair-chance points (pregame: kickoff fair − fair at bet; live: 30 s markout):
+95% range above 0 = Working, below 0 = Not working, else Unclear; < 10 readings
+= Too early. A "What the columns mean" box explains pts. First read: 0 working,
+2 not working (incl. Overall best-price-only, −0.54 pts over 391), 21 unclear.
+Same day, revised (Michael: "how my own book move... why points negative but
+profit positive"): verdict is now EDGE LEFT = your price vs the LATER sharp fair
+(pregame `clv_ev`, live `ev_after` at the latest reading up to 5 min), since a
+line moving against you doesn't make a +EV bet bad if the edge survives. New
+per-bet `book_moves` / `book_close_pts` (screener_sim.api_data): your own book's
+implied chance after minus at the bet (+ = the book cut your price; pregame uses
+the stored `close_odds`). Read 2026-11-28: live, 5 min after, sharp −0.72 pts,
+your book +4.88 pts, edge left ~+3.9% of +4.1%; 8 books Working, 0 Not
+working. All of it trusts the in-play sharp price (often one fresh book).
+Same day: "your book moved" (the betting book's own price after the bet,
+`book_moves`/`book_close_pts`) now sits next to every sharp line-move number
+in sim.html: the live summary card, +EV results by book, the EV-range table,
+04 Line after the bet (own curves for pregame and live, and "book" under each
+sharp cell in the per-book table), and the bet list + its per-reading marks.
+
+**Underdog board every ~10 s — 2026-11-28** (Michael: "can you make the
+underdog faster"). Was re-downloaded every 120 s and only when the 60 s screener
+scan asked. Underdog's CDN refreshes the board every 10 s (max-age=10) and
+answers If-None-Match with a free 304, so `pickem_board.Board.start()` now runs a
+thread checking every `PICKEM_UD_POLL_S` (10 s) with the ETag; on a change it calls
+`Screener.on_underdog_board()`, which rebuilds only the Underdog pick'em rows
+against the last scan's sharp prices. Measured live: board 11-22 s old (was up
+to ~3 min). The pick'em page reloads every 10 s and shows "Underdog board Xs old".
+Sharp prices still refresh at the full-scan pace (~60-90 s).
+Michael plans to switch to Owls Insight + The Odds API (said 2026-11-28 "tmr").
+
+**Liquidity counts in the simulation; the +EV bot's own bets recorded there —
+2026-11-28** (Michael: "keep the +ev bot running also record the bet placed
+within the simulation. also make sure everything with exchange market is marked
+with liquidity and the simulation takes that into account").
+- `exchange_depth`: `fill(levels, usd, max_price)` (walk the book), `at_qty`/
+  `at_usd` (depth at the quoted price or better), `attach_arbs()` for arb legs,
+  `cache_s` (live uses 3 s). Read for +EV board bets, the bot panel, every arb's
+  exchange legs (screener poll) and live bets/arbs (sim live loop).
+- `screener_sim.size_for_liquidity()`: an exchange bet is staked at what the
+  book sells at a +EV price, priced at the average fill (`liq_status` full /
+  partial; skipped if the price is gone, no asks, or < `liq_min_fill` $1);
+  no market to look up / Novig / ProphetX = 'unknown'. `arb_stake_for_liquidity()`:
+  an arb's stake is capped by its thinnest exchange leg (at_usd / share).
+  New columns sim_bets.liq_status/req_stake/liq_usd/source/fill_ref, sim_arbs.
+  liq_status/req_stake.
+- `ev_bridge.log_placed()` (called by ev_executor after every fill) saves the
+  SportsGameOdds event/oddID/line in `ev_bot_placed`; `screener_sim.
+  import_bot_bets()` records them each scan as source='bot' at the bot's price
+  and stake. Sim page: "+EV bot" tag and a pinned "+EV bot · its own bets" row.
+- `tools/keep_ev_running.sh` (nohup caffeinate) restarts ev_main, ev_live and
+  the dashboard within 60 s if they stop; not reboot-proof. Match processes with
+  `pgrep -f "m bot.X"` - macOS shows them as ".../Python -m bot.X", so
+  "python -m" patterns miss them.
+
+**Your book's move without the margin + shared DB in WAL mode — 2026-11-28**
+(Michael: "is the line moved measured in the devig odds?" -> "yes do that").
+The sharp line move was always devigged; "your book moved" used the book's
+posted price. Each sim reading now also stores the same book's other-side price
+at the matching line (`sim_marks.book_opp_odds`, `sim_bets.close_opp_odds`,
+`screener_sim.other_side_odds()`), and the API adds `book_moves_nv` /
+`book_close_nv` = the book's own power-method no-vig chance later minus at the
+bet (`no_vig()`). sim.html sidebar "Your book's move": Posted price | No-vig
+swaps which numbers every view reads. Readings before this have no other side.
+Also: the tracker logged "database is locked" 143 times in one morning (three
+processes share the 4 GB data/arb_bot.db in rollback-journal mode, 5 s wait).
+`db.get_conn()` now waits 30 s and switches the file to WAL (stored in the file).
+The +EV bot's sim row was empty because the bot placed nothing: MIN_EV_EDGE is
+5% and its best edge in the prior 24 h was 2.9%.
+
+**Paper +EV bot bar lowered to 2% — 2026-11-28** (Michael: "yea lower it").
+`config.EV_PAPER_BOT_MIN_EDGE` (env, default 0.02) replaces `MIN_EV_EDGE`
+only while `EV_DRY_RUN` is on; with EV_DRY_RUN=0 the real 5% bar
+(`config.REAL_MIN_EV_EDGE`) comes back by itself. tests/conftest.py pins
+MIN_EV_EDGE to the real bar. Watchdog fix: tools/keep_ev_running.sh matched
+any process whose command text contained "m bot.ev_main" (a shell running a
+restart command fooled it, so the bots stayed down); now it matches
+`ython -m bot[.]X( |$)` only.
+First full-day sim read (2026-11-28; each bet counted once at its best book):
+pregame 1,078 settled, -$37 vs +$388 expected, beat the kickoff line 83%
+(+2.3% edge left), so it's within luck. Live 3,239 settled, -$176 vs +$1,415
+expected, which is outside the luck range, so the live "edge" (often one fresh
+sharp book) is likely overstated. The "every book" view (+$2,450 live) counts
+the same bet at many books; don't read it as profit.
+**Simulation day picker + full history — 2026-11-28** (Michael: "add an option
+to select which day placed bets"). sim.html sidebar "Or pick days": a month
+calendar with bets placed per local day (border colour = graded profit);
+click to toggle a day, shift-click for a range, "Clear days" goes back to
+Day/Week/Month/All. Every view follows the pick. FOUND: /api/sim only ever sent
+the newest 2,000 bets (of ~18,700), so "Week"/"All" had really been the last
+~day. `/api/sim?days=N` or `?dates=YYYY-MM-DD,...&tz=<getTimezoneOffset>` now
+sends every bet in the period: the newest `screener_sim.FULL_DETAIL` (2,000)
+with every reading, older ones slimmed (no raw readings/other side; derived
+numbers kept). Opening one fetches `/api/sim/bet?id=`. Also: `daily` = counts
+per day x filter fields for the picker; `_send_json` gzips large replies (all
+history ~5 MB, ~1.7 s); arbs capped at 5,000, entries 3,000.
+
+## Game page, Polymarket US check, Kalshi matching, strict liquidity — 2026-11-29
+
+Michael: "why is the bot placed bet volume so low ... make sure polymarket odds is
+us polymarket and that everytime simulation places one, it needs to verify the
+liquidity ... we can start moving towards placing real bets soon for +ev bots. but
+first i want to place bets for seahawks ... find the best way to place bets for a
+certain game".
+- **SportsGameOdds' "polymarket" is polymarket.com (international), not Polymarket
+  US**: its event links go to polymarket.com/event/nfl-... and its prices sat
+  1.5-3 pts off Polymarket US's real asks (up to 24 pts on one game). Removed from
+  every California / "all" set and from the simulation (`screener_sim.NOT_USABLE`);
+  named "Polymarket intl (not US)". Polymarket US = "polymarket_bot" (read directly).
+- **SportsGameOdds' "kalshi" price already includes Kalshi's taker fee** (41 of 50
+  real order books matched ask + 0.07*p*(1-p) within half a cent). The screener
+  charged the fee again, understating every Kalshi edge by ~1.7 pts.
+  `ev_screener.PRICE_FEE_INCLUDED`; `eff_decimal(book, dec, raw=True)` for raw
+  order-book prices (sim fills); the page gets `fee_coef` (feed prices) and
+  `book_fee` (order-book ladders).
+- **`bot/kalshi_map.py`**: matches full-game moneyline/total/spread for NBA, NHL,
+  NCAAB, NFL, NCAAF to Kalshi tickers from Kalshi's own rules text (both teams +
+  scheduled ET date; exactly one SportsGameOdds game that day; no name matching both
+  teams), so their order books can be read. Checked live: feed vs real book ~1.7c
+  median gap (= the fee) across all three types. `ev_screener.depth_quotes()` =
+  these + the +EV bot's quotes, used for every order-book read (board, arbs, live
+  sim loop, Game page). Player props and quarter/half lines are still unmatched.
+- **Simulation liquidity is strict** (`sim_settings.liq_require`, default on): an
+  exchange bet or arb leg whose order book wasn't read is skipped, not recorded as
+  "size unknown" (Novig/ProphetX included; FanDuel Predicts typed by hand exempt).
+- **REAL BUG (pre-existing): Kalshi "no" sides missing `kalshi_side="no"`** in
+  NFL/CFB team total, overtime, NFL 1st-half winner and 1st-half team total
+  normalizers (also mlb_ingest / nfl_periods / tennis_ingest, not on the +EV path).
+  The +EV bot's real-order code reads that field, so a Kalshi team-total Under bet
+  would have BOUGHT THE OVER with EV_DRY_RUN=0 (paper only so far - nothing sent);
+  its liquidity reads also used the Over's book. Fixed in nfl_ingest/cfb_ingest, plus
+  `ev_bridge.kalshi_contract_side()`: when both sides share one ticker the
+  no/under/no_cover side is always NO; used by book_side() and ev_executor.
+- **Game page** `/game` (`game.html`, `/api/game?q=&event=`,
+  `Screener.game_api`): search a team, pick a game; re-reads that game from
+  SportsGameOdds on every call (live: every 10 s). Lists every bet on
+  `GAME_BOOKS` (Kalshi real book, Polymarket US, Kalshi feed price when its market
+  was matched, Fliff) with fair price, edge after fees, $ the book fills at +EV, and
+  a stake (Kelly fraction of bankroll, capped by max stake and the +EV depth);
+  "each outcome: where it's cheapest"; Underdog picks for the game. Detection only.
+- Why the +EV bot places so few bets: it reads only NFL/CFB (+tennis match), needs
+  5%→2% edge, in play a single fresh sharp book needs 15%, rechecks every bet over
+  REST (many "gone on recheck"; Polymarket refetch fails under rate limits) and bets
+  each side once per run. The screener's simulation has none of those limits.
+- Underdog in-game: the public board (`/v1/over_under_lines`) has NO in-game lines;
+  `/v2/pickem_search/search_results` shows ~40 for trending players only; the full
+  in-game list needs a login (403 from this Mac since 11-26). Sharp books also stop
+  pricing props in play, so there's little to compare against anyway.
+
+**One Kalshi book: the bots + SportsGameOdds' copy — 2026-11-29** (Michael:
+"include the bots to combine with the sportsgameodds fee too"). The screeners and
+simulation had two Kalshi books ("Kalshi" = the +EV bots' direct read,
+"Kalshi (feed copy)" = SportsGameOdds). `ev_bridge.merge_kalshi()` (run at the end
+of every `overlay()`) makes them one book, `kalshi_bot`: the bot's price wins
+where it has the line; otherwise the feed price is used with its built-in Kalshi
+fee taken back out (`strip_kalshi_fee`, solves p + 0.07p(1-p) = feed price), so
+the fee is charged exactly once like every other raw Kalshi price. Those rows
+carry `feed_copy=True` (Game page, bot panel excludes them). The separate
+"kalshi" book no longer appears in new data. Polymarket is NOT merged: the
+feed's "polymarket" is the international site.
+
+**+EV bot scans every Kalshi line the screener sees — 2026-11-29** (Michael: "so
+there are more lines for the bot to scan"). ev_main/ev_live only read NFL/CFB/
+tennis themselves. `bot/ev_wide.py` runs after every screener poll (dashboard
+process): every Kalshi +EV row that came from the feed (`feed_copy`, i.e. a line
+the bots don't read) and has a matched Kalshi order book passes the bot's own bars
+(sharp check ok, >= 2 sharp books or 15% edge, >= MIN_EV_EDGE (2% paper), <= 20%
+(totals EV_TOTAL_MAX_EDGE), ask within EV_MAX_ASK_FAIR_GAP of fair, live only with
+a sharp price <= 120 s old), then the order book is RE-READ and the edge must
+still hold at the real fill price; recorded in `ev_bot_placed` (fill_id >= 1e9,
+source "wide"/"live", stake EV_TRADE_SIZE_DOLLARS capped by +EV depth), once per
+line, EV_MAX_BETS_PER_GAME per game, so the simulation follows it as source=bot.
+PAPER ONLY: with EV_DRY_RUN off it does nothing (real orders not built here).
+`bot/kalshi_map.py` now also matches PLAYER PROPS: "If <player> records N+ <stat>
+in the A vs B ... game originally scheduled for <date>" -> SportsGameOdds
+`<stat>-<PLAYERID>-game-ou-over/under` at L = N - 0.5 (YES / NO). Series in
+`PROP_SERIES` (NBA pts/reb/ast/3PM/PRA/stl/blk, NFL rec yds/receptions/rush yds/
+pass yds/pass TDs, NHL assists); the stat words must match exactly, the strike must
+equal N - 0.5, and exactly one player in that game must have the name (suffixes
+Jr/Sr/II.. and punctuation ignored). Not mapped: anytime TD, NHL points/goals.
+Checked live: ~3,250 prop markets matched; on 37 sampled, the feed's Kalshi price
+= real ask + fee (median gap 0.0); the 11 outliers were all in-play games where the
+feed's prop price was stale. First 15 min after going live: 0 bets - of 31 Kalshi
+rows with an edge, 15 had one sharp book, 11 were under 2%, 5 failed the check.
+
+**Paper +EV bot uses the simulation's rules — 2026-11-29** (Michael: "i feel
+like that is too strict... start first step"). Checked first: of 702 settled
+sim bets on Kalshi/Polymarket, +$392 vs +$269 expected, but the 59 whose order
+book was read and confirmed made -$18; the profit was in-play bets on 11-28
+whose book couldn't be read (+$328 vs +$151 - winning more than fair value,
+the stale-price pattern). So the order-book read stays. Paper only (EV_DRY_RUN
+on): a lone sharp book is trusted at the normal bar
+(`config.EV_PAPER_SINGLE_BOOK_MIN_EDGE`, default = paper MIN_EV_EDGE 2%; real
+orders keep the self-tuned 15% `EV_SINGLE_BOOK_MIN_EDGE`), but in play only if
+that book's price is <= `EV_PAPER_LIVE_MAX_SHARP_AGE_S` (120 s) old - new
+`SharpQuote.book_updated` (each book's older-side lastUpdatedAt) feeds it via
+`ev_matcher.sharp_flags()`. The wide scan's per-game cap is
+`EV_PAPER_MAX_BETS_PER_GAME` (20). Not changed: the fresh order-book recheck,
+the edge caps, the sharp-check/disagreement flags. 2000 tests.
+
+**Kalshi matching widened — 2026-11-29** (Michael: "match as many kalshi markets as
+possible"). `bot/kalshi_map.py` now runs off one table: `GAME_SPECS` {league: {series:
+(kind, period)}} - kinds ml / ou / sp / tt (one team's total) / btts / tstat (NFL team
+field goals, total yards, sacks) - and `PROP_SERIES` {series: (statID, rules regex, mode,
+yn)}. Added: team totals (NBA/NCAAB/NHL/NFL/NCAAF), 1st-half and 1st-3rd quarter totals/
+spreads (NBA/NFL/NCAAF), NCAAB 1st half, NHL 1st-3rd period totals/spreads + "a goal in the
+period" yes/no (= the 0.5 rung), soccer total/spread/team total/both-score for EPL, La Liga,
+Serie A, Bundesliga, Ligue 1, and props: NFL anytime TD (ou + yes/no), first TD, longest
+reception/rush, rush+rec yds, pass completions/INTs, NBA double/triple-double and "1+"
+yes/no on threes/steals/blocks. Every series' period is ALSO checked in its rules text
+(`rules_period()`). Left out on purpose: 2nd half / 4th quarter (Kalshi's 2H includes OT,
+the feed's unconfirmed), MLS and the Champions/Europa League (extra time possible), 3-way
+soccer moneylines. Team names: "St." = "State", "Saint" = "St", accents, "The", plus 8
+real renames (`_ALIASES`); a name that is only the start of another school's name
+("Mississippi" vs "Mississippi State") is never a match (`_OTHER_SCHOOL`). Verified: every
+new market type's feed Kalshi price = order-book ask + fee, median gap 0.0c. Exception
+found: NHL team totals' feed price does NOT include the fee (all 48 checked were exactly
+the fee below), so `ev_bridge.merge_kalshi()` no longer strips it there
+(`_feed_price_has_fee`). Coverage of the feed's two-way Kalshi prices: 781 -> 1,743 of
+2,001. The listing refresh (~85 series, ~18 s) now runs in a background thread
+(`KalshiMap._refresh_soon`; `quotes(..., wait=True)` for scripts). 2006 tests.
+
+## Owls Insight as the screener's feed — stage 1, 2026-11-29
+
+Michael: "switch to owls" (the SportsGameOdds subscription is being replaced; The Odds API
+was considered and judged unnecessary - Owls has all four sharp books). Key in .env as
+`OWLS_API_KEY`; MVP trial (400/min, 300k/month, monthly counter resets 2026-12-03).
+Measured live before building: Owls' merged board (`/api/v1/{sport}/odds`, The-Odds-API
+shape: book -> events -> markets h2h/spreads/totals -> outcomes) has the regular books,
+Novig, Circa and Pinnacle (~0.5 min old); Pinnacle's own feed (`/api/v2/pinnacle/{sport}
+?league=&marketIds=*`, Pinnacle's native guest-API format, ~60 s old) adds props (149 NBA /
+391 NFL upcoming), alternates, halves, and covers everything Pinnacle has posted (checked
+against Pinnacle directly). BetOnline/Bookmaker are per-book native formats (BetOnline was
+10 min stale, 1 NBA game; Bookmaker main lines only). Kalshi/Polymarket US are not on the
+board - Kalshi prices come from Kalshi itself (below).
+- `bot/owls_client.py`: auth, and self-pacing (`allowed_per_minute()` = remaining month /
+  minutes to reset, from the x-ratelimit headers) so a poll can't spend the month early.
+- `bot/owls_feed.py`: `build_events()` turns the board into SportsGameOdds-shaped events
+  (eventID = Owls' `eventId`, e.g. `nba:Away@Home-YYYYMMDD`; odds `points-home-game-sp-home`
+  etc. with each book's odds / line / lastUpdatedAt / Pinnacle limit / bet-slip deeplink),
+  so the screener, simulation, kalshi_map and ev_wide run unchanged. An outcome is used only
+  when its name is exactly the home/away team (or Over/Under). The Nevada books (Circa, South
+  Point, Wynn, Station, SuperBook) are dropped from games IN PROGRESS - their board prices
+  there are pre-game prices with fresh timestamps (Kings +315 in the 4th quarter vs FanDuel
+  +10000). `add_kalshi()`: Kalshi prices from the kalshi_map listing's yes/no asks (raw, fee
+  charged by the screener), the rung at a sharp book's line; listing refreshed every 120 s in
+  Owls mode. `fetch_finished()`/`scored_event()`: grading from `/api/v1/history/games`
+  (final + Q1-Q4/period scores, same eventId; 2nd half / 4th quarter not graded).
+- `ev_screener.source()` reads `SCREENER_SOURCE` (.env, default "sgo"); "owls" switches the
+  screener poll, the game page refresh and the key check. `screener_sim.settle()` routes
+  Owls-style ids to Owls history and the rest to SportsGameOdds.
+Live run (scratch DB): 197 games / 5 leagues, 2,000 lines compared, ~1 s and 5 Owls requests
+a poll. NOT yet: props (Pinnacle's feed), Pinnacle alternates/halves, BetOnline/Bookmaker,
+the +EV bots (ev_main/ev_live still use SportsGameOdds via sharp_ingest). 2015 tests.
+
+**Owls stage 2 + switched on — 2026-11-29.** `bot/owls_pinnacle.py` reads Pinnacle's own
+feed via Owls (`/api/v2/pinnacle/{sport}?league=<sport>&marketIds=*`, native guest-API
+format, `flatten()` keeps each matchup's newest topic). `link_games()` joins a Pinnacle game
+to a board game only when both names match (`kalshi_map.name_matches`; "Georgia" =
+"Georgia Bulldogs", never "Georgia Southern"; added "Miami Florida" alias and "Miami" never
+= "Miami (OH)") and starts are within 6 h, exactly one candidate. `add_props()`: "<Player>
+Total <Stat>" -> `<statID>-<PLAYER>_1_<LEAGUE>-game-ou-over/under` (+ `players`), stat words
+mapped to the statIDs pickem_board/kalshi_map use (`STATS`); "(1st Half)" props skipped.
+`add_games()`: Pinnacle main lines - full game where the board has no Pinnacle, plus halves/
+quarters/periods and team totals. Period numbers checked on live lines: football/basketball
+1 = 1st half, 3/4/5 = 1st-3rd quarter; hockey 1-3 = periods, 6 = regulation 3-way (skipped);
+2nd half / 4th quarter skipped. Guard: a part-of-game total outside its expected share of
+the full-game total (`_SHARE`) drops that period for that game. Owls keeps finished games'
+entries in Pinnacle's feed; they fall out because those games are off the board.
+`owls_feed.fetch_league()` now hands out deep copies (callers add Kalshi prices in place).
+Live: Kalshi prices on 1st-half / 1st-quarter / NHL-period lines and 50 player props; 42
+Underdog picks matched to Pinnacle props. **`SCREENER_SOURCE=owls` set in .env** - the
+running tracker's screener, simulation and wide scan run on Owls (delete the line to go
+back). Not on Owls yet: soccer/tennis/UFC leagues (skipped), BetOnline/Bookmaker, other
+books' props, and the +EV bots ev_main/ev_live (still SportsGameOdds). 2021 tests.
+
+**Owls stage 3: the +EV bots on Owls — 2026-11-29.** With `SCREENER_SOURCE=owls`,
+`sharp_odds_client.iter_events()` (non-historical) and `get_events_by_ids()` return Owls
+events (`owls_feed.fetch_league`; ids not on the board -> `fetch_finished` final scores), so
+`sharp_ingest`'s normalizers, ev_main, ev_live, ev_line_tracker and ev_bet_analysis run
+unchanged. Owls covers nfl/cfb (tennis returns nothing for now); backtests stay on
+SportsGameOdds. Reference lines (`bookSpread`/`bookOverUnder`) now come from the sharp books
+(`owls_feed.set_reference_lines`), else the most common line. College: the board names teams
+with mascots ("Texas Longhorns") but the bots' resolver wants school names - Pinnacle's
+name is stored as `names["school"]` on linked college events and `sharp_ingest._team_names()`
+prefers it (SportsGameOdds events never have it). Added `cfb_teams` alias "miami florida".
+`screener_sim.fetch_live_events()` in Owls mode = live games from the cached (~1 min) board,
+so live markouts are ~1-minute granular until a stream exists. tests/conftest.py pins
+SCREENER_SOURCE=sgo. Live check: NFL Kalshi matched 14 ML / 9 totals / 18 spreads, CFB 7 /
+3 / 8 / 12 team totals, fair prices within ~1c of Kalshi asks. NOTE: each process
+(dashboard, ev_main, ev_live) keeps its own Owls cache and pacer - fine on the trial
+(~70/min allowed), but on the 300k/month plan the three together could exceed the pace;
+share the cache/budget before then. 2023 tests.
+
+**Owls stage 4: shared cache/budget, tennis, soccer — 2026-11-29.** `owls_client.get(...,
+cache_s=)` keeps responses in data/owls_cache/ and the budget state in
+data/owls_cache/state.json under one fcntl lock, so the tracker, ev_main and ev_live share
+one copy of each response and one per-minute allowance; when the allowance is used up the
+last saved copy is served instead of nothing. Measured: 10 requests/min for all three
+processes together (board + Pinnacle per active league); Pinnacle now refreshes every
+~2 min (`owls_pinnacle.MIN_REFETCH_S` 115) to sit near the 300k/month pace (~7/min). Tests
+point the cache at tmp_path. Tennis: Owls' one tennis board mixes tours; `tour_of()` keeps
+ATP (incl. Challengers) / WTA by the books' tournament labels, skips ITF/UTR/unlabelled
+(DraftKings rows carry no label), moneyline only (tennis spreads/totals can be games or
+sets). Bots: tennis_atp/tennis_wta read Owls (28 ATP matches matched to Kalshi on the first
+check). Soccer: EPL / La Liga / Serie A / Bundesliga / Ligue 1 by exact Owls league label
+(`SOCCER`), totals / spreads / both-score only (moneyline is 3-way), quarter-goal Asian lines
+skipped (half win/loss isn't graded); 352 Kalshi soccer markets map, Kalshi priced 4-6%
+worse than Pinnacle on the first check. Skipped: Champions/Europa League (extra time in
+knockouts), UFC (Owls has only BetOnline). 2025 tests.
+
+**Owls live-speed probe — 2026-11-30.** Measured overnight (pre-game): Owls collects each
+book on its own cycle - FanDuel/Caesars ~3 s, DraftKings/Betr ~5 s, BetMGM/Hard Rock ~6 s,
+Pinnacle (merged board) ~30 s, Circa/Vegas books ~56 s, Novig ~60 s; per-book feeds:
+Polymarket international ~21 s (age ~12 s), BetOnline ~31 s, Pinnacle's own feed 1-3 min,
+Bookmaker ~2 min. SportsGameOdds-era simulated live bets had Pinnacle ~3 s old (median),
+second sharp books ~80 s. Not on Owls at all: Betfair/Matchbook/Smarkets, Asian books.
+`tools/owls_live_probe.py` (started 2026-11-30 01:15, nohup) waits for live NBA/NHL/NFL/NCAAB
+games, then for 45 min records each live game's moneyline from pinnacle/circa/betonline/
+fanduel/draftkings on Owls every 8 s plus Kalshi's order-book mid (direct) as the clock;
+`--report` gives each book's in-game collection interval, age, and LAG behind Kalshi moves
+of >= 4c. Data: data/owls_live_probe_<date>.jsonl, log logs/owls_live_probe.log. Decides
+whether Owls (Hall of Fame) is fast enough live or needs a faster Pinnacle source.
+
+**Arb bots' live Kalshi feed wired into the +EV side — 2026-11-30** (Michael: "wire the
+arb-bot kalshi feed to +ev bot feed"). `bot/kalshi_live_books.py` (`LIVE`) runs the same
+`kalshi_ws.KalshiOrderBookStream` the arb bots use, inside the tracker, for every Kalshi
+market kalshi_map matched (`owls_feed.add_kalshi()` calls `LIVE.want()`); new markets are
+added by starting a fresh stream with the larger list (at most every 60 s) while the old one
+keeps serving for 20 s. `ladders_from_book()` turns a book into exchange_depth's
+{'yes'/'no': [(ask $, qty)]} shape (same dust filter). Used by: screener Kalshi prices
+(`add_kalshi`: live best ask stamped now, else the REST listing), every order-book read
+(`exchange_depth._kalshi_fetch` and `attach()` - live book first, REST fallback), so the
+simulation's sizing and the ev_wide recheck read the live book. A book is trusted only while
+the stream is connected (`KalshiOrderBookStream.connected`, new attribute) and the market has
+had its snapshot. Off switch: KALSHI_LIVE_BOOKS=0. Live check: 5,167 markets, all snapshots
+in 2 s, 50/50 best asks identical to REST /orderbook, 674 screener prices in 0.3 s. Tests
+force it off (conftest). ev_main's per-bet REST recheck and ev_live's own stream unchanged.
+2028 tests.
+
+**Polymarket US on the screener, live — 2026-11-30** (Michael: "how about polymarket us").
+`bot/pm_map.py` (`PM`): Polymarket US game listings read through Owls' per-book feed
+(`/api/v2/polymarketus/{sport}?league=nfl|cfb|nba|cbb|nhl|atp|wta` - Polymarket's own event
+JSON, winner markets only, no Polymarket requests). `match_events()`: a winner market
+(`*_team_full_game_winner` / `tennis_match_winner`) joins a screener game only when both
+sides' team names match the screener's teams (kalshi_map.name_matches over name/alias/
+safeName), Polymarket's own home/away `ordering` agrees, start within 6 h, exactly one
+candidate, and the settlement text contains the league's words (`LEAGUES`: "Overtime is
+included" / NHL "Overtime and any shootout are included" / tennis "settle to the winner of").
+`bot/pm_live_books.py` (`LIVE`): the arb bots' Polymarket market-data stream for those markets
+(own reconnect loop with a `connected` flag; restart to add markets at most every 60 s).
+`owls_feed.add_polymarket()` sets the live best ask as the raw `polymarket_bot` price
+(`liveBook: True`); `ev_bridge.overlay()` no longer overwrites a liveBook price with the bots'
+older read (same for live Kalshi prices). `exchange_depth._pm_fetch`/`attach` read the live
+book first. Live check: 262 games matched (NFL 15, CFB 11, NBA 30, NCAAB 77, NHL 18, ATP 86,
+WTA 25), all 262 books in 2 s, 30/30 best asks identical to a separate read, sides agree
+with Kalshi. NOT yet: Polymarket spreads/totals (need each event fetched from Polymarket -
+stage 2), soccer (3-way). Tests force the stream off. 2032 tests.
+
+**Polymarket US stage 2: every market type — 2026-11-30** (Michael: "yes. include as many as
+possible"). Owls' Polymarket feed with `marketIds=*` returns `full-<slug>` events carrying every
+market of a game (NBA/NFL/NCAAF/NHL/NCAAB; no Polymarket requests), so `pm_map._list()` reads
+those and `event_quotes()` parses each market from its settlement sentence (checked on live
+markets): spread "settle to Yes if <T> covers a +L point|goal spread" (long = <T> covers; the
+long/short side labels must read +L/-L and the long side's team must be <T>), total "<A> and <B>
+combine for over L" (long Over), team total "<T> scores over L" (both sides carry <T>; long
+Over), props "<Player> records N or more <stat>" (long = over N-0.5; `PROP_STATS` words ->
+statIDs; player must already be on the game from Pinnacle props). Teams identified by
+Polymarket team id from the game's matched moneyline (hockey spread sides only say
+"Hurricanes"); part of game from "in the first half of the" / "during the third period in the"
+(1h, 1q-3q, 1p-3p; 2nd half / 4th quarter skipped); full game needs "Overtime is included".
+`owls_feed.add_polymarket()` keeps one rung per bet at the sharp line (`_rung_at_sharp_line`)
+and streams only those markets (~480). Live check: 14,422 Polymarket quotes matched; asks vs
+Pinnacle fair median +0.5c (spreads, moneylines), +0.7c props, +1.2c totals; 1Q spreads/1H team
+totals are wide thin books (fair inside bid/ask), not flipped. Seen live: a Circa-only line
+(Browns +4.5 at -110 while Kalshi and Polymarket both had ~40c) passes the sharp check because
+one other book isn't enough to overrule a lone sharp book - open question whether to tighten.
+Player props on Polymarket aren't graded by the simulation yet (scores only). 2035 tests.
+
+**Exchange-agreement check + player-prop grading — 2026-11-30** (Michael: "sure. you can also
+connect them"). `ev_screener.exchanges_disagree()`: a bet at an exchange (`EXCHANGE_BOOKS`)
+whose fair price rests on ONE sharp book is flagged when this exchange and another exchange
+agree (within SHARP_OUTLIER, 4 pts) and both differ from that sharp book by more - the lone
+sharp price is probably stale (sharp_check needs 2 other books to overrule, and at an exchange
+the other exchange is often the only one). First run flagged Browns +4.5 at Kalshi and
+Polymarket (Circa 50% vs ~35%) and a tennis match (Pinnacle 37% vs ~26%). Prop grading:
+`owls_feed.fetch_finished()` also reads `/api/v1/{sport}/props/results?game_id=` (cache 6 h)
+and `add_prop_scores()` puts each player's actual stat on `<stat>-<PLAYER>-game-ou-*/yn-*`
+(`PROP_RESULT_STATS`; NBA/NFL names checked live; sums: anytime TD = rushing + receiving TDs,
+rush+rec yards; status "ok" only - a player who didn't play voids). Checked: real NFL game 88
+stats, NBA 299. NHL / college category names unconfirmed (unmapped = ungraded). 2037 tests.
+
+**Fix, 2026-11-30: in-play sharp-price age was lost.** `SharpQuote.book_updated` (added
+2026-11-29 for the paper bot's "lone in-play sharp book must be <= 120 s old" rule) was only set
+in `sharp_ingest._consensus()`; `normalize_sharp_moneyline/_spreads/_tennis_match` rebuilt
+their SharpQuotes without it, so every lone in-play sharp book read "age unknown" and ev_live
+refused all such bets (seen live on ATP matches). All five constructors now carry it;
+regression test `test_every_normalizer_keeps_each_books_update_time`. Note: ev_live's first
+scan after a restart takes ~15 min before its first log line (Polymarket events fetched one by
+one under its rate limit) - not a hang.
+
+**Simulation runs as tabs — 2026-11-30** (Michael: "make everything in group tab... start a
+new one and clear the old one, but save it so when I click the old one all of them appear").
+`sim_runs` (one tab per run, `ended_ts` NULL = recording) + a `run_id` on sim_bets / sim_slips /
+sim_arbs (everything before = run 1, "Old run": 23,177 bets, 14 entries, 17,764 arbs).
+`screener_sim.new_run()` deletes nothing: it prefixes the finished run's unique keys with
+`run<id>~` (`bare_key()` strips it) so the new run can record the same bet again; old open bets
+keep being tracked and graded. A row's run = the run open at its placed time. `/api/sim?run=N`
+(0 = current; a finished run is always sent whole), POST `/api/sim/runs` {action: new | rename}.
+sim.html: tabs on top (double-click renames), "Start a new run", tables have "Show more" (were cut
+at 400-600 rows; arbs were capped at the newest 5,000, so "All" arb totals had been understated).
+Copy of run 1's tables: data/sim_backup_20261130_run1.db. 2042 tests.
+
+**More books on Owls — 2026-11-30** (Michael: "wire in more like betonline and stuff").
+`bot/owls_books.py` (`add_all`, called by `owls_feed.fetch_league`; OWLS_EXTRA_BOOKS=0 off):
+BetOnline v2 (sharp, ~15 s old, full-game ml/sp/ou), Bookmaker v2 (sharp, but Owls' ageSeconds is
+only its copy time - the page itself was ~3 h old, `pageGeneratedAt`; used only when <= 30 min, so
+it contributed 0 overnight), player props two-way from FanDuel / DraftKings / Caesars / Novig
+(`/api/v1/{sport}/props`; BetMGM one-sided), and Underdog Predict (`underdogpredict`: CDNA event
+contracts, 18+ and CA per public sources; ml/sp/ou; american_price already includes the fee -
+484 options matched 0.07*p*(1-p) - so none is added; in the CALIFORNIA / Game sets; its size isn't
+read). Games join by both names (either side may be the short form: `same_team`), start within 6 h,
+one candidate; pre-game prices never go on started games; a max age per book. Reads are
+`owls_client.get(low=True)`: only under 60% of the minute's allowance. Checked: every book vs
+Pinnacle at the same line, median gap <= 0.7 pt, max 4 pts (props), no flipped sides (Underdog
+Predict NCAAB -1.5 on 4 lines). ~15 requests/min for all processes; after the Dec 3 reset (~7/min
+on 300k/month) these refresh less often. Not wired: Fanatics Markets (full order books + props on
+Owls, but reported 21+), 4casters / bet105 / LowVig (LowVig = BetOnline's lines), BetOnline
+tennis/soccer (different format, tennis was ~10 min stale), Bookmaker tennis. Owls' /api/v1/books
+says Fliff's prize play is NOT offered in CA (still in our CALIFORNIA set). 2063 tests.
+
+**Crypto.com (CDNA) order books, Sleeper, Pick6 — 2026-11-30** (Michael: "add more book and wire
+more especially the pick ems and prediction market").
+`bot/cdna_map.py`: Crypto.com's exchange. Owls' Fanatics Markets feed (`/api/v2/fanaticsmarkets/{sport}`,
+`books-*` = every contract's order book) is CDNA's shared book: Underdog Predict's raw price equalled its
+best ask on 36/36 contracts. Book key `cdna` ("Crypto.com / Underdog Predict"; reported 18+, Fanatics 21+),
+raw ask + 0.07*p*(1-p). Moneyline / spread / total / team total / player milestones, NBA NFL NHL NCAAF,
+"Full Game" only, half-point lines, pre-game only, books <= 240 s old; the rung at the sharp line; replaces
+`underdogpredict`'s copy of the same line; depth via exchange_depth (VENUE_OF cdna) so the simulation's
+liquidity rule applies. Checked vs Pinnacle: medians <= 0.7 pt, two-sided asks sum to ~1.01. Contract lists
+re-read every 3 h (3 games per request - replies are cut at ~3 MB). Props caveat: an active player who never
+enters settles NO at CDNA (books void).
+`bot/pickem_more.py`: Sleeper (public api.sleeper.app/lines/available, REAL payout per side; stored as
+payout / 1.78, entries multiply; matched by US game date) and DraftKings Pick6 (Owls /api/v2/pick6, per-side
+standingsMultiplier; base payouts 3/6/10/20/40x are third-party except 3-pick "at least 6x"). Both go through
+`pickem_board.match_rows()` (shared with Underdog); `REAL_SOURCES` = boards with real per-pick payouts.
+PrizePicks: 403 to automated reads, not worked around. `owls_books` props: quotes with > 15% margin dropped.
+First scan: 917 Underdog (was 59 before book props), 938 Sleeper, 698 Pick6 lines; only ~115 have a sharp
+book at the line, the rest only the books' average ("Use the other books"); the simulation still records only
+sharp-backed picks. 2076 tests.
+
+**Tennis grading, ev_live gaps and log size fixed — 2026-11-30.** Owls' finished tennis matches are named surname-first
+with initials and may swap home/away, so no tennis bet had ever been graded: `owls_feed.tennis_result()` joins by both
+players (surnames + initials), ±1 day, exactly one result, only completed matches (winner has 2-3 sets; retirements stay
+ungraded). Checked: 28/28 agree with Kalshi's settlements. `ev_live` rescans in a thread while the last games keep
+streaming (a sweep takes ~17 min, so it had watched ~5 of every 22 min). `ev_executor` logs the same "flagged" refusal at
+most once a minute per bet (728 MB in 8 h before). First Owls live probe (1 NHL game): Pinnacle changed every ~60 s and
+was ~38 s old when read - n=1. 2077 tests.
+
+**First live experiment (tools/live_experiment.py) — 2026-11-30.** 7,849 graded live sim bets (each once at its best-EV
+book, 268 games; luck counted per GAME): +0.7% ROI vs ~+4% expected (z -3.4 vs expected) - the in-play "edge" is mostly
+overstated. EV 2-4% at the bet lost; 4%+ made +3.6% (both halves of time positive, z +2.3). Waiting 30-60 s and betting
+only if still 4%+ at the later price: ~+5%, far fewer bets. Kalshi/Polymarket alone: +5% but z +1.4 (luck range). The
+cut was chosen after seeing the data, so it must repeat in new data. Michael: live bets do NOT need 2 sharp books; recording
+stays at 2%+ so every rule can be compared. `owls_live_probe` restarted 12:32 for 300 min; now maps games that start later.

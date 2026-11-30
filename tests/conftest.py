@@ -22,7 +22,7 @@ def _never_touch_the_live_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _code_defaults_not_live_env(monkeypatch):
+def _code_defaults_not_live_env(monkeypatch, tmp_path):
     """bot/config.py reads the live .env, so a live trading switch (e.g.
     ARB_MAX_CONTRACTS=1, set 2026-10-12) used to leak into tests and change
     their results. Pin every live-tunable trading switch to its CODE default
@@ -40,5 +40,23 @@ def _code_defaults_not_live_env(monkeypatch):
         "ALLOW_KALSHI_STALE_TRADES": False,
         "LEADLAG_LIVE": False,
         "MAKER_MODE": True,
+        # server .env pauses cross-venue (CROSS_VENUE_LIVE=0); 4 live_detector
+        # execution tests failed there until this was pinned (2026-11-24)
+        "CROSS_VENUE_LIVE": True,
+        # paper-only lower +EV bar (2026-11-28); tests expect the real 5% bar
+        "MIN_EV_EDGE": config.REAL_MIN_EV_EDGE,
+        # paper-only simulation-matching rules (2026-11-29); tests expect the real ones
+        "EV_PAPER_SINGLE_BOOK_MIN_EDGE": config.EV_SINGLE_BOOK_MIN_EDGE,
+        "EV_PAPER_MAX_BETS_PER_GAME": config.EV_MAX_BETS_PER_GAME,
     }.items():
         monkeypatch.setattr(config, name, value)
+    # the live .env may say SCREENER_SOURCE=owls (2026-11-29); tests expect the default feed
+    monkeypatch.setenv("SCREENER_SOURCE", "sgo")
+    from bot import owls_client
+    monkeypatch.setattr(owls_client, "CACHE_DIR", str(tmp_path / "owls_cache"))
+    from bot import kalshi_live_books                # never open a real Kalshi stream in tests
+    monkeypatch.setattr(kalshi_live_books, "ON", False)
+    monkeypatch.setattr(kalshi_live_books, "LIVE", kalshi_live_books.LiveBooks())
+    from bot import pm_live_books                    # nor a real Polymarket stream
+    monkeypatch.setattr(pm_live_books, "ON", False)
+    monkeypatch.setattr(pm_live_books, "LIVE", pm_live_books.LiveBooks())

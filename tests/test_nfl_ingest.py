@@ -1015,3 +1015,9 @@ def test_ingest_first_half_totals_combines_both_venues():
     assert len(result.kalshi) == 1
     assert len(result.polymarket) == 1
     assert not result.rejects
+
+
+def test_kalshi_team_total_no_side_trades_the_no_contract():
+    # 2026-11-29: the "no" side said kalshi_side="yes" - a real +EV order would have bought the Over
+    total, _ = normalize_kalshi_team_total(kalshi_team_total_market())
+    assert total.sides["yes"].kalshi_side == "yes" and total.sides["no"].kalshi_side == "no"
