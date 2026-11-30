@@ -6018,4 +6018,4 @@ book, 268 games; luck counted per GAME): +0.7% ROI vs ~+4% expected (z -3.4 vs e
 overstated. EV 2-4% at the bet lost; 4%+ made +3.6% (both halves of time positive, z +2.3). Waiting 30-60 s and betting
 only if still 4%+ at the later price: ~+5%, far fewer bets. Kalshi/Polymarket alone: +5% but z +1.4 (luck range). The
 cut was chosen after seeing the data, so it must repeat in new data. Michael: live bets do NOT need 2 sharp books; recording
-stays at 2%+ so every rule can be compared. `owls_live_probe` restarted 12:32 for 300 min; now maps games that start later.
+stays at 2%+ so every rule can be compared. `owls_live_probe` restarted ~12:40 for 620 min; now maps games that start later.
