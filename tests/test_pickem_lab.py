@@ -1,0 +1,55 @@
+from bot import db, ev_screener as es, pickem_lab as pl
+
+
+def _side(d):
+    return {"byBookmaker": {k: {"odds": o, "available": True, "overUnder": ln, "lastUpdatedAt": None} for k, (o, ln) in d.items()}}
+
+
+def test_a_one_sided_exchange_price_never_enters_the_market_average():
+    o = _side({"fanduel": ("-113", 19.5), "draftkings": ("-110", 19.5), "polymarket_bot": ("-108.33", 19.5)})
+    u = _side({"fanduel": ("-113", 19.5), "draftkings": ("-114", 19.5), "polymarket_bot": ("-4900", 19.5)})
+    r = es.pickem_fair(o, u, 19.5, "receiving_yds", True)
+    assert "polymarket_bot" in r["mkt_dropped"] and set(r["mkt_books"]) == {"fanduel", "draftkings"}
+    assert abs(r["p_over_mkt"] - .4977) < .001 and "polymarket_bot" not in r["quotes"]
+    assert es.bad_two_way("polymarket_bot", .12) and not es.bad_two_way("fanduel", .07)
+    assert es.bad_two_way("fanduel", -.02)
+
+
+def test_books_at_another_number_are_kept_as_moved_prices():
+    o = _side({"pinnacle": ("-110", 21.5), "fanduel": ("-113", 19.5)})
+    u = _side({"pinnacle": ("-110", 21.5), "fanduel": ("-113", 19.5)})
+    r = es.pickem_fair(o, u, 19.5, "points", True)
+    assert r["moved"]["pinnacle"] > .55 and "fanduel" not in r["moved"]
+    assert r["quotes"]["pinnacle"][0] == 21.5
+
+
+def _row(**k):
+    return dict({"source": "underdog_board", "period": "", "live": False, "player": "P", "quotes": {"fanduel": [19.5, .52]},
+                 "start_ts": 10_000.0, "line": 19.5, "event_id": "nba:A@B-20261130", "odd_id": "points-P_1_NBA-game-ou-over",
+                 "book": "underdog", "league": "NBA", "event": "A @ B", "stat": "Points", "ls_stat": "points",
+                 "mult_over": 1.0, "mult_under": .9, "mkt_dropped": {}}, **k)
+
+
+def test_lab_records_first_and_last_and_grades(monkeypatch):
+    lab = pl.Lab()
+    lab.last_settle = 1e18
+    assert lab.record([_row(), _row(live=True), _row(source="x"), _row(line=20.0), _row(period="1H")], 1000.0)["new"] == 1
+    assert lab.record([_row(quotes={"fanduel": [19.5, .60]})], 1060.0) == {"new": 0, "updated": 0}
+    assert lab.record([_row(quotes={"fanduel": [19.5, .55]})], 9000.0)["updated"] == 1
+    r = db._acct_select("SELECT * FROM pk_lab")[0]
+    assert ".52" in r["first_json"] and ".55" in r["last_json"]
+    ev = {"eventID": "nba:A@B-20261130", "odds": {"points-P_1_NBA-game-ou-over": {"score": 20.0}}}
+    assert pl.settle(10_000.0 + 3600, lambda ids: [ev]) == 0                 # too early
+    assert pl.settle(10_000.0 + 4 * 3600, lambda ids: [ev]) == 1
+    assert db._acct_select("SELECT actual, result FROM pk_lab")[0] == {"actual": 20.0, "result": "over"}
+
+
+def test_lab_voids_a_player_with_no_stat_only_once_stats_are_in():
+    lab = pl.Lab()
+    lab.last_settle = 1e18
+    lab.record([_row()], 1000.0)
+    other = {"eventID": "nba:A@B-20261130", "odds": {"points-Q_1_NBA-game-ou-over": {"score": 3.0}}}
+    bare = {"eventID": "nba:A@B-20261130", "odds": {"points-home-game-ml-home": {"score": 100.0}}}
+    assert pl.settle(10_000.0 + 9 * 3600, lambda ids: [bare]) == 0
+    assert pl.settle(10_000.0 + 9 * 3600, lambda ids: [other]) == 1
+    assert db._acct_select("SELECT result FROM pk_lab")[0]["result"] == "void"

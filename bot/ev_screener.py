@@ -342,7 +342,7 @@ def scan_event(event: dict, sharp_books=None, now: float | None = None, weights=
             continue
         qa, qb = _quotes(entry, bet_type), _quotes(odds[opp_id], bet_type)
         # sharp fair chances per line pair, per sharp book
-        sharp_fair, sharp_upd, holds, mkt_fair = {}, {}, {}, {}
+        sharp_fair, sharp_upd, holds, mkt_fair, ex_fair = {}, {}, {}, {}, {}
         for book in qa:
             if book not in qb:
                 continue
@@ -355,8 +355,10 @@ def scan_event(event: dict, sharp_books=None, now: float | None = None, weights=
                 sharp_fair.setdefault((a[2], b[2]), {})[book] = pa
                 # a two-way price is only as fresh as its older side
                 sharp_upd[book] = min(a[3], b[3]) if a[3] and b[3] else None
-            elif book not in PICKEM_BOOKS:
+            elif book not in PICKEM_BOOKS and not bad_two_way(book, holds[book]):
                 mkt_fair.setdefault((a[2], b[2]), {})[book] = pa
+            if book in EXCHANGE_BOOKS and SHARP_MIN_HOLD <= holds[book] <= 0.15:
+                ex_fair.setdefault((a[2], b[2]), {})[book] = pa   # wider: only to ask whether exchanges agree
         if not sharp_fair:
             continue
         for side_id, mine, other, ent, flip in ((odd_id, qa, qb, entry, False), (opp_id, qb, qa, odds[opp_id], True)):
@@ -371,7 +373,7 @@ def scan_event(event: dict, sharp_books=None, now: float | None = None, weights=
                 fairs, dropped, chk = sharp_check(raw, holds, mkt, flip=flip, live=live)
                 if not fairs:
                     continue
-                xflag = exchanges_disagree(book, fairs, mkt, qa, qb, flip)
+                xflag = exchanges_disagree(book, fairs, {k: v for k, v in ex_fair.get(key, {}).items() if k != book}, qa, qb, flip)
                 if xflag:
                     chk["flags"].append(xflag)
                 compared += 1
@@ -446,6 +448,19 @@ def _two_way(qa: dict, qb: dict, book: str):
 # 1 sharp book which has really bad odds ... check the other side").
 SHARP_MAX_HOLD = float(os.getenv("SCREENER_SHARP_MAX_HOLD", "0.10"))
 SHARP_MIN_HOLD = -0.005
+# A non-sharp book's price counts as "the market" only from a sane two-way: an exchange with one
+# real side and one empty one (2026-11-30: Polymarket Xavier Worthy 19.5 at -108 / -4900 "said"
+# 7.6% while every book said 50%) has no fair price in it.
+MKT_MAX_HOLD = float(os.getenv("SCREENER_MKT_MAX_HOLD", "0.10"))
+MKT_MAX_HOLD_EXCHANGE = float(os.getenv("SCREENER_MKT_MAX_HOLD_EXCHANGE", "0.10"))
+
+
+def bad_two_way(book: str, hold: float) -> str | None:
+    """Why this book's own two sides can't be devigged into a fair price, or None. Pure."""
+    if hold < SHARP_MIN_HOLD:
+        return f"its two sides add up to {1 + hold:.1%} (under 100%), so one side is stale"
+    cap = MKT_MAX_HOLD_EXCHANGE if book in EXCHANGE_BOOKS else MKT_MAX_HOLD
+    return f"{hold:.1%} gap between its two sides, too wide to mean anything" if hold > cap else None
 # A sharp book whose fair chance is this far (probability points) from BOTH the
 # other sharp books and the rest of the market is a lone outlier and dropped.
 SHARP_OUTLIER = float(os.getenv("SCREENER_SHARP_OUTLIER", "0.04"))
@@ -556,10 +571,20 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     qa, qb = _quotes(entry, "ou"), _quotes(under, "ou")
     sharp_at = {k: v for k in sharp_books if (v := _two_way(qa, qb, k))}
     others = {k: v for k in qa if k not in sharp_books and k not in PICKEM_BOOKS and (v := _two_way(qa, qb, k))}
+    mkt_dropped = {k: why for k in others if (why := bad_two_way(k, 1 / qa[k][1] + 1 / qb[k][1] - 1))}
+    others = {k: v for k, v in others.items() if k not in mkt_dropped}
     fairs = {k: v[1] for k, v in sharp_at.items() if v[0] == ln}
     mkt = {k: v[1] for k, v in others.items() if v[0] == ln}
     holds = {k: 1 / qa[k][1] + 1 / qb[k][1] - 1 for k in fairs}
     fairs, dropped, chk = sharp_check(fairs, holds, mkt) if fairs else ({}, {}, {"flags": []})
+    # every book quoting ANOTHER number, its price moved to `ln` (small moves only)
+    moved = {}
+    if ls_stat and is_player:
+        for k, (l2, p2) in {**sharp_at, **others}.items():
+            if l2 != ln and abs(l2 - ln) <= max(1.0, 0.2 * ln):
+                q = line_shift.prob_at_line(p2, l2, ln, "higher", ls_stat)
+                if q is not None and 0.05 <= q <= 0.95:
+                    moved[k] = q
     estimated = False
     if not fairs and ls_stat and is_player:
         for k, (l2, p2) in sharp_at.items():
@@ -581,7 +606,10 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
             "book_odds": {k: [qa[k][0], qb[k][0]] for k in qa
                           if k in qb and k not in PICKEM_BOOKS and qa[k][2] == ln and qb[k][2] == ln},
             "sharp_lines": {k: v[0] for k, v in sharp_at.items()},
-            "p_over_mkt": sum(mkt.values()) / len(mkt) if mkt else None, "n_mkt": len(mkt), "mkt_books": mkt}
+            "p_over_mkt": sum(mkt.values()) / len(mkt) if mkt else None, "n_mkt": len(mkt), "mkt_books": mkt,
+            "mkt_dropped": mkt_dropped, "moved": moved,
+            # every sane two-way: book -> [line, devigged over chance] (bot/pickem_lab.py; not sent to the page)
+            "quotes": {k: [v[0], round(v[1], 4)] for k, v in {**sharp_at, **others}.items()}, "ls_stat": ls_stat}
 
 
 def stat_label(stat: str) -> str:
@@ -1226,6 +1254,13 @@ class Screener:
             log.exception("Sleeper / Pick6 match failed")
         n_ud = sum(1 for x in ud_rows if x["book"] == "underdog")
         out = self.scan(by_league, now, skip_apps=tuple({x["book"] for x in ud_rows}), extra_pickem=ud_rows)
+        try:
+            from . import pickem_lab
+            pickem_lab.LAB.record(out["pickem"], now)
+        except Exception:  # noqa: BLE001
+            log.exception("pick'em lab failed")
+        for x in out["pickem"]:
+            x.pop("quotes", None)
         out["pickem_sources"] = {"underdog_board": bool(n_ud), "underdog_rows": n_ud, "underdog_error": ud_err, "more": more_status,
                                  "underdog_ts": pickem_board.BOARD.changed_ts or None}
         # order-book depth for the exchange bets (bot/exchange_depth.py) - best-effort
@@ -1290,6 +1325,7 @@ class Screener:
             if not st.get("updated_ts"):
                 return
             for x in rows:
+                x.pop("quotes", None)
                 x["first_seen_ts"] = self.first_seen.setdefault(x["key"], now)
             keep = [x for x in st.get("pickem", []) if x.get("book") != "underdog"]
             src = {**(st.get("pickem_sources") or {}), "underdog_board": bool(rows), "underdog_rows": len(rows),
