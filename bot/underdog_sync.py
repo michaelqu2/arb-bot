@@ -64,21 +64,32 @@ _SPORTS = {"NFL": "NFL", "CFB": "CFB", "NCAAF": "CFB", "MLB": "MLB", "NBA": "NBA
            "COD": "Esports", "R6": "Esports", "KBO": "KBO", "NPB": "NPB", "NASCAR": "NASCAR"}
 
 
+NEED_LOGIN = "Underdog needs a login (it lasts 10 minutes) - double-click 'Sync Underdog.command' in the arb-bot folder"
+
+
 class UnderdogAuthError(RuntimeError):
     """The saved Underdog login no longer works - log in again."""
 
 
 # --- session ------------------------------------------------------------------
 
+_refused: set = set()     # refresh tokens Underdog's login server has refused: never sent again
+
+
 def _refresh(session: dict) -> dict:
     if not session.get("refresh_token") or not session.get("client_id"):
         raise UnderdogAuthError("no refresh token saved - run `python -m bot.underdog_login`")
+    if session["refresh_token"] in _refused:
+        raise UnderdogAuthError(NEED_LOGIN)
     r = requests.post(TOKEN_URL, timeout=30, json={
         "grant_type": "refresh_token", "client_id": session["client_id"],
         "refresh_token": session["refresh_token"]})
     if r.status_code != 200:
-        raise UnderdogAuthError(f"Underdog refused the saved login ({r.status_code}) - "
-                                "run `python -m bot.underdog_login`")
+        # 2026-12-01: their login server is behind Cloudflare and refuses every script (a made-up token
+        # gets the same block page), so a login lasts its 10 minutes. Not worked around; not retried.
+        if r.status_code in (400, 401, 403):
+            _refused.add(session["refresh_token"])
+        raise UnderdogAuthError(f"{NEED_LOGIN} ({r.status_code})")
     tok = r.json()
     headers = dict(session.get("headers") or {})
     headers["authorization"] = f"Bearer {tok['access_token']}"
@@ -255,7 +266,9 @@ def sync_underdog(max_pages: int = 40) -> dict:
     # edited before lock (editing creates a new entry id) - it's no longer a
     # bet, so it must stop counting as open money at risk.
     seen = {r["entry_id"] for r in rows + active}
-    gone = [e for e in db.list_ud_entries() if e["state"] == "active" and e["entry_id"] not in seen]
+    # Only when every settled page was read: after a gap without a login, an entry that settled on a
+    # later page is in neither list of a one-page sync.
+    gone = [] if page else [e for e in db.list_ud_entries() if e["state"] == "active" and e["entry_id"] not in seen]
     for e in gone:
         e["state"] = "cancelled"
     db.upsert_ud_entries(rows + active + gone)
@@ -374,3 +387,14 @@ def leg_groups(legs: list[dict], key) -> list[dict]:
                     "median_margin": margins[len(margins) // 2] if margins else None})
     out.sort(key=lambda o: o["legs"], reverse=True)
     return out
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    db.init_db()
+    try:
+        out = sync_underdog()
+        print(f"  Synced: {out['active']} open entries, {out['settled']} settled.")
+    except UnderdogAuthError as e:
+        print(f"  Not synced: {e}")
+        raise SystemExit(1)

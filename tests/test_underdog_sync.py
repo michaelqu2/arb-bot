@@ -90,6 +90,7 @@ def test_expired_token_is_refreshed_and_rotation_saved(monkeypatch, tmp_path):
 
 
 def test_refused_refresh_says_to_log_in_again(monkeypatch, tmp_path):
+    monkeypatch.setattr(u, "_refused", set())
     monkeypatch.setattr(login, "SESSION_FILE", tmp_path / "session.json")
     monkeypatch.setattr(login, "HOME", tmp_path)
     login.save_session({"authorization": "Bearer old"},
@@ -99,7 +100,7 @@ def test_refused_refresh_says_to_log_in_again(monkeypatch, tmp_path):
         status_code = 403
 
     monkeypatch.setattr(u.requests, "post", lambda *a, **k: _Resp())
-    with pytest.raises(u.UnderdogAuthError, match="underdog_login"):
+    with pytest.raises(u.UnderdogAuthError, match="needs a login"):
         u._session()
 
 
@@ -153,3 +154,28 @@ def test_refresh_lock_is_released(monkeypatch, tmp_path):
     with u._RefreshLock() as lock:
         assert os.path.exists(lock.path)
     assert not os.path.exists(lock.path)
+
+
+def test_a_one_page_sync_never_marks_a_missing_entry_cancelled(monkeypatch):
+    """After days without a login an entry may have settled on page 2: only a full read may call it cancelled."""
+    monkeypatch.setattr(u, "_session", lambda: {})
+    monkeypatch.setattr(u, "_get", lambda p, q, s: {"data": {"entry_slips": []}, "meta": {"next": 2}})
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    monkeypatch.setattr(u.db, "list_ud_entries", lambda: [{"entry_id": "x", "state": "active"}])
+    saved = []
+    monkeypatch.setattr(u.db, "upsert_ud_entries", saved.extend)
+    monkeypatch.setattr(u.db, "record_acct_sync", lambda *a: None)
+    assert u.sync_underdog(max_pages=1)["cancelled"] == 0 and saved == []
+
+
+def test_a_refused_token_is_never_sent_twice(monkeypatch):
+    import pytest
+    calls = []
+    class R:
+        status_code = 403
+    monkeypatch.setattr(u, "_refused", set())
+    monkeypatch.setattr(u.requests, "post", lambda *a, **k: calls.append(1) or R())
+    for _ in range(3):
+        with pytest.raises(u.UnderdogAuthError):
+            u._refresh({"refresh_token": "t", "client_id": "c"})
+    assert len(calls) == 1

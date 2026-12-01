@@ -87,8 +87,14 @@ def _line_snapshot_loop() -> None:
             with _UD_LOCK:
                 if time.time() - last_ud_sync >= UD_ACTIVE_SYNC_S:
                     last_ud_sync = time.time()
-                    _HEARTBEAT["ud_quick_sync"] = underdog_sync.sync_underdog(max_pages=1)
-                    _HEARTBEAT["ud_quick_sync_ts"] = time.time()
+                    try:
+                        _HEARTBEAT["ud_quick_sync"] = underdog_sync.sync_underdog(max_pages=1)
+                        _HEARTBEAT["ud_quick_sync_ts"] = time.time()
+                        _HEARTBEAT.pop("ud_login", None)
+                    except underdog_sync.UnderdogAuthError as e:     # no login: lines of known entries are still recorded
+                        if not _HEARTBEAT.get("ud_login"):
+                            log.warning("%s", e)
+                        _HEARTBEAT["ud_login"] = str(e)
                     # proof log: every new entry recorded within ~2 min
                     from . import underdog_dashboard, underdog_proof
                     underdog_proof.record(underdog_dashboard.TRACK_START)

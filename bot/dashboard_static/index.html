@@ -2884,6 +2884,7 @@ function renderUnderdog(d) {
     <span>Recorder: <b class="${loopOk ? 'pos' : 'neg'}">${loopOk ? 'running' : 'NOT RUNNING'}</b> <span class="muted">(${ago(hb.loop_ts)})</span></span>
     <span>Underdog entries read: <b>${ago(hb.ud_quick_sync_ts || hb.underdog_sync_ts)}</b></span>
     <span>Last line snapshot: <b>${ago(hb.snapshot_ts)}</b>${hb.snapshot ? ` <span class="muted">(${hb.snapshot.stored} of ${hb.snapshot.legs} legs on the board)</span>` : ''}</span>
+    ${hb.ud_login ? `<span class="neg">${esc(hb.ud_login)}</span>` : ''}
     ${hb.error ? `<span class="neg">Last error: ${esc(hb.error)}</span>` : ''}`;
   const cap = d.capture;
   $('udCapture').innerHTML = cap.length ? `<table><thead><tr><th>Leg</th><th>Starts</th><th>Status</th>

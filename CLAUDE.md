@@ -6187,3 +6187,8 @@ Owls ~2 min earlier than SportsGameOdds for FanDuel and DraftKings, SportsGameOd
 **FanDuel / DraftKings props from Owls - 2026-12-01 ~13:45** (Michael: "yes"). `bot/owls_props.py` (OWLS_PROPS=0 off): pre-game props of those two books replace SportsGameOdds' copy when Owls' is newer
 (<= 5 min, exact player, two-sided); read every ~12 s, and each new read re-prices the Underdog rows at once. Pinnacle and every other book stay on SportsGameOdds. Checked on 2,300 props: same number -> median
 gap 0, max 2.6 pts, none flipped; 98%+ same line. DraftKings' stamp can overstate freshness (its pull can be up to 3 min old). Pick'em test rows before this time used the slower copy.
+
+**Underdog login - cause confirmed 2026-12-01.** Renewing the login is refused by Cloudflare in front of login.underdogsports.com: a made-up token gets the same HTML block page as the real one, so the token itself was never
+judged. Not worked around (no browser disguise): a login lasts ~10 min. `Sync Underdog.command` (double-click, or `python -m bot.underdog_login && python -m bot.underdog_sync`) = log in + sync everything; run it after placing
+entries, before they start (their kickoff lines are recorded only once the entry is known). A refused token is never sent again (was every 2 min, 260 times), the line recorder keeps running without a login, and a one-page sync no
+longer marks entries it didn't see "cancelled".
