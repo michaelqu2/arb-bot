@@ -6129,3 +6129,7 @@ Polymarket US books live. Every 1.5+ pt move is stored raw (exchange mid before/
 result); RULES A (agreed, FanDuel 3+) and B (FanDuel 2+ ahead, 3+ more) were fixed before any data; judge on own CLV after fee, games as clusters, 300+
 closed bets. Feed ages measured overnight for next-day games: Pinnacle ~6 s, DraftKings ~20 s (refresh ~25-30 s), FanDuel ~55 s (refresh ~80 s) - not yet
 measured close to game time (`book_age` is stored per move). Mapping check: ~4,000 book/exchange pairs, median gap ~1 pt, 0 mirrored.
+
+**Owls real-time Pinnacle back; vs SportsGameOdds — 2026-11-30.** Up 8:47-9:37pm PT and again from 11:09pm (NFL/NCAAF/NBA/NHL/NCAAB; tennis/soccer still down); our code
+switched itself on. Correct: 378/378 markets same number, 94% identical price, max gap 0.24 pts (`tools/rt_race.py`). Speed, 371 paired in-play readings (2 games, ~8 s
+apart): a tie - same new price first seen: Owls 28, same reading 56, SGO 17; equally close to Kalshi; pregame overnight 5 changes, SGO ~4.6 s first. Not a speed gain so far.
