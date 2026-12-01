@@ -6083,3 +6083,9 @@ vs 2.5-5 s unfiltered), Pinnacle 2-4 s old; sharp > 20 s / other books > 60 s ne
 answering. Gaps: tennis (SGO lists none now), ~3 NCAAB games whose names don't join. Exchange tab restarted as run 5
 (`restart_side_run`; run 3 = "Every exchange bet (old)"), live sharp age <= 15 s. First read (n~35): edge +3.4% at the bet,
 +0.4% after 30 s, -1.6% after 60 s.
+
+**Who leads live, Kalshi or our Pinnacle? (tools/lead_lag.py) — 2026-11-30.** Probe (3,700 readings, 14 games, SGO Pinnacle vs Kalshi mid):
+Pinnacle closes 41% of a gap in 16 s, 73% in 64 s; Kalshi closes 0%. Fine test (2 s, 8 min, 17 games): of 12 Pinnacle moves >= 3 pts
+Kalshi had already moved in 11, followed later in 0; of 15 Kalshi moves Pinnacle had moved first in 2, followed later in 10 (median 11 s).
+Our Pinnacle is itself several seconds late, so an ~11 s gap can't say who moved first in the real world - only that what we RECEIVE from
+Pinnacle is behind Kalshi. FanDuel ~30-35 s behind. 180 more min recording (data/lead_lag_20261130.jsonl, `--report`).
