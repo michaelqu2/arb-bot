@@ -6148,3 +6148,12 @@ moved in 68, followed later in 14; of 111 Kalshi moves Pinnacle followed in 73 (
 settled; 1.1c < fee). Consensus (`tools/consensus_test.py`): past props, FD + DK both 1%+: own CLV -3.6 / -4.0% (halves), all three with Pinnacle 1%+ (185 bets): -4.4 / -5.2%, Kalshi moved ~0.
 Live sim exchange bets where 90%+ of other books agree (117): own price 60 s later -5% / -2% vs cost, results -13% (not significant), no better than the rest. Pregame sim: 15
 such bets, too few -> recorder table `gaps` (tags M1/M3/U6/S2/NOPIN, up to 12 books, own CLV + Kalshi result), shown on /moves.
+
+**New simulation (`bot/bet_test.py`, page /sim, data/bet_test.db) - 2026-12-01** (Michael: "make the simulation feel lot less messy ... record see which option actual
+works and see if kalshi and others truly doesn't work under the +ev dashboard"). Replaces the five overlapping recorders in screener_sim (off; `SIM_OLD=1` brings them back; its
+pick'em entries, tracking and grading still run). ONE recorder: every Kalshi / Polymarket US / Crypto.com price the dashboard shows at 0-20% EV (live: sharp price <= 20 s old),
+$10 at the order book's real fill, plus the best regular sportsbook price at 2%+ as a comparison. Saved per bet: every sharp and regular book's chance, how many agree, checks,
+spread, size, ages, first 5 book levels. A side is saved again only when its class changes (EV tier / every book agrees / check / 2+ sharps). Read back from the SAME contract's live
+book (never lost when the line moves): 1 s (gone = "missed", not a bet) .. 5 min live / 1 h pregame, last mid before the start (own CLV), sharp fair later, Kalshi's own
+result (others: final score). 9 fixed STRATEGIES x 4 venues, pregame and live separate, verdict from own CLV after fee with ranges over games. Reset = new test, old kept.
+Runs before Dec 1: /sim/archive (old page, read-only).

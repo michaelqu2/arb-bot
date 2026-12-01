@@ -60,6 +60,9 @@ from .pickem_board import REAL_SOURCES
 log = logging.getLogger("arb_bot.screener_sim")
 
 ON = os.getenv("SIM_ON", "1") not in ("0", "false", "")
+# 2026-12-01: bot/bet_test.py is the simulation now. The old recorders (main run, every exchange bet, FanDuel+DraftKings, the bots'
+# bets, arbs) are off - SIM_OLD=1 turns them back on. Pick'em entries still record here; everything already open is still tracked and graded.
+OLD_RECORDERS = os.getenv("SIM_OLD", "0") == "1"
 LIVE_POLL_S = float(os.getenv("SIM_LIVE_POLL_S", "3"))
 PREGAME_LEAD_S = 5 * 60              # a pregame bet must be placed >= 5 min before the start
 UNKNOWN_PAYOUT_FACTOR = 0.7          # PrizePicks/Sleeper: payouts not in the feed
@@ -1088,25 +1091,28 @@ def _leg(event_id: str, odd_id: str, line, bet_type: str) -> dict:
     return {"event_id": event_id, "odd_id": odd_id, "line": line, "bet_type": bet_type}
 
 
+def fetch_results(ids: list[str]) -> list[dict]:
+    """Finished games: Owls ids -> Owls game history, the rest -> SportsGameOdds."""
+    from . import owls_feed
+    from . import sharp_odds_client as sgo
+    ow = [i for i in ids if owls_feed.is_owls_id(i)]
+    rest = [i for i in ids if not owls_feed.is_owls_id(i)]
+    got = owls_feed.fetch_finished(ow) if ow else []
+    if rest:
+        try:
+            got += sgo.get_events_by_ids(rest)
+        except Exception:  # noqa: BLE001 - one source down never blocks the other
+            log.exception("SportsGameOdds settle fetch failed")
+    return got
+
+
 def settle(now: float | None = None, fetch=None, st: dict | None = None) -> int:
     """Grade open bets, entries and arbs whose game should be over. `fetch(ids)`
     returns SportsGameOdds events (default: one targeted request per 25)."""
     now = time.time() if now is None else now
     st = st or settings()
     if fetch is None:
-        from . import owls_feed
-        from . import sharp_odds_client as sgo
-
-        def fetch(ids):             # Owls ids -> Owls game history, the rest -> SportsGameOdds
-            ow = [i for i in ids if owls_feed.is_owls_id(i)]
-            rest = [i for i in ids if not owls_feed.is_owls_id(i)]
-            got = owls_feed.fetch_finished(ow) if ow else []
-            if rest:
-                try:
-                    got += sgo.get_events_by_ids(rest)
-                except Exception:  # noqa: BLE001 - one source down never blocks the other
-                    log.exception("SportsGameOdds settle fetch failed")
-            return got
+        fetch = fetch_results
     cut = now - 2 * 3600
     bets = db._acct_select("SELECT * FROM sim_bets WHERE result IS NULL AND COALESCE(start_ts, placed_ts) < ?", (cut,))
     slips = db._acct_select("SELECT * FROM sim_slips WHERE result IS NULL AND COALESCE(first_start_ts, placed_ts) < ?", (cut,))
@@ -1216,21 +1222,30 @@ class Sim:
         phase = "pregame" if self.live_running else None
         cands = candidates(state, now, st)
         self.candidates = [c for c in cands if c["phase"] == "pregame"] + self.live_candidates
-        new = record(select([c for c in cands if phase is None or c["phase"] == phase], now, _existing_side_keys(), st), now, st)
+        new = record(select([c for c in cands if phase is None or c["phase"] == phase], now, _existing_side_keys(), st), now, st) if OLD_RECORDERS else 0
+        try:
+            from . import bet_test
+            for ph in ("pregame",) if self.live_running else ("pregame", "live"):
+                new += bet_test.T.step(state.get("bets") or [], now, ph)
+            bet_test.T.fair_marks(events, now, "pregame")
+        except Exception:  # noqa: BLE001
+            log.exception("bet test failed")
         slips = record_slips(build_slips(cands, _used_pick_keys(), st, now), now, st)
         try:
-            new += import_bot_bets((getattr(es.SCREENER, "fair", None) or {}).get("rows") or [], now, st)
+            if OLD_RECORDERS:
+                new += import_bot_bets((getattr(es.SCREENER, "fair", None) or {}).get("rows") or [], now, st)
         except Exception:  # noqa: BLE001
             log.exception("sim: importing the +EV bot's bets failed")
         for ph in ("pregame",) if self.live_running else ("pregame", "live"):
             try:
-                record_all(state.get("bets") or [], now, ph, st)
-                record_fd_dk(events, now, ph, st)
+                if OLD_RECORDERS:
+                    record_all(state.get("bets") or [], now, ph, st)
+                    record_fd_dk(events, now, ph, st)
             except Exception:  # noqa: BLE001
                 log.exception("sim: every-exchange experiment failed")
         arbc = arb_candidates(state.get("arbs") or [], now, st, phase)
         self.arb_candidates = arbc
-        new_arbs = record_arbs(throttle_arbs(arbc, self.recent_arb_markets, now), now, st)
+        new_arbs = record_arbs(throttle_arbs(arbc, self.recent_arb_markets, now), now, st) if OLD_RECORDERS else 0
         # while the fast loop runs, it owns in-play games (their arbs come and go in seconds)
         own = [e for e in events if not (self.live_running and es._event_info(e)["live"])]
         track_arbs([a for a in state.get("arbs") or [] if not (self.live_running and a.get("live"))],
@@ -1264,7 +1279,8 @@ class Sim:
         for ev in events:
             b, _ = es.scan_event(ev, now=now)
             bets += [x for x in b if x.get("live")]
-            arbs += [a for a in es.scan_arbs(ev, now=now) if a.get("live")]
+            if OLD_RECORDERS:
+                arbs += [a for a in es.scan_arbs(ev, now=now) if a.get("live")]
         for x in bets + arbs:
             x["first_seen_ts"] = self.live_seen.setdefault(x["key"], now)
         keep = {x["key"] for x in bets + arbs}
@@ -1280,10 +1296,14 @@ class Sim:
             log.exception("live exchange depth failed")
         cands = candidates({"bets": bets}, now, st, "live")
         self.live_candidates = cands
-        new = record(select(cands, now, _existing_side_keys(), st), now, st)
+        new = record(select(cands, now, _existing_side_keys(), st), now, st) if OLD_RECORDERS else 0
         try:
-            record_all(bets, now, "live", st)
-            record_fd_dk(events, now, "live", st, 3)
+            from . import bet_test
+            new += bet_test.T.step(bets, now, "live")
+            bet_test.T.fair_marks(events, now, "live")
+            if OLD_RECORDERS:
+                record_all(bets, now, "live", st)
+                record_fd_dk(events, now, "live", st, 3)
         except Exception:  # noqa: BLE001
             log.exception("sim: every-exchange experiment failed")
         new_arbs = record_arbs(throttle_arbs(arb_candidates(arbs, now, st, "live"), self.recent_arb_markets, now), now, st)

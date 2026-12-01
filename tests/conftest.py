@@ -62,3 +62,6 @@ def _code_defaults_not_live_env(monkeypatch, tmp_path):
     from bot import pm_live_books                    # nor a real Polymarket stream
     monkeypatch.setattr(pm_live_books, "ON", False)
     monkeypatch.setattr(pm_live_books, "LIVE", pm_live_books.LiveBooks())
+    from bot import bet_test, screener_sim           # the simulation's own DB; the old recorders are off by default
+    monkeypatch.setattr(bet_test, "DB", str(tmp_path / "bet_test.db"))
+    monkeypatch.setattr(screener_sim, "OLD_RECORDERS", True)

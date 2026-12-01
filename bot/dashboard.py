@@ -149,7 +149,20 @@ class _Handler(BaseHTTPRequestHandler):
                 log.exception("game api failed")
                 self._send_json({"error": str(e)}, status=500)
         elif url.path in ("/sim", "/sim.html"):
+            self._send_file("test.html", "text/html")
+        elif url.path == "/sim/archive":                 # every run before 2026-12-01, read-only
             self._send_file("sim.html", "text/html")
+        elif url.path == "/api/test":
+            try:
+                from . import bet_test
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                if q.get("bet"):
+                    self._send_json(bet_test.bet(int(q["bet"])) or {"error": "no such bet"})
+                else:
+                    self._send_json(bet_test.api(int(q.get("run") or 0) or None, q.get("phase", "pregame"), q.get("by", ""), q.get("strategy", "all")))
+            except Exception as e:  # noqa: BLE001
+                log.exception("bet test api")
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path in ("/moves", "/moves.html"):
             self._send_file("moves.html", "text/html")
         elif url.path == "/api/moves":
@@ -328,6 +341,13 @@ class _Handler(BaseHTTPRequestHandler):
             except (KeyError, ValueError, TypeError) as e:
                 self._send_json({"error": str(e)}, status=400)
             return
+        if self.path == "/api/test/reset":
+            from . import bet_test
+            try:
+                self._send_json({"ok": True, **bet_test.reset(str(self._body().get("name") or ""))})
+            except (ValueError, TypeError) as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
         if self.path == "/api/sim/settings":
             from . import screener_sim
             try:
@@ -381,6 +401,8 @@ def main():
     from .ev_screener import SCREENER
     threading.Thread(target=SCREENER.loop, daemon=True, name="ev-screener").start()
     from . import screener_sim
+    from . import bet_test
+    bet_test.T.start()
     screener_sim.start_live_thread()     # live paper bets: in-play games every few seconds
     print(f"+EV screener: http://127.0.0.1:{args.port}/screener (live once SPORTSGAMEODDS_API_KEY works)")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), _Handler)
