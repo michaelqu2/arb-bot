@@ -93,3 +93,14 @@ def test_owls_props_exact_player_only():
     out = ml.owls_props({"data": [g]}, "NBA", [ev])
     assert [(x[1], x[2], x[3], x[4]) for x in out] == [("points-A_B_1_NBA-game-ou-over", "fanduel", 24.5, -114.0)]
     assert ml.owls_props({"data": [{**g, "isLive": True}]}, "NBA", [ev]) == []
+
+
+def test_sharp_pairs():
+    R = ml.RULES[[x[0] for x in ml.RULES].index("SHARPS")]
+    a = row(book="pinnacle", ts=1000.0, d=.02, v0=.50, v1=.52)
+    b = row(book="circa", ts=1200.0, d=.025, v0=.505, v1=.53)
+    assert len(ml.bets_for([a, b], R)) == 1
+    assert not ml.bets_for([a], R) and not ml.bets_for([a, {**b, "book": "pinnacle"}], R)       # one book twice is not two
+    assert not ml.bets_for([a, {**b, "ts": 1700.0}], R) and not ml.bets_for([a, {**b, "side": -1, "d": -.025}], R)
+    assert not ml.bets_for([a, {**b, "mid": .52}], R)                                            # the exchange followed the first
+    assert len({x[0] for x in ml.RULES}) == len(ml.RULES)

@@ -2,15 +2,14 @@
 and fanduel agreed, we wait for fanduel to move, and kalshi doesn't move we take the odds" -> "ok lets go")
 
 Pre-game only, NO ORDER CODE. The backtest (tools/kalshi_fast_signal.py) could only buy 1-3 minutes
-after a move; this records it live: every SportsGameOdds move of FanDuel / DraftKings / Pinnacle /
-BetOnline / Caesars (polled every few seconds), the exchange's own book at that moment (WebSocket), then
+after a move; this records it live: every SportsGameOdds move of the books in BOOKS (polled every few seconds), the exchange's own book at that moment (WebSocket), then
 the exchange at +1 s .. +30 min and its LAST MID BEFORE THE START (= own CLV), and Kalshi's result.
 
 Everything >= 1.5 pts is stored raw in data/move_lab.db; the RULES below are applied when reading, and
 were fixed before any data existed (don't tune them on the data they are judged by):
   A  FanDuel and the exchange agreed (<= 1.5 pts), FanDuel moved 3+ pts, the exchange stayed
   B  FanDuel was 2+ pts ahead and moved 3+ more, the exchange stayed
-  others (A 5 pts, the same for the other books) are extra, exploratory rows.
+  the same two for every other book, and SHARPS (two sharp books moving together), are exploratory rows.
 Entry = the real ask 1 s after we see the move, fee included; one bet per proposition, side and rule (the rung
 nearest 50c); ranges count GAMES, not bets. `python -m bot.move_lab [--report]`.
 """
@@ -34,7 +33,10 @@ from . import devig, line_shift, sgo_sharp
 log = logging.getLogger("arb_bot.move_lab")
 DB = os.getenv("MOVE_LAB_DB", "data/move_lab.db")
 LEAGUES = ("NBA", "NFL", "NHL", "NCAAB", "NCAAF")
-BOOKS = ("fanduel", "draftkings", "pinnacle", "betonline", "caesars")
+# sharp books first (2026-12-01, Michael: "make sure you have other sharpbook too"), betting exchanges, then the rest
+SHARP = ("pinnacle", "circa", "betonline", "bookmakereu")
+EXCHANGES = ("novig", "prophetexchange", "matchbook", "betfairexchange")
+BOOKS = SHARP + EXCHANGES + ("fanduel", "draftkings", "caesars", "betrivers")
 # the same books' player props through Owls (2026-12-01), as separate books "<book>_owls": which feed shows a
 # real change first is table feed_changes / race()
 OWLS_PROPS = ("fanduel", "draftkings", "pinnacle")
@@ -154,26 +156,54 @@ def top(lad: dict | None, up: str, down: str):
     return (ya + 1 - na) / 2, ya, ys, na, ns
 
 
-RULES = [  # (key, text, book, kinds, test on r) - r: g0 = book minus exchange before, in the move's direction
-    ("A", "FanDuel agreed, moved 3+", "fanduel", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
-    ("B", "FanDuel 2+ ahead, moved 3+ more", "fanduel", lambda r: r["g0"] >= .02 and r["ad"] >= .03),
-    ("A5", "FanDuel agreed, moved 5+", "fanduel", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .05),
-    ("DK-A", "DraftKings agreed, moved 3+", "draftkings", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
-    ("PIN-A", "Pinnacle agreed, moved 3+", "pinnacle", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
-    ("PIN-A2", "Pinnacle agreed, moved 2+", "pinnacle", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .02),
-    ("BOL-A", "BetOnline agreed, moved 3+", "betonline", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
-    ("CZR-A", "Caesars agreed, moved 3+", "caesars", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
-    ("A-O", "FanDuel through Owls: agreed, moved 3+", "fanduel_owls", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
-    ("B-O", "FanDuel through Owls: 2+ ahead, moved 3+ more", "fanduel_owls", lambda r: r["g0"] >= .02 and r["ad"] >= .03),
-    ("BACK", "FanDuel only catching up, moved 3+ (control)", "fanduel", lambda r: r["g0"] <= -.02 and r["ad"] >= .03),
-]
+NAMES = {"fanduel": "FanDuel", "draftkings": "DraftKings", "pinnacle": "Pinnacle", "circa": "Circa", "betonline": "BetOnline", "bookmakereu": "Bookmaker",
+         "novig": "Novig", "prophetexchange": "ProphetX", "matchbook": "Matchbook", "betfairexchange": "Betfair", "caesars": "Caesars", "betrivers": "BetRivers",
+         "fanduel_owls": "FanDuel (Owls)", "draftkings_owls": "DraftKings (Owls)", "pinnacle_owls": "Pinnacle (Owls)"}
+CODE = {"draftkings": "DK", "pinnacle": "PIN", "circa": "CIR", "betonline": "BOL", "bookmakereu": "BKM", "novig": "NOV", "prophetexchange": "PRO", "matchbook": "MAT",
+        "betfairexchange": "BFX", "caesars": "CZR", "betrivers": "BR", "fanduel_owls": "FD-O", "draftkings_owls": "DK-O", "pinnacle_owls": "PIN-O"}
+
+
+def _agreed(x):
+    return lambda r: abs(r["g0"]) <= .015 and r["ad"] >= x
+
+
+def _ahead(x):
+    return lambda r: r["g0"] >= .02 and r["ad"] >= x
+
+
+# (key, text, book or "sharps", test on r). r["g0"] = book minus exchange before, in the move's direction; r["ad"] = size
+RULES = [("A", "FanDuel agreed, moved 3+", "fanduel", _agreed(.03)), ("B", "FanDuel 2+ ahead, moved 3+ more", "fanduel", _ahead(.03)),
+         ("A5", "FanDuel agreed, moved 5+", "fanduel", _agreed(.05)),
+         ("SHARPS", "Two sharp books moved 2+ within 10 min, the first had agreed", "sharps", _agreed(.015)),
+         ("SHARPS-B", "Two sharp books moved 2+ within 10 min, the first was already 2+ ahead", "sharps", _ahead(.015))]
+for _b in [b for b in NAMES if b != "fanduel"]:
+    RULES += [(CODE[_b] + "-A", f"{NAMES[_b]} agreed, moved 3+", _b, _agreed(.03)), (CODE[_b] + "-B", f"{NAMES[_b]} 2+ ahead, moved 3+ more", _b, _ahead(.03))]
+    if _b in SHARP + EXCHANGES:           # sharp lines move in smaller steps
+        RULES.append((CODE[_b] + "-A2", f"{NAMES[_b]} agreed, moved 2+", _b, _agreed(.02)))
+RULES.append(("BACK", "FanDuel only catching up, moved 3+ (control, should lose)", "fanduel", lambda r: r["g0"] <= -.02 and r["ad"] >= .03))
+MAIN_RULES = {"A", "B", "FD-O-A", "FD-O-B", "PIN-A", "PIN-B", "CIR-A", "CIR-B", "SHARPS"}
+
+
+def sharp_pairs(rows: list[dict], window: float = 600.0) -> list[dict]:
+    """A sharp book's 2+ pt move after ANOTHER sharp book's 2+ pt move the same way on the same market within
+    `window`: the later row, judged against the exchange before the FIRST move. Pure."""
+    out, seen = [], {}
+    for r in sorted(rows, key=lambda x: x["ts"]):
+        if r["book"] not in SHARP or r["kind"] != "step" or abs(r["d"]) < .02:
+            continue
+        k = (r["ref"], r["side"])
+        first = next((x for x in seen.get(k, []) if x["book"] != r["book"] and r["ts"] - x["ts"] <= window), None)
+        if first:
+            out.append({**r, "book": "sharps", "v0": first["v0"], "k0": first["k0"], "d": first["d"]})
+        seen.setdefault(k, []).append(r)
+    return out
 
 
 def bets_for(rows: list[dict], rule, venue: str | None = None, delay: int = 1) -> list[dict]:
     """Paper bets of one rule: first signal per (proposition, side, venue), nearest-50c rung. Pure."""
     key, _, book, test = rule
     cand: dict = {}
-    for r in rows:
+    for r in (sharp_pairs(rows) if book == "sharps" else rows):
         if r["book"] != book or r["kind"] != "step" or r["k0"] is None or (venue and r["venue"] != venue):
             continue
         if not 0.05 < r["mid"] < 0.95 or (r["width"] or 9) > 0.04 or not MIN_TO_START_S <= r["start"] - r["ts"] <= 6 * 3600:
@@ -212,8 +242,12 @@ def cluster(pairs: list) -> tuple | None:
 
 
 def summarize(rows: list[dict]) -> list[dict]:
-    out = []
+    out, by = [], collections.defaultdict(list)
+    for r in rows:
+        by[r["book"]].append(r)
+    by["sharps"] = [r for r in rows if r["book"] in SHARP]
     for rule in RULES:
+        rows = by[rule[2]]
         for venue in ("kalshi", "polymarket"):
             b = bets_for(rows, rule, venue)
             cl = [x for x in b if x["close"] is not None]
@@ -222,7 +256,7 @@ def summarize(rows: list[dict]) -> list[dict]:
             def after(sec):
                 v = [(x["mk"][str(sec)][0] - x["mid"]) * x["side"] for x in b if str(sec) in x["mk"] and x["mk"][str(sec)][0] is not None]
                 return sum(v) / len(v) if v else None
-            out.append({"rule": rule[0], "text": rule[1], "venue": venue, "n": len(b), "games": len({x["event_id"] for x in b}), "closed": len(cl),
+            out.append({"rule": rule[0], "text": rule[1], "venue": venue, "main": rule[0] in MAIN_RULES, "n": len(b), "games": len({x["event_id"] for x in b}), "closed": len(cl),
                         "after": {str(s): after(s) for s in (1, 5, 30, 60, 300, 1800)},
                         "beat": sum(x["close"] > x["entry"] for x in cl) / len(cl) if cl else None,
                         "move": sum(x["close"] - (x["mid"] if x["side"] > 0 else 1 - x["mid"]) for x in cl) / len(cl) if cl else None,
@@ -294,7 +328,7 @@ def api(path: str | None = None, days: float = 60) -> dict:
     chg = [tuple(r) for r in c.execute("SELECT t,src,book,event_id,odd_id,line,o,u FROM feed_changes WHERE t > ?", (time.time() - min(days, 7) * 86400,))]
     c.close()
     rec = []
-    for rule in RULES[:2]:
+    for rule in [x for x in RULES if x[0] in MAIN_RULES]:
         for b in bets_for(rows, rule):
             rec.append({k: b[k] for k in ("ts", "venue", "ref", "league", "game", "label", "line", "start", "book", "d", "v0", "v1", "k0", "mid", "side",
                                           "entry", "entry_size", "cost", "close", "won", "book_age", "since_prev")} | {"rule": rule[0], "marks": b["mk"]})

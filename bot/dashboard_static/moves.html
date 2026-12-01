@@ -243,14 +243,15 @@
   <div class="head"><div><h1>Book <i>moves</i></h1><div class="line"><span class="meta" id="meta"></span></div></div>
     <div class="tagline">A sportsbook moves and the exchange hasn't yet. Do we beat the exchange's own closing price, after its fee? Paper only, pre-game only.</div></div>
   <p class="sub" id="state"></p>
+  <p class="sub"><label><input type="checkbox" id="all"> Show every rule, also those with no bets yet</label></p>
   <div class="tbl"><table><thead><tr><th class="nosort">Rule</th><th class="nosort">Exchange</th><th class="nosort r">Bets</th><th class="nosort r">Games</th>
     <th class="nosort r">Moved after 1 s</th><th class="nosort r">30 s</th><th class="nosort r">5 min</th><th class="nosort r">By the start</th><th class="nosort r">Beat close</th>
     <th class="nosort r">CLV after fee</th><th class="nosort r">Result</th><th class="nosort r">Offered (typical)</th><th class="nosort">Verdict</th></tr></thead><tbody id="rules"></tbody></table></div>
-  <p class="note">CLV after fee = the exchange's own last price before the start, against what we'd have paid (its real offer 1 second after we saw the move, plus the fee). "Moved" is in our direction, in cents. A range in brackets is the 95% range counting games, not bets; it needs 8 games. One bet per proposition. Rules A and B were fixed before any data; the others are extra looks, and one of several can look good by luck. No verdict until 300 closed bets.</p>
+  <p class="note">CLV after fee = the exchange's own last price before the start, against what we'd have paid (its real offer 1 second after we saw the move, plus the fee). "Moved" is in our direction, in cents. A range in brackets is the 95% range counting games, not bets; it needs 8 games. One bet per proposition. Rules were fixed before any data. A and B (FanDuel) are the main test; the others are extra looks, and one of several can look good by luck. No verdict until 300 closed bets.</p>
   <h2 style="margin-top:30px">Which feed is faster? Same book, player props</h2>
   <div class="tbl"><table><thead><tr><th class="nosort">Book</th><th class="nosort r">Changes both feeds showed</th><th class="nosort r">Owls first</th><th class="nosort r">SportsGameOdds first</th><th class="nosort r">Typical lead</th><th class="nosort r">Only Owls showed</th><th class="nosort r">Only SportsGameOdds showed</th></tr></thead><tbody id="race"></tbody></table></div>
   <p class="note">The same new price (number and both odds) timed when each feed delivered it to us. Last 7 days. Changes less than a second apart count for neither.</p>
-  <h2 style="margin-top:30px">Latest bets from A and B</h2>
+  <h2 style="margin-top:30px">Latest bets from the main rules</h2>
   <div class="tbl"><table><thead><tr><th class="nosort">When</th><th class="nosort">Rule</th><th class="nosort">Bet</th><th class="nosort">Book moved</th><th class="nosort r">Exchange before → at signal</th><th class="nosort r">Paid + fee</th><th class="nosort r">Offered</th><th class="nosort r">30 s</th><th class="nosort r">5 min</th><th class="nosort r">Close</th><th class="nosort r">CLV</th><th class="nosort">Result</th></tr></thead><tbody id="recent"></tbody></table></div>
 </main>
 <script>
@@ -260,7 +261,7 @@ const c = (x, d = 1) => x == null ? '—' : (100 * x).toFixed(d) + '¢', sc = x 
 const sp = x => x == null ? '—' : (x >= 0 ? '+' : '') + (100 * x).toFixed(1) + '%';
 const col = x => x == null ? '' : x > 0 ? ' style="color:var(--ev)"' : ' style="color:var(--red)"';
 const rng = t => !t ? '—' : `<span${col(t[0])}>${sp(t[0])}</span>` + (t[1] == null ? '' : ` <span class="dim">(${sp(t[1])} to ${sp(t[2])})</span>`);
-const BK = {fanduel: 'FanDuel', draftkings: 'DraftKings', pinnacle: 'Pinnacle', betonline: 'BetOnline', caesars: 'Caesars', fanduel_owls: 'FanDuel (Owls)', draftkings_owls: 'DraftKings (Owls)', pinnacle_owls: 'Pinnacle (Owls)'}, VN = {kalshi: 'Kalshi', polymarket: 'Polymarket US'};
+const BK = {fanduel: 'FanDuel', draftkings: 'DraftKings', pinnacle: 'Pinnacle', circa: 'Circa', betonline: 'BetOnline', bookmakereu: 'Bookmaker', novig: 'Novig', prophetexchange: 'ProphetX', matchbook: 'Matchbook', betfairexchange: 'Betfair', caesars: 'Caesars', betrivers: 'BetRivers', sharps: 'Two sharps', fanduel_owls: 'FanDuel (Owls)', draftkings_owls: 'DraftKings (Owls)', pinnacle_owls: 'Pinnacle (Owls)'}, VN = {kalshi: 'Kalshi', polymarket: 'Polymarket US'};
 function verdict(r) {
   if (!r.clv || r.closed < 300 || r.clv[1] == null) return `<span class="dim">Too early (${r.closed}/300)</span>`;
   return r.clv[1] > 0 ? '<b style="color:var(--ev)">Beats the close</b>' : r.clv[2] < 0 ? '<b style="color:var(--red)">Loses to the fee</b>' : 'Unclear';
@@ -271,7 +272,7 @@ async function load() {
   $('status').lastElementChild.textContent = on ? 'recording' : 'recorder stopped';
   $('meta').textContent = `${j.total.toLocaleString()} book moves of 1.5+ points recorded`;
   $('state').textContent = on ? `Watching ${Object.values(s.games).reduce((a, b) => a + b, 0)} upcoming games: ${s.books.kalshi.markets.toLocaleString()} Kalshi and ${s.books.polymarket.markets.toLocaleString()} Polymarket markets, live.` + (Object.keys(s.errors || {}).length ? ' Problems: ' + Object.entries(s.errors).map(x => x.join(': ')).join('; ') : '') : 'The recorder is not running.';
-  $('rules').innerHTML = (j.rules || []).map(r => `<tr><td class="wrap"><b>${esc(r.rule)}</b> ${esc(r.text)}</td><td>${VN[r.venue]}</td><td class="r mono">${r.n}</td><td class="r mono">${r.games}</td>` +
+  $('rules').innerHTML = (j.rules || []).filter(r => r.main || r.n || $('all').checked).map(r => `<tr><td class="wrap"><b>${esc(r.rule)}</b> ${esc(r.text)}</td><td>${VN[r.venue]}</td><td class="r mono">${r.n}</td><td class="r mono">${r.games}</td>` +
     ['1', '30', '300'].map(k => `<td class="r mono"${col(r.after[k])}>${sc(r.after[k])}</td>`).join('') + `<td class="r mono"${col(r.move)}>${sc(r.move)}</td><td class="r mono">${r.beat == null ? '—' : Math.round(100 * r.beat) + '%'}</td><td class="r mono">${rng(r.clv)}</td><td class="r mono">${rng(r.result)}</td><td class="r mono">${r.size == null ? '—' : '$' + Math.round(r.size).toLocaleString()}</td><td>${verdict(r)}</td></tr>`).join('');
   $('race').innerHTML = Object.entries(j.race || {}).map(([b, r]) => `<tr><td>${BK[b] || b}</td><td class="r mono">${r.n}</td><td class="r mono">${r.owls_first}</td><td class="r mono">${r.sgo_first}</td><td class="r mono">${r.median == null ? '—' : Math.abs(r.median).toFixed(0) + ' s ' + (r.median > 0 ? 'Owls' : 'SportsGameOdds')}</td><td class="r mono">${r.only_owls}</td><td class="r mono">${r.only_sgo}</td></tr>`).join('') || '<tr><td colspan="7" class="dim">No changes yet.</td></tr>';
   $('recent').innerHTML = (j.recent || []).map(b => {
@@ -282,7 +283,7 @@ async function load() {
   }).join('') || '<tr><td colspan="12" class="dim">None yet. Books move most in the last hours before games.</td></tr>';
 }
 try { const o = JSON.parse(localStorage.getItem('betTrackerOptions') || '{}'), root = document.documentElement; if (o.theme && o.theme !== 'auto') root.dataset.theme = o.theme; if (o.accent && o.accent !== 'default') root.dataset.accent = o.accent; } catch (e) { /* default */ }
-load(); setInterval(load, 20000);
+$('all').onchange = load; load(); setInterval(load, 20000);
 </script>
 </body>
 </html>

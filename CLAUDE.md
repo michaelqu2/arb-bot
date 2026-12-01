@@ -6138,3 +6138,7 @@ apart): a tie - same new price first seen: Owls 28, same reading 56, SGO 17; equ
 ~16 s / 30 s (SGO: 55/80, 21/30, 6/6). `move_lab.poll_owls()` adds them as `fanduel_owls` etc. (rules A-O, B-O, added before any data) and stores every changed
 prop price from both feeds in `feed_changes`; `race()` = who showed the same new price first (page /moves). Timestamps may be copy times: trust the race. SGO ends soon
 (Michael: too expensive); plan: Owls MVP $50 while testing, Hall of Fame $200 if it pays.
+
+**More sharps in the recorder — 2026-12-01.** Added Circa (game lines, ~10 s refresh via SGO), Bookmaker (45 s), Novig (30 s), ProphetX (60 s), Matchbook (45 s), Betfair (26 s),
+BetRivers (props 280 s); every book has an A (agreed, 3+) and B (2+ ahead, 3+ more) rule, sharps/exchanges an A2 (2+); SHARPS = a second sharp book moves 2+ the same way within
+10 min, judged against the exchange before the FIRST move. All vs Pinnacle at the same number: median gap <= 1.1 pts, max 9.8. 40+ rules x 2 venues: one will look good by luck.
