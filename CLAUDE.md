@@ -6142,3 +6142,9 @@ prop price from both feeds in `feed_changes`; `race()` = who showed the same new
 **More sharps in the recorder — 2026-12-01.** Added Circa (game lines, ~10 s refresh via SGO), Bookmaker (45 s), Novig (30 s), ProphetX (60 s), Matchbook (45 s), Betfair (26 s),
 BetRivers (props 280 s); every book has an A (agreed, 3+) and B (2+ ahead, 3+ more) rule, sharps/exchanges an A2 (2+); SHARPS = a second sharp book moves 2+ the same way within
 10 min, judged against the exchange before the FIRST move. All vs Pinnacle at the same number: median gap <= 1.1 pts, max 9.8. 40+ rules x 2 venues: one will look good by luck.
+
+**Live lead-lag on the full recording, and "do several books agreeing help?" — 2026-12-01.** Lead-lag, 3 h / 19 games: of 91 Pinnacle (our SGO copy) moves >= 3 pts Kalshi had already
+moved in 68, followed later in 14; of 111 Kalshi moves Pinnacle followed in 73 (~12 s). But when they differ >= 2 pts live, over 32 s Kalshi closes 1.12c and Pinnacle 1.34c (sharper: not
+settled; 1.1c < fee). Consensus (`tools/consensus_test.py`): past props, FD + DK both 1%+: own CLV -3.6 / -4.0% (halves), all three with Pinnacle 1%+ (185 bets): -4.4 / -5.2%, Kalshi moved ~0.
+Live sim exchange bets where 90%+ of other books agree (117): own price 60 s later -5% / -2% vs cost, results -13% (not significant), no better than the rest. Pregame sim: 15
+such bets, too few -> recorder table `gaps` (tags M1/M3/U6/S2/NOPIN, up to 12 books, own CLV + Kalshi result), shown on /moves.

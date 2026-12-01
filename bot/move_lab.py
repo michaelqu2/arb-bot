@@ -64,7 +64,10 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS moves (
  result TEXT);
 CREATE INDEX IF NOT EXISTS moves_start ON moves(start);
 CREATE TABLE IF NOT EXISTS feed_changes (t REAL, src TEXT, book TEXT, event_id TEXT, odd_id TEXT, line REAL, o REAL, u REAL, stamp REAL, start REAL,
- PRIMARY KEY (t, src, book, event_id, odd_id));"""
+ PRIMARY KEY (t, src, book, event_id, odd_id));
+CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY, ts REAL, tag TEXT, venue TEXT, ref TEXT, event_id TEXT, league TEXT, game TEXT, label TEXT, odd_id TEXT,
+ line REAL, start REAL, side INTEGER, mid REAL, ask REAL, size REAL, width REAL, n INTEGER, n_yes INTEGER, med REAL, books TEXT, close_mid REAL,
+ close_done INTEGER DEFAULT 0, result TEXT, UNIQUE(tag, ref, side));"""
 
 
 def conn(path: str | None = None) -> sqlite3.Connection:
@@ -319,6 +322,56 @@ def race(rows: list, window: float = 900.0) -> dict:
             for b, r in res.items()}
 
 
+# "Several books say the exchange is off" (2026-12-01, Michael). One row per (tag, market, side), the first time it is true in the last 6 h.
+GAP_TAGS = [("M1", "4+ books, their middle price says 1%+"), ("M3", "4+ books, their middle price says 3%+"), ("U6", "6+ books and every one says it's +EV"),
+            ("S2", "2+ sharp books and every one says 1%+"), ("NOPIN", "Regular books' middle says 1%+ but Pinnacle says no (control)")]
+
+
+def gap_tags(chance: dict, ask: float, venue: str) -> tuple[list[str], int, int, float | None]:
+    """chance = {book: chance of our side} at the exact number. (tags, books, books saying +EV, median EV). Pure."""
+    cost = ask + FEE[venue] * ask * (1 - ask)
+    ev = {b: p / cost - 1 for b, p in chance.items()}
+    if not ev or not 0.03 < ask < 0.97:
+        return [], 0, 0, None
+    v = sorted(ev.values())
+    med, yes = (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2, sum(x > 0 for x in v)
+    if max(v) > .30:                                            # one wild quote: a bad price somewhere, not evidence
+        return [], len(v), yes, med
+    sh = [ev[b] for b in SHARP if b in ev]
+    soft = sorted(x for b, x in ev.items() if b not in SHARP + EXCHANGES)
+    t = [k for k, ok in (("M1", len(v) >= 4 and med >= .01), ("M3", len(v) >= 4 and med >= .03), ("U6", len(v) >= 6 and yes == len(v)),
+                         ("S2", len(sh) >= 2 and min(sh) >= .01),
+                         ("NOPIN", len(soft) >= 3 and soft[len(soft) // 2] >= .01 and ev.get("pinnacle", 1) <= 0)) if ok]
+    return t, len(v), yes, med
+
+
+def gap_summary(rows: list[dict]) -> list[dict]:
+    """Per tag and exchange: one bet per (proposition, side), the rung nearest 50c. Pure."""
+    out = []
+    for tag, text in GAP_TAGS:
+        for venue in ("kalshi", "polymarket"):
+            best: dict = {}
+            for r in rows:
+                if r["tag"] == tag and r["venue"] == venue:
+                    k = (r["event_id"], r["odd_id"], r["side"])
+                    if k not in best or abs(r["mid"] - .5) < abs(best[k]["mid"] - .5):
+                        best[k] = r
+            b = []
+            for r in best.values():
+                cost = r["ask"] + FEE[venue] * r["ask"] * (1 - r["ask"])
+                cl = None if r["close_mid"] is None else r["close_mid"] if r["side"] > 0 else 1 - r["close_mid"]
+                b.append((r, cost, cl, None if r["result"] not in ("yes", "no") else (r["result"] == "yes") == (r["side"] > 0)))
+            cl = [x for x in b if x[2] is not None]
+            wn = [x for x in b if x[3] is not None]
+            out.append({"tag": tag, "text": text, "venue": venue, "n": len(b), "games": len({x[0]["event_id"] for x in b}), "closed": len(cl),
+                        "books": sum(x[0]["n"] for x in b) / len(b) if b else None, "ev": sum(x[0]["med"] for x in b) / len(b) if b else None,
+                        "beat": sum(x[2] > x[0]["ask"] for x in cl) / len(cl) if cl else None,
+                        "move": sum(x[2] - (x[0]["mid"] if x[0]["side"] > 0 else 1 - x[0]["mid"]) for x in cl) / len(cl) if cl else None,
+                        "clv": cluster([(x[0]["event_id"], x[2] - x[1], x[1]) for x in cl]),
+                        "result": cluster([(x[0]["event_id"], float(x[3]) - x[1], x[1]) for x in wn]), "graded": len(wn)})
+    return out
+
+
 def api(path: str | None = None, days: float = 60) -> dict:
     path = path or DB
     if not os.path.exists(path):
@@ -326,6 +379,7 @@ def api(path: str | None = None, days: float = 60) -> dict:
     c = conn(path)
     rows = [dict(r) for r in c.execute("SELECT * FROM moves WHERE ts > ? ORDER BY ts", (time.time() - days * 86400,))]
     chg = [tuple(r) for r in c.execute("SELECT t,src,book,event_id,odd_id,line,o,u FROM feed_changes WHERE t > ?", (time.time() - min(days, 7) * 86400,))]
+    gp = [dict(r) for r in c.execute("SELECT * FROM gaps WHERE ts > ?", (time.time() - days * 86400,))]
     c.close()
     rec = []
     for rule in [x for x in RULES if x[0] in MAIN_RULES]:
@@ -336,7 +390,7 @@ def api(path: str | None = None, days: float = 60) -> dict:
         st = json.load(open(os.path.join(os.path.dirname(path) or ".", "move_lab_status.json")))
     except (OSError, ValueError):
         st = None
-    return {"rules": summarize(rows), "recent": sorted(rec, key=lambda x: -x["ts"])[:150], "total": len(rows), "race": race(chg), "status": st, "now": time.time()}
+    return {"rules": summarize(rows), "recent": sorted(rec, key=lambda x: -x["ts"])[:150], "total": len(rows), "race": race(chg), "gaps": gap_summary(gp), "status": st, "now": time.time()}
 
 
 # ------------------------------------------------------------------ live
@@ -530,6 +584,43 @@ class Lab:
             self.n["sample_ms"] = round(1000 * (time.time() - t0))
             time.sleep(max(1.0, 3 - (time.time() - t0)))
 
+    def gap_loop(self):
+        have = {(r[0], r[1], r[2]) for r in self.db.execute("SELECT tag, ref, side FROM gaps")}
+        while True:
+            t0 = time.time()
+            try:
+                new = []
+                for ref, m in list(self.markets.items()):
+                    if not MIN_TO_START_S <= m["start"] - t0 <= 6 * 3600:
+                        continue
+                    ch = {}
+                    for b in BOOKS:
+                        st = self.state.get((ref, b))
+                        if st and st.v is not None and t0 - st.seen < 120 and t0 - st.upd < 900 and (st.ln is None or abs(st.ln - m["line"]) < 1e-9):
+                            ch[b] = st.v
+                    if len(ch) < 2:
+                        continue
+                    q = self.lad(m)
+                    if q is None or q[1] + q[3] - 1 > .04 or not .05 < q[0] < .95:
+                        continue
+                    for s in (1, -1):
+                        ask, size = (q[1], q[2]) if s > 0 else (q[3], q[4])
+                        tags, n, yes, med = gap_tags({b: p if s > 0 else 1 - p for b, p in ch.items()}, ask, m["venue"])
+                        for tag in tags:
+                            if (tag, ref, s) not in have:
+                                have.add((tag, ref, s))
+                                new.append((t0, tag, m["venue"], ref, m["eid"], m["league"], m["game"], m["label"], m["odd_id"], m["line"], m["start"], s,
+                                            q[0], ask, size, q[1] + q[3] - 1, n, yes, med, json.dumps({b: round(p, 4) for b, p in ch.items()})))
+                if new:
+                    with self.dblock:
+                        self.db.executemany("INSERT OR IGNORE INTO gaps (ts,tag,venue,ref,event_id,league,game,label,odd_id,line,start,side,mid,ask,size,width,"
+                                            "n,n_yes,med,books) VALUES (" + ",".join("?" * 20) + ")", new)
+                        self.db.commit()
+                    self.n["gaps"] += len(new)
+            except Exception:  # noqa: BLE001
+                log.exception("gaps")
+            time.sleep(max(5, 30 - (time.time() - t0)))
+
     def map_loop(self):
         from . import kalshi_map, pm_map
         while True:
@@ -579,11 +670,12 @@ class Lab:
             try:
                 now = time.time()
                 with self.dblock:
-                    rows = self.db.execute("SELECT id, ref, start FROM moves WHERE close_done=0 AND start<=?", (now,)).fetchall()
-                    for r in rows:
-                        t, mid = self.last.get(r["ref"], (0, None))
-                        ok = mid is not None and t <= r["start"] and r["start"] - t <= CLOSE_MAX_AGE_S
-                        self.db.execute("UPDATE moves SET close_mid=?, close_done=1 WHERE id=?", (mid if ok else None, r["id"]))
+                    for tab in ("moves", "gaps"):
+                        rows = self.db.execute(f"SELECT id, ref, start FROM {tab} WHERE close_done=0 AND start<=?", (now,)).fetchall()
+                        for r in rows:
+                            t, mid = self.last.get(r["ref"], (0, None))
+                            ok = mid is not None and t <= r["start"] and r["start"] - t <= CLOSE_MAX_AGE_S
+                            self.db.execute(f"UPDATE {tab} SET close_mid=?, close_done=1 WHERE id=?", (mid if ok else None, r["id"]))
                     self.db.commit()
             except Exception:  # noqa: BLE001
                 log.exception("close")
@@ -594,8 +686,9 @@ class Lab:
         while True:
             try:
                 with self.dblock:
-                    refs = [r[0] for r in self.db.execute("SELECT DISTINCT ref FROM moves WHERE venue='kalshi' AND result IS NULL AND start<? AND start>?",
-                                                          (time.time() - 2 * 3600, time.time() - 10 * 86400))]
+                    refs = [r[0] for r in self.db.execute("SELECT ref FROM moves WHERE venue='kalshi' AND result IS NULL AND start<? AND start>? UNION "
+                                                          "SELECT ref FROM gaps WHERE venue='kalshi' AND result IS NULL AND start<? AND start>?",
+                                                          (time.time() - 2 * 3600, time.time() - 10 * 86400) * 2)]
                 for i in range(0, len(refs), 50):
                     r = requests.get(f"{config.KALSHI_API_BASE}/markets", params={"tickers": ",".join(refs[i:i + 50]), "limit": 100}, timeout=20)
                     r.raise_for_status()
@@ -603,6 +696,7 @@ class Lab:
                         if m.get("result") in ("yes", "no"):
                             with self.dblock:
                                 self.db.execute("UPDATE moves SET result=? WHERE ref=?", (m["result"], m["ticker"]))
+                                self.db.execute("UPDATE gaps SET result=? WHERE ref=?", (m["result"], m["ticker"]))
                                 self.db.commit()
                     time.sleep(1)
             except Exception as ex:  # noqa: BLE001
@@ -610,7 +704,7 @@ class Lab:
             time.sleep(1200)
 
     def run(self):
-        for f, *a in [(self.poll, lg) for lg in LEAGUES] + [(self.poll_owls, lg) for lg in LEAGUES] + [(self.map_loop,), (self.sample_loop,), (self.mark_loop,), (self.close_loop,), (self.settle_loop,)]:
+        for f, *a in [(self.poll, lg) for lg in LEAGUES] + [(self.poll_owls, lg) for lg in LEAGUES] + [(self.map_loop,), (self.sample_loop,), (self.mark_loop,), (self.gap_loop,), (self.close_loop,), (self.settle_loop,)]:
             threading.Thread(target=f, args=a, daemon=True, name=f"{f.__name__}{''.join(a)}").start()
         while True:
             time.sleep(30)

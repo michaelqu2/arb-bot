@@ -104,3 +104,22 @@ def test_sharp_pairs():
     assert not ml.bets_for([a, {**b, "ts": 1700.0}], R) and not ml.bets_for([a, {**b, "side": -1, "d": -.025}], R)
     assert not ml.bets_for([a, {**b, "mid": .52}], R)                                            # the exchange followed the first
     assert len({x[0] for x in ml.RULES}) == len(ml.RULES)
+
+
+def test_gap_tags():
+    six = {b: .56 for b in ("pinnacle", "circa", "novig", "fanduel", "draftkings", "caesars")}
+    t, n, yes, med = ml.gap_tags(six, .50, "kalshi")
+    assert set(t) == {"M1", "M3", "U6", "S2"} and (n, yes) == (6, 6)
+    assert "U6" not in ml.gap_tags({**six, "fanduel": .49}, .50, "kalshi")[0]
+    assert ml.gap_tags({**six, "fanduel": .90}, .50, "kalshi")[0] == []                 # one wild quote
+    soft = {"fanduel": .54, "draftkings": .54, "caesars": .54}
+    assert ml.gap_tags({**soft, "pinnacle": .50}, .50, "kalshi")[0] == ["M1", "M3", "NOPIN"]
+    assert "NOPIN" not in ml.gap_tags(soft, .50, "kalshi")[0]                           # no Pinnacle = not a "no"
+    assert ml.gap_tags(six, .56, "kalshi")[0] == []                                     # the fee eats it
+
+
+def test_gap_summary_one_per_proposition():
+    r = dict(tag="M1", venue="kalshi", event_id="E", odd_id="o", side=1, mid=.5, ask=.51, n=6, med=.02, close_mid=.55, result="yes")
+    out = ml.gap_summary([r, {**r, "mid": .2, "ask": .21}])
+    k = next(x for x in out if x["tag"] == "M1" and x["venue"] == "kalshi")
+    assert k["n"] == 1 and abs(k["move"] - .05) < 1e-9 and k["beat"] == 1 and k["graded"] == 1
