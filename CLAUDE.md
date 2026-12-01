@@ -6106,3 +6106,8 @@ accurate than FD+DK at the same number (NBA 4,906 lines, log loss .6867 vs .6880
 games, closing edge -4.9% (Owls' history Pinnacle is slow). (4) Market making around Kalshi's own mid: ~-1% near the mid; bids 5 pts under:
 NBA +5.2% (1,098, z 1.5), NFL +22% (58, z 1.3) - hypothesis, many variants tried. KXNBA*/KXNFL* player props have NO maker fee
 ("quadratic"); game lines do (25% of taker). Pick'em lab first night: 1,419 graded, no Underdog picks at 2%+ by any method.
+
+**CLV = Kalshi's OWN price at the start (Michael's definition) — 2026-11-30** (`tools/kalshi_own_clv.py`, same bets as kalshi_backtest). Books'-edge
+bets: NBA props TAKE 1%: Kalshi moved our way 21% / against 64%, avg -1.16c, own CLV after fee -5.8%, result -8.5%; POST 1: -1.4% / -4.3%.
+Own CLV predicts results: moved 2c+ our way +7.6% CLV -> +6.8%; against -7.7% -> -10.5%. Judge Kalshi/Polymarket bets by the exchange's own
+closing mid, not by a sportsbook's close (which showed 62-85% "beat close" on losing bets).
