@@ -25,10 +25,10 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from bot import devig, exchange_depth, kalshi_map, owls_client, owls_feed, owls_realtime  # noqa: E402
+from bot import devig, exchange_depth, kalshi_map, owls_client, owls_feed, owls_realtime, sgo_sharp  # noqa: E402
 
 SPORTS = {"NBA": "nba", "NHL": "nhl", "NFL": "nfl", "NCAAB": "ncaab"}
-BOOKS = ("pinnacle_rt", "pinnacle", "circa", "betonline", "fanduel", "draftkings")
+BOOKS = ("pinnacle_rt", "pinnacle_sgo", "pinnacle", "circa", "betonline", "fanduel", "draftkings")
 OUT = os.path.join(os.path.dirname(__file__), "..", "data", f"owls_live_probe_{datetime.now():%Y%m%d}.jsonl")
 
 
@@ -94,6 +94,7 @@ def run(minutes: float, every: float) -> None:
                         tickers.setdefault(lg, {}).update({(x["event_id"], x["odd_id"]): x["ref"] for x in q if "-ml-" in x["odd_id"]})
                     except Exception as e:  # noqa: BLE001
                         print("kalshi map", e, flush=True)
+                sg_by = {e["eventID"]: e for e in sgo_sharp.overlay(lg, copy.deepcopy(evs))}
                 for ev in evs:
                     eid = ev["eventID"]
                     row = {"t": round(time.time(), 2), "league": lg, "event": eid, "books": {}}
@@ -104,7 +105,13 @@ def run(minutes: float, every: float) -> None:
                         if rh and ra and rh.get("realtime"):
                             row["books"]["pinnacle_rt"] = {"p": _home_p({"home": rh["odds"], "away": ra["odds"]}),
                                                            "upd": _ts(rh.get("lastUpdatedAt"))}
-                    for bk in BOOKS[1:]:
+                    g = sg_by.get(eid)
+                    if g:
+                        rh, ra = ((g["odds"].get(f"points-{x}-game-ml-{x}") or {}).get("byBookmaker", {}).get("pinnacle") for x in ("home", "away"))
+                        if rh and ra and rh.get("sgo"):
+                            row["books"]["pinnacle_sgo"] = {"p": _home_p({"home": rh["odds"], "away": ra["odds"]}),
+                                                            "upd": _ts(rh.get("lastUpdatedAt"))}
+                    for bk in BOOKS[2:]:
                         bh, ba = ((h or {}).get("byBookmaker") or {}).get(bk), ((a or {}).get("byBookmaker") or {}).get(bk)
                         if bh and ba:
                             row["books"][bk] = {"p": _home_p({"home": bh["odds"], "away": ba["odds"]}),

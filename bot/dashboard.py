@@ -152,6 +152,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_file("sim.html", "text/html")
         elif url.path in ("/predicts", "/predicts.html"):
             self._send_file("predicts.html", "text/html")
+        elif url.path == "/api/sim/placement":
+            try:
+                from . import sim_placement
+                self._send_json({"groups": sim_placement.stats(int(parse_qs(url.query).get("run", ["0"])[0]))})
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/screener/fair":
             from .ev_screener import SCREENER
             try:

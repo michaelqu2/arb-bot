@@ -6065,3 +6065,12 @@ Kalshi/Polymarket. Now `add_props` skips games in play and `add_games` uses only
 such lines (runs 2+3) set to 'unresolvable' $0 with a note. Full-game live lines remain Owls' board copy of Pinnacle: in the probe it
 had 1-2 distinct prices in 4 min and 8 of 9 Kalshi moves >= 4c were never followed within 3 min (FanDuel ~16 s): live +EV on Owls'
 board is mostly our sharp price being late, not an edge. Pregame is unaffected.
+
+**SportsGameOdds' sharp prices on the Owls board — 2026-11-30 17:36** (Michael: "use sportsgameodds' sharp book for pinnacle until owls
+come back"). `bot/sgo_sharp.py` (Pro key active, 300/min, no monthly cap): background thread, live games every ~4-7 s, each league
+pregame every ~60 s; replaces Pinnacle / BetOnline / Bookmaker (and FanDuel / DraftKings in play) on Owls' events; in play Owls' own
+sharp copies are dropped (a game SGO doesn't have = no live Pinnacle: tennis, 4 NCAAB names). Off per sport while Owls real-time is up;
+SGO_SHARP=0 turns off. Probe: live SGO Pinnacle 9 s old, follows Kalshi >= 4c moves in ~32 s (n=3); Owls' 108 s (4 of 67). Live exchange
+bets on the board fell 132 -> 20. Side run "FanDuel + DraftKings" (`record_fd_dk`): first read, edge +3.0% at the bet is -1.5% against
+Pinnacle 30 s later (n=30) - not a good live reference. Simulation panel "How the exchange bets were placed" (`bot/sim_placement.py`,
+/api/sim/placement?run=N): order-book fill, sharp age, edge later, results, per feed era.

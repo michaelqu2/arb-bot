@@ -425,7 +425,7 @@ def ensure() -> None:
 
 _RUN_KEYS = {"sim_bets": "side_key", "sim_slips": "slip_key", "sim_arbs": "arb_key"}
 _RUN_OF = "COALESCE((SELECT id FROM sim_runs WHERE started_ts <= ? AND side = 0 ORDER BY id DESC LIMIT 1), 1)"
-_KEY_PREFIX = re.compile(r"^(run\d+|all)~")
+_KEY_PREFIX = re.compile(r"^(run\d+|all|fd)~")
 
 
 def current_run() -> int:
@@ -559,12 +559,45 @@ ALL_MAX_EV = 0.20           # the board's own default ceiling
 ALL_NAME = "Every exchange bet"
 
 
-def all_run() -> int:
+FD_NAME = "FanDuel + DraftKings"     # 2026-11-30, Michael: "test fanduel and draftkings too"
+
+
+def all_run(name: str = ALL_NAME) -> int:
     ensure()
     with db.get_conn() as conn:
-        r = conn.execute("SELECT MAX(id) FROM sim_runs WHERE side = 1 AND ended_ts IS NULL").fetchone()[0]
+        r = conn.execute("SELECT MAX(id) FROM sim_runs WHERE side = 1 AND ended_ts IS NULL AND name = ?", (name,)).fetchone()[0]
         return r or conn.execute("INSERT INTO sim_runs (name, started_ts, side) VALUES (?, ?, 1)",
-                                 (ALL_NAME, time.time())).lastrowid
+                                 (name, time.time())).lastrowid
+
+
+def fd_dk_bets(events: list[dict], now: float, phase: str) -> list[dict]:
+    """Exchange bets priced off FanDuel + DraftKings alone (both at the line, within 4 pts of each
+    other, in play both under 60 s old), up to ALL_MAX_EV. Pure."""
+    out = []
+    for ev in events:
+        if es._event_info(ev)["live"] != (phase == "live"):
+            continue
+        for b in es.scan_event(ev, sharp_books=FD_DK, now=now)[0]:
+            if b["book"] not in ALL_EXCHANGES or b.get("n_sharp") != 2:
+                continue
+            v = list((b.get("sharp_books") or {}).values())
+            if max(v) - min(v) > 0.04 or (phase == "live" and (b.get("sharp_age_s") is None or b["sharp_age_s"] > 60)):
+                continue
+            out.append({**b, "bet_key": b["bet_key"]})
+    return out
+
+
+FD_DK = ("fanduel", "draftkings")
+
+
+def record_fd_dk(events: list[dict], now: float, phase: str, st: dict | None = None, cache_s: float | None = None) -> int:
+    bets = fd_dk_bets(events, now, phase)
+    if not bets:
+        return 0
+    from . import exchange_depth
+    exchange_depth.attach(bets, es.depth_quotes(events, now), lambda bk: es.FEE_COEF.get(bk, 0.0), now,
+                          **({"cache_s": cache_s} if cache_s else {}))
+    return record_all(bets, now, phase, st, FD_NAME, "fd~")
 
 
 def all_candidates(bets: list[dict], now: float, phase: str) -> list[dict]:
@@ -589,11 +622,16 @@ def all_candidates(bets: list[dict], now: float, phase: str) -> list[dict]:
     return out
 
 
-def record_all(bets: list[dict], now: float, phase: str, st: dict | None = None) -> int:
+def record_all(bets: list[dict], now: float, phase: str, st: dict | None = None, name: str = ALL_NAME,
+               prefix: str = "all~") -> int:
     c = all_candidates(bets, now, phase)
     if not c:
         return 0
-    run = all_run()
+    for x in c:
+        x["side_key"] = prefix + x["side_key"][len("all~"):]
+        if name == FD_NAME:
+            x["source"] = "fd+dk"
+    run = all_run(name)
     with db.get_conn() as conn:
         have = {r[0] for r in conn.execute("SELECT side_key FROM sim_bets WHERE run_id = ?", (run,))}
     return record([x for x in c if x["side_key"] not in have], now, st, run)
@@ -1172,6 +1210,7 @@ class Sim:
         for ph in ("pregame",) if self.live_running else ("pregame", "live"):
             try:
                 record_all(state.get("bets") or [], now, ph, st)
+                record_fd_dk(events, now, ph, st)
             except Exception:  # noqa: BLE001
                 log.exception("sim: every-exchange experiment failed")
         arbc = arb_candidates(state.get("arbs") or [], now, st, phase)
@@ -1229,6 +1268,7 @@ class Sim:
         new = record(select(cands, now, _existing_side_keys(), st), now, st)
         try:
             record_all(bets, now, "live", st)
+            record_fd_dk(events, now, "live", st, 3)
         except Exception:  # noqa: BLE001
             log.exception("sim: every-exchange experiment failed")
         new_arbs = record_arbs(throttle_arbs(arb_candidates(arbs, now, st, "live"), self.recent_arb_markets, now), now, st)

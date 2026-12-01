@@ -287,6 +287,7 @@
 
 <div class="runs" id="runs"></div>
 <div class="oldrun" id="oldRun" hidden></div>
+<div id="placement"></div>
 
 <div class="layout">
   <aside class="side">
@@ -881,10 +882,44 @@ function renderRuns() {
   }).join('') + '<span class="sp"></span><button class="btn" id="newRun" title="Saves the current run in its own tab and starts an empty one">Start a new run</button>';
   const r = D.runs.find(x => x.id === D.run), open = isOld() ? r.open_bets + r.open_entries + r.open_arbs : 0;
   $('oldRun').hidden = !isOld();
-  if (r && r.side) $('oldRun').textContent = 'Experiment, recording alongside the main run: every Kalshi, Polymarket and Crypto.com bet the board shows as +EV (up to 20%, any number of sharp books, even when the sharp check fails), $10 each at what the order book would really fill. A test of which ones win, not a list of bets to place.';
+  if (!isOld() || (r && r.side)) loadPlacement(); else $('placement').innerHTML = '';
+  if (r && r.side) $('oldRun').textContent = r.name.startsWith('FanDuel')
+    ? 'Experiment: Kalshi, Polymarket and Crypto.com bets priced off FanDuel + DraftKings only (both at the line, within 4 points of each other, under 60 s old in play). $10 each at what the order book would really fill. Later readings below are against the normal sharp price (Pinnacle), so they are an independent check.'
+    : 'Experiment: every Kalshi, Polymarket and Crypto.com bet the board shows as +EV (up to 20%, any number of sharp books, even when the sharp check fails), $10 each at what the order book would really fill. A test of which ones win, not a list of bets to place.';
+
   else if (isOld()) $('oldRun').textContent = `Saved run: all ${r.bets.toLocaleString()} bets, ${r.entries} entries and ${r.arbs.toLocaleString()} arbs. Nothing new is added here.`
     + (open ? ` ${open.toLocaleString()} still open; they keep being graded as games finish.` : ' Everything is graded.');
   $('daysCtl').hidden = isOld();
+}
+// how the exchange bets were placed: order book, sharp-price age, edge later, results (bot/sim_placement.py)
+let PL = {run: null, ts: 0, g: []};
+async function loadPlacement() {
+  const run = D.run;
+  if (PL.run !== run || Date.now() - PL.ts > 60000) {
+    PL = {run, ts: Date.now(), g: PL.run === run ? PL.g : []};
+    try { const j = await (await fetch('/api/sim/placement?run=' + run)).json(); if (D.run === run) PL.g = j.groups || []; } catch (e) { /* keep */ }
+  }
+  drawPlacement();
+}
+function drawPlacement() {
+  const box = $('placement');
+  if (!PL.g.length) { box.innerHTML = ''; return; }
+  const pc = (v, d = 1) => v == null ? '—' : '<span class="' + (v > 0 ? 'pos' : v < 0 ? 'neg' : '') + '">' + (v > 0 ? '+' : '') + (100 * v).toFixed(d) + '%</span>';
+  const usd = v => v == null ? '—' : '$' + Math.round(v).toLocaleString(), sec = v => v == null ? '—' : v < 90 ? Math.round(v) + ' s' : Math.round(v / 60) + ' min';
+  const bk = {kalshi_bot: 'Kalshi', polymarket_bot: 'Polymarket', cdna: 'Crypto.com'}, src = {main: 'Main rules', bot: '+EV bot', 'check ok': 'Passed the check', 'check failed': 'Failed the check', 'fd+dk': 'FanDuel + DraftKings'};
+  const cols = {live: [['30', '30 s'], ['60', '1 min'], ['120', '2 min'], ['300', '5 min']], pregame: [['300', '5 min'], ['1800', '30 min'], ['7200', '2 h']]};
+  let h = '<details class="grp" open><summary>How the exchange bets were placed</summary>';
+  for (const ph of ['live', 'pregame']) {
+    const g = PL.g.filter(x => x.phase === ph);
+    if (!g.length) continue;
+    h += '<h3 class="meta" style="margin:14px 0 6px">' + (ph === 'live' ? 'Live' : 'Pregame') + '</h3><div class="tbl"><table><thead><tr><th>Group</th><th>Sharp feed</th><th class="r">Bets</th><th class="r">Filled in full</th><th class="r">Avg stake</th><th class="r">Book had at +EV</th><th class="r">Sharp price age</th><th class="r">Edge at bet</th>'
+      + cols[ph].map(c => '<th class="r">Edge ' + c[1] + ' later</th>').join('') + (ph === 'pregame' ? '<th class="r">Edge at kickoff</th>' : '<th class="r">Price still there 30 s</th>') + '<th class="r">W–L</th><th class="r">Profit</th><th class="r">Expected</th></tr></thead><tbody>'
+      + g.map(x => '<tr><td>' + (x.source !== 'all' ? (src[x.source] || x.source) : x.book !== 'all' ? bk[x.book] : '<b>All</b>') + '</td><td>' + x.era + '</td><td class="r">' + x.n + ' <span class="sub">' + x.games + ' games</span></td><td class="r">' + (x.full == null ? '—' : Math.round(100 * x.full) + '%') + '</td><td class="r">$' + (x.stake || 0).toFixed(2) + '</td><td class="r">' + usd(x.liq_med) + '</td><td class="r">' + sec(x.sharp_age_med) + '</td><td class="r">' + pc(x.edge) + '</td>'
+        + cols[ph].map(c => { const l = x.later[c[0]] || {}; return '<td class="r">' + pc(l.edge) + (l.n ? ' <span class="sub">' + l.n + '</span>' : '') + '</td>'; }).join('')
+        + (ph === 'pregame' ? '<td class="r">' + pc(x.close_edge) + (x.n_close ? ' <span class="sub">' + x.n_close + '</span>' : '') + '</td>' : '<td class="r">' + (x.still_there == null ? '—' : Math.round(100 * x.still_there) + '%') + '</td>')
+        + '<td class="r">' + x.wins + '–' + (x.done - x.wins) + '</td><td class="r">' + (x.done ? (x.pnl < 0 ? '-' : '+') + '$' + Math.abs(x.pnl).toFixed(2) : '—') + '</td><td class="r">' + (x.done ? '$' + x.exp.toFixed(2) : '—') + '</td></tr>').join('') + '</tbody></table></div>';
+  }
+  box.innerHTML = h + '<p class="sub">Stake = what the live order book would fill at a +EV price, up to the paper stake. "Book had at +EV" = median dollars available while still +EV. "Edge later" = the same bet at the price paid, against the sharp price at that moment: if it stays near the edge at bet, the edge was real; if it drops to zero, the sharp price was late. Kickoff counts only a reading in the last 10 minutes.</p></details>';
 }
 function renderMore() {
   for (const [id, n] of [['bets', bets().length], ['slips', document.querySelectorAll('#slips tr.click').length < SHOW.slips ? 0 : D.slips.length], ['arbs', document.querySelectorAll('#arbs > tr').length < SHOW.arbs ? 0 : D.arbs.length]]) {

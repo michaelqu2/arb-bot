@@ -1126,7 +1126,7 @@ function render() {
   st.className = 'status ' + (demo ? 'demo' : ok ? 'live' : 'off');
   st.querySelector('span').textContent = demo ? 'Demo data' : ok ? 'Live' : 'Not connected';
   const udTs = D.pickem_sources && D.pickem_sources.underdog_ts;
-  $('meta').textContent = D.updated_ts ? `updated ${ago(D.updated_ts)} ago · ${D.events} events · ${D.compared.toLocaleString()} prices compared${D.realtime && D.realtime.on ? ` · real-time Pinnacle ${D.realtime.up.length ? 'ON (' + D.realtime.up.join(', ') + ')' : 'down'}` : ''}`
+  $('meta').textContent = D.updated_ts ? `updated ${ago(D.updated_ts)} ago · ${D.events} events · ${D.compared.toLocaleString()} prices compared${D.realtime && D.realtime.on ? ` · Pinnacle from ${D.realtime.up.length ? 'Owls real-time (' + D.realtime.up.join(', ') + ')' : D.sgo_sharp && D.sgo_sharp.on && !D.sgo_sharp.error ? 'SportsGameOdds' : 'Owls board'}` : ''}`
     + (PAGE === 'pickem' && udTs ? ` · Underdog board ${ago(udTs)} old` : '') : '';
   const reason = {no_key: 'There is no SportsGameOdds key in <code>.env</code> yet.', rejected: `SportsGameOdds rejected the key (${esc(D.key.message || '')}).`,
     unreachable: 'SportsGameOdds could not be reached.', not_checked: 'Checking the SportsGameOdds key…'}[D.key.reason] || '';
