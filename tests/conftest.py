@@ -54,6 +54,8 @@ def _code_defaults_not_live_env(monkeypatch, tmp_path):
     monkeypatch.setenv("SCREENER_SOURCE", "sgo")
     from bot import sgo_sharp
     monkeypatch.setattr(sgo_sharp, "ON", False)      # no background feed in tests
+    from bot import owls_props
+    monkeypatch.setattr(owls_props, "ON", False)     # nor here
     from bot import owls_client
     monkeypatch.setattr(owls_client, "CACHE_DIR", str(tmp_path / "owls_cache"))
     from bot import kalshi_live_books                # never open a real Kalshi stream in tests

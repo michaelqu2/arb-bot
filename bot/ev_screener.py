@@ -1233,6 +1233,10 @@ class Screener:
                 leagues[lg] = {"events": len(evs), "error": None}
             except Exception as e:  # noqa: BLE001 - one league never stops the rest
                 leagues[lg] = {"events": 0, "error": str(e)[:200]}
+        if owls:                            # FanDuel / DraftKings player props, ~2 min fresher from Owls
+            from . import owls_props
+            for lg, evs in by_league.items():
+                owls_props.overlay(lg, evs, now)
         if owls:                            # Kalshi prices straight from Kalshi (no Owls requests)
             try:
                 owls_feed.add_kalshi(all_events, now)
@@ -1309,6 +1313,8 @@ class Screener:
             out["realtime"] = owls_realtime.status(now)
             from . import sgo_sharp
             out["sgo_sharp"] = sgo_sharp.status(now)
+            from . import owls_props
+            out["owls_props"] = owls_props.status(now)
             exchange_depth.attach_arbs(out["arbs"], quotes, fee_of, now)
         except Exception:  # noqa: BLE001
             log.exception("exchange depth failed")
@@ -1372,8 +1378,17 @@ class Screener:
                    "underdog_ts": now}
             self.state = {**st, "pickem": keep + rows, "pickem_sources": src}
 
+    def on_owls_props(self, league: str) -> None:
+        """New FanDuel / DraftKings props (bot/owls_props.py, every ~12 s): onto the board's events, then
+        Underdog's rows again, so its edges use them without waiting for the next full scan."""
+        from . import owls_props, pickem_board
+        evs = [e for e in list((getattr(self, "events_by_id", None) or {}).values()) if e.get("leagueID") == league]
+        if evs and owls_props.overlay(league, evs, add_new=False).get("set") and pickem_board.BOARD.picks:
+            self.on_underdog_board(pickem_board.BOARD.picks, time.time())
+
     def loop(self) -> None:
-        from . import pickem_board
+        from . import owls_props, pickem_board
+        owls_props.on_update = self.on_owls_props
         pickem_board.BOARD.on_change = self.on_underdog_board
         pickem_board.BOARD.start()
         while True:

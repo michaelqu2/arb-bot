@@ -6183,3 +6183,7 @@ book prices. `ev_screener.SCAN_STALE_S` (240 s): Underdog updates are skipped, `
 the cut markets always looked "new" (~half the books loaded at any time, dashboard at 100% CPU). Now: markets nobody asked for in 30 min are dropped, over the limit the LATEST games are left out (REST listing),
 and a few new markets wait 5 min (`left_out` in /api/status). Sim / board rows recorded before ~13:10 on Dec 1 may have NFL / NHL Kalshi prices up to ~2 min old. Race so far (pregame props, same new price):
 Owls ~2 min earlier than SportsGameOdds for FanDuel and DraftKings, SportsGameOdds ~6 min earlier for Pinnacle.
+
+**FanDuel / DraftKings props from Owls - 2026-12-01 ~13:45** (Michael: "yes"). `bot/owls_props.py` (OWLS_PROPS=0 off): pre-game props of those two books replace SportsGameOdds' copy when Owls' is newer
+(<= 5 min, exact player, two-sided); read every ~12 s, and each new read re-prices the Underdog rows at once. Pinnacle and every other book stay on SportsGameOdds. Checked on 2,300 props: same number -> median
+gap 0, max 2.6 pts, none flipped; 98%+ same line. DraftKings' stamp can overstate freshness (its pull can be up to 3 min old). Pick'em test rows before this time used the slower copy.
