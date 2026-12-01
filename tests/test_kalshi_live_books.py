@@ -21,7 +21,7 @@ def test_ladders_match_the_rest_shape_and_invert_correctly():
 
 class _FakeLive:
     def __init__(self, lad): self.lad, self.wanted = lad, set()
-    def want(self, tickers, now=None): self.wanted |= set(tickers)
+    def want(self, tickers, now=None, starts=None): self.wanted |= set(tickers)
     def ladders(self, t): return self.lad.get(t)
 
 
@@ -55,3 +55,28 @@ def test_depth_reads_prefer_the_live_book(monkeypatch):
     monkeypatch.setattr(klb, "LIVE", _FakeLive({"T": {"yes": [(0.5, 3.0)], "no": []}}))
     monkeypatch.setattr(xd.requests, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("REST used")))
     assert xd._kalshi_fetch("T") == {"yes": [(0.5, 3.0)], "no": []}
+
+
+class _FakeRun:
+    made = []
+    def __init__(self, tickers):
+        self.tickers, self.started = set(tickers), 0.0
+        _FakeRun.made.append(self)
+    def stop(self): pass
+
+
+def test_over_the_limit_the_latest_games_are_left_out_not_the_alphabet(monkeypatch):
+    monkeypatch.setattr(klb, "ON", True)
+    monkeypatch.setattr(klb, "_Run", _FakeRun)
+    monkeypatch.setattr(klb, "MAX_TICKERS", 3)
+    _FakeRun.made = []
+    lb = klb.LiveBooks()
+    lb.want(["A1", "A2", "A3"], 1000, {"A1": 9e9, "A2": 9e9, "A3": 9e9})          # one league: games next week
+    lb.want(["Z1", "Z2"], 1200, {"Z1": 5000, "Z2": 5000})                          # another: tonight
+    assert lb.cur.tickers == {"Z1", "Z2", "A1"} and lb.left_out == 2
+    for t in range(1300, 2400, 60):                                                # the same asks again: no restarts
+        lb.want(["A1", "A2", "A3"], t, {"A1": 9e9, "A2": 9e9, "A3": 9e9})
+        lb.want(["Z1", "Z2"], t, {"Z1": 5000, "Z2": 5000})
+    assert len(_FakeRun.made) == 2
+    lb.want(["Z1", "Z2"], 2400 + klb.KEEP_S + 100, {"Z1": 5000, "Z2": 5000})       # nobody asks for A any more
+    assert set(lb.asked) == {"Z1", "Z2"}

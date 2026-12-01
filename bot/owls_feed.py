@@ -307,7 +307,9 @@ def add_kalshi(events: list[dict], now: float | None = None) -> int:
     listing_upd = fmt(kalshi_map.KMAP.ts or now)
     from . import kalshi_live_books
     try:                                  # stream every matched market (the arb bots' Kalshi feed)
-        kalshi_live_books.LIVE.want({q["ref"] for q in quotes if by_id.get(q["event_id"])}, now)
+        starts = {i: _ts((e.get("status") or {}).get("startsAt")) or 0.0 for i, e in by_id.items()}
+        want = {q["ref"]: starts[q["event_id"]] for q in quotes if q["event_id"] in by_id}
+        kalshi_live_books.LIVE.want(want, now, want)      # over the stream's limit, the latest games are left out
     except Exception:  # noqa: BLE001
         log.exception("kalshi live books failed")
     cands: dict = {}

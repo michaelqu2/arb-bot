@@ -25,6 +25,8 @@ import time
 log = logging.getLogger("arb_bot.kalshi_live_books")
 RESTART_MIN_S = float(os.getenv("KALSHI_LIVE_RESTART_MIN_S", "60"))
 MAX_TICKERS = int(os.getenv("KALSHI_LIVE_MAX_TICKERS", "12000"))
+SLOW_RESTART_S = float(os.getenv("KALSHI_LIVE_SLOW_RESTART_S", "300"))   # ... for only a few new markets
+KEEP_S = 1800            # a market nobody asked for in this long is dropped at the next restart
 HANDOVER_S = 20          # old stream keeps serving this long after a new one starts
 ON = os.getenv("KALSHI_LIVE_BOOKS", "1") != "0"
 
@@ -78,21 +80,34 @@ class LiveBooks:
         self.lock = threading.Lock()
         self.last_start = 0.0
         self.error: str | None = None
+        self.asked: dict[str, tuple] = {}     # ticker -> (last asked for, game start)
+        self.left_out = 0                     # wanted, but over MAX_TICKERS
 
-    def want(self, tickers, now: float | None = None) -> None:
-        """Make sure these markets are streamed (adds new ones; never drops current ones)."""
+    def want(self, tickers, now: float | None = None, starts: dict | None = None) -> None:
+        """Make sure these markets are streamed. Callers ask in pieces (one league at a time), so
+        everything asked for in the last KEEP_S counts. Over MAX_TICKERS the latest-starting games
+        are left out (they use the REST listing) - never the end of the alphabet. starts:
+        {ticker: game start, epoch s}; unknown = soonest."""
         if not ON:
             return
         now = time.time() if now is None else now
-        need = {t for t in tickers if t}
         with self.lock:
+            for t in tickers:
+                if t:
+                    self.asked[t] = (now, (starts or {}).get(t) or 0.0)
             have = self.cur.tickers if self.cur else set()
             if self.old and now - (self.cur.started if self.cur else 0) > HANDOVER_S:
                 self.old.stop()
                 self.old = None
-            if need <= have or (self.cur and now - self.last_start < RESTART_MIN_S):
+            if self.cur and now - self.last_start < RESTART_MIN_S:
                 return
-            union = sorted(have | need)[:MAX_TICKERS]
+            self.asked = {t: v for t, v in self.asked.items() if now - v[0] <= KEEP_S}
+            union = sorted(self.asked, key=lambda t: (self.asked[t][1], t))[:MAX_TICKERS]
+            self.left_out = len(self.asked) - len(union)
+            fresh = sum(t not in have for t in union)
+            wait = RESTART_MIN_S if fresh > 0.1 * len(have) else max(RESTART_MIN_S, SLOW_RESTART_S)
+            if not fresh or (self.cur and now - self.last_start < wait):
+                return
             try:
                 new = _Run(union)
             except Exception as e:  # noqa: BLE001 - no key / no network: callers use REST
@@ -118,7 +133,7 @@ class LiveBooks:
         c = self.cur
         ready = sum(1 for b in c.stream.books.values() if b.seq is not None) if c else 0
         return {"on": ON, "connected": bool(c and c.stream.connected), "markets": len(c.tickers) if c else 0,
-                "with_book": ready, "error": self.error}
+                "with_book": ready, "left_out": self.left_out, "error": self.error}
 
 
 LIVE = LiveBooks()

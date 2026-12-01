@@ -6178,3 +6178,8 @@ live games: the live parsers are tested on real data with the live flag set, not
 
 **Sleep guard - 2026-12-01.** The Mac slept 4:24-5:14 am (battery 10%; caffeinate -i does not hold with the lid shut / battery low); on waking, Underdog-only updates were compared with 50-minute-old
 book prices. `ev_screener.SCAN_STALE_S` (240 s): Underdog updates are skipped, `ready()` / `entry.auto()` return nothing and the screener pages show a warning until a full scan. 21 picks recorded then are run=-1.
+
+**Kalshi live stream limit - 2026-12-01.** `kalshi_live_books` hit its 12,000-market limit: it kept finished markets, cut the list alphabetically (NFL / NHL props last) and restarted every minute because
+the cut markets always looked "new" (~half the books loaded at any time, dashboard at 100% CPU). Now: markets nobody asked for in 30 min are dropped, over the limit the LATEST games are left out (REST listing),
+and a few new markets wait 5 min (`left_out` in /api/status). Sim / board rows recorded before ~13:20 on Dec 1 may have NFL / NHL Kalshi prices up to ~2 min old. Race so far (pregame props, same new price):
+Owls ~2 min earlier than SportsGameOdds for FanDuel and DraftKings, SportsGameOdds ~6 min earlier for Pinnacle.
