@@ -6133,3 +6133,8 @@ measured close to game time (`book_age` is stored per move). Mapping check: ~4,0
 **Owls real-time Pinnacle back; vs SportsGameOdds — 2026-11-30.** Up 8:47-9:37pm PT and again from 11:09pm (NFL/NCAAF/NBA/NHL/NCAAB; tennis/soccer still down); our code
 switched itself on. Correct: 378/378 markets same number, 94% identical price, max gap 0.24 pts (`tools/rt_race.py`). Speed, 371 paired in-play readings (2 games, ~8 s
 apart): a tie - same new price first seen: Owls 28, same reading 56, SGO 17; equally close to Kalshi; pregame overnight 5 changes, SGO ~4.6 s first. Not a speed gain so far.
+
+**Owls props in the recorder — 2026-12-01.** Owls `/props` stamps: FanDuel ~5 s old / every 7 s, DraftKings ~3 s (but its own pullLag says pregame up to 180 s), Pinnacle
+~16 s / 30 s (SGO: 55/80, 21/30, 6/6). `move_lab.poll_owls()` adds them as `fanduel_owls` etc. (rules A-O, B-O, added before any data) and stores every changed
+prop price from both feeds in `feed_changes`; `race()` = who showed the same new price first (page /moves). Timestamps may be copy times: trust the race. SGO ends soon
+(Michael: too expensive); plan: Owls MVP $50 while testing, Hall of Fame $200 if it pays.

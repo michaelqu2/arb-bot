@@ -35,6 +35,10 @@ log = logging.getLogger("arb_bot.move_lab")
 DB = os.getenv("MOVE_LAB_DB", "data/move_lab.db")
 LEAGUES = ("NBA", "NFL", "NHL", "NCAAB", "NCAAF")
 BOOKS = ("fanduel", "draftkings", "pinnacle", "betonline", "caesars")
+# the same books' player props through Owls (2026-12-01), as separate books "<book>_owls": which feed shows a
+# real change first is table feed_changes / race()
+OWLS_PROPS = ("fanduel", "draftkings", "pinnacle")
+OWLS_GAP_S = 7.0
 FEE = {"kalshi": 0.07, "polymarket": 0.06}
 HORIZON_S = 20 * 3600           # games starting within this are watched (rules only use the last 6 h)
 MIN_TO_START_S = 600
@@ -56,7 +60,9 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS moves (
  start REAL, book TEXT, kind TEXT, d REAL, v0 REAL, v1 REAL, moved_line INTEGER, book_age REAL, since_prev REAL, side INTEGER,
  k0 REAL, k60 REAL, k300 REAL, mid REAL, ask REAL, size REAL, width REAL, others TEXT, marks TEXT, close_mid REAL, close_done INTEGER DEFAULT 0,
  result TEXT);
-CREATE INDEX IF NOT EXISTS moves_start ON moves(start);"""
+CREATE INDEX IF NOT EXISTS moves_start ON moves(start);
+CREATE TABLE IF NOT EXISTS feed_changes (t REAL, src TEXT, book TEXT, event_id TEXT, odd_id TEXT, line REAL, o REAL, u REAL, stamp REAL, start REAL,
+ PRIMARY KEY (t, src, book, event_id, odd_id));"""
 
 
 def conn(path: str | None = None) -> sqlite3.Connection:
@@ -157,6 +163,8 @@ RULES = [  # (key, text, book, kinds, test on r) - r: g0 = book minus exchange b
     ("PIN-A2", "Pinnacle agreed, moved 2+", "pinnacle", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .02),
     ("BOL-A", "BetOnline agreed, moved 3+", "betonline", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
     ("CZR-A", "Caesars agreed, moved 3+", "caesars", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
+    ("A-O", "FanDuel through Owls: agreed, moved 3+", "fanduel_owls", lambda r: abs(r["g0"]) <= .015 and r["ad"] >= .03),
+    ("B-O", "FanDuel through Owls: 2+ ahead, moved 3+ more", "fanduel_owls", lambda r: r["g0"] >= .02 and r["ad"] >= .03),
     ("BACK", "FanDuel only catching up, moved 3+ (control)", "fanduel", lambda r: r["g0"] <= -.02 and r["ad"] >= .03),
 ]
 
@@ -224,12 +232,66 @@ def summarize(rows: list[dict]) -> list[dict]:
     return out
 
 
+def owls_props(body: dict, league: str, events: list[dict]) -> list[tuple]:
+    """Owls' /props body -> [(event, odd_id of the over, book, line, over, under, stamp)], only props of players and
+    stats the SportsGameOdds event also lists (exact name, exactly one player). Pure."""
+    from .kalshi_map import player_key
+    from .owls_books import PROP_STATS, _am, _imp, find_game
+    stats, out = PROP_STATS.get(league) or {}, []
+    for g in body.get("data") or []:
+        e = None if g.get("isLive") else find_game(g.get("awayTeam"), g.get("homeTeam"), sgo_sharp._ts(g.get("commenceTime")), events)
+        if not e:
+            continue
+        names: dict = {}
+        for pid, pl in (e.get("players") or {}).items():
+            names.setdefault(player_key(pl.get("name") or f"{pl.get('firstName', '')} {pl.get('lastName', '')}"), []).append(pid)
+        for bk in g.get("books") or []:
+            if bk.get("key") not in OWLS_PROPS:
+                continue
+            cand: dict = {}
+            for q in bk.get("props") or []:
+                stat, o, u = stats.get(q.get("category")), _am(q.get("overPrice")), _am(q.get("underPrice"))
+                stamp, pids = sgo_sharp._ts(q.get("lastUpdate") or bk.get("lastUpdate")), names.get(player_key(q.get("playerName") or ""), [])
+                if not stat or o is None or u is None or not stamp or q.get("line") is None or q.get("withdrawn") or len(pids) != 1:
+                    continue
+                cand.setdefault(f"{stat}-{pids[0]}-game-ou-over", []).append((abs(_imp(o) - _imp(u)), float(q["line"]), float(o), float(u), stamp))
+            for odd_id, rows in cand.items():
+                _, ln, o, u, stamp = min(rows)
+                out.append((e, odd_id, bk["key"], ln, float(o), float(u), stamp))
+    return out
+
+
+def race(rows: list, window: float = 900.0) -> dict:
+    """Same book, same prop, same new price (line + both odds): which feed showed it to us first? rows =
+    (t, src, book, event_id, odd_id, line, o, u). {book: {n, owls_first, sgo_first, median (Owls earlier by), only_owls, only_sgo}}. Pure."""
+    by: dict = collections.defaultdict(list)
+    for t, src, book, eid, odd, ln, o, u in rows:
+        by[(book, eid, odd, ln, o, u)].append((t, src))
+    res: dict = {}
+    for (book, *_), v in by.items():
+        r = res.setdefault(book, {"lead": [], "only_owls": 0, "only_sgo": 0})
+        ow, sg = sorted(t for t, x in v if x == "owls"), sorted(t for t, x in v if x == "sgo")
+        for t in ow:
+            m = [x for x in sg if abs(x - t) <= window]
+            if m:
+                b = min(m, key=lambda x: abs(x - t))
+                sg.remove(b)
+                r["lead"].append(b - t)
+            else:
+                r["only_owls"] += 1
+        r["only_sgo"] += len(sg)
+    return {b: {"n": len(r["lead"]), "owls_first": sum(x > 1 for x in r["lead"]), "sgo_first": sum(x < -1 for x in r["lead"]),
+                "median": sorted(r["lead"])[len(r["lead"]) // 2] if r["lead"] else None, "only_owls": r["only_owls"], "only_sgo": r["only_sgo"]}
+            for b, r in res.items()}
+
+
 def api(path: str | None = None, days: float = 60) -> dict:
     path = path or DB
     if not os.path.exists(path):
         return {"rules": [], "recent": [], "total": 0}
     c = conn(path)
     rows = [dict(r) for r in c.execute("SELECT * FROM moves WHERE ts > ? ORDER BY ts", (time.time() - days * 86400,))]
+    chg = [tuple(r) for r in c.execute("SELECT t,src,book,event_id,odd_id,line,o,u FROM feed_changes WHERE t > ?", (time.time() - min(days, 7) * 86400,))]
     c.close()
     rec = []
     for rule in RULES[:2]:
@@ -240,7 +302,7 @@ def api(path: str | None = None, days: float = 60) -> dict:
         st = json.load(open(os.path.join(os.path.dirname(path) or ".", "move_lab_status.json")))
     except (OSError, ValueError):
         st = None
-    return {"rules": summarize(rows), "recent": sorted(rec, key=lambda x: -x["ts"])[:150], "total": len(rows), "status": st, "now": time.time()}
+    return {"rules": summarize(rows), "recent": sorted(rec, key=lambda x: -x["ts"])[:150], "total": len(rows), "race": race(chg), "status": st, "now": time.time()}
 
 
 # ------------------------------------------------------------------ live
@@ -256,6 +318,8 @@ class Lab:
         self.mids: dict = collections.defaultdict(lambda: collections.deque(maxlen=400))
         self.last: dict = {}                          # ref -> (ts, mid) last good pre-game sample
         self.logged: dict = {}
+        self.feed: dict = {}                          # (src, book, eid, odd) -> (line, o, u)
+        self.feed_t: dict = {}                        # (src, book, eid, odd) -> last time seen at all
         self.due: list = []                           # [t, sec, row id, market, side, book]
         self.marks: dict = {}
         self.lock = threading.Lock()
@@ -294,10 +358,20 @@ class Lab:
         odds = e.get("odds") or {}
         st = sgo_sharp._ts(e["status"]["startsAt"])
         for odd_id, entry in odds.items():
-            for m in self.by_odd.get((e["eventID"], odd_id), ()):
-                opp = odds.get(entry.get("opposingOddID") or "")
-                if not opp:
-                    continue
+            ms = self.by_odd.get((e["eventID"], odd_id), ())
+            opp = odds.get(entry.get("opposingOddID") or "")
+            if not ms or not opp:
+                continue
+            if odd_id.endswith("-ou-over") and entry.get("playerID"):
+                for b in OWLS_PROPS:
+                    x, y = (entry.get("byBookmaker") or {}).get(b), (opp.get("byBookmaker") or {}).get(b)
+                    try:
+                        if x and y and x["available"] and y["available"]:
+                            self.note("sgo", b, e["eventID"], odd_id, (float(x["overUnder"]), float(x["odds"]), float(y["odds"])),
+                                      sgo_sharp._ts(x.get("lastUpdatedAt")), st, now)
+                    except (KeyError, TypeError, ValueError):
+                        pass
+            for m in ms:
                 m["start"] = st
                 for b in BOOKS:
                     r = book_p(entry, opp, b, odd_id, m["line"], m["model"])
@@ -307,6 +381,55 @@ class Lab:
                     mv = s.add(*r, now)
                     if mv:
                         self.move(m, b, r, mv, now)
+
+    def note(self, src, book, eid, odd_id, val, stamp, start, now):
+        """One feed's price for one prop; a CHANGE (not a first sight or a return after a gap) is stored for race()."""
+        k = (src, book, eid, odd_id)
+        old, t = self.feed.get(k), self.feed_t.get(k, 0)
+        self.feed[k], self.feed_t[k] = val, now
+        if old is None or old == val or now - t > 300:
+            return
+        with self.dblock:
+            self.db.execute("INSERT OR IGNORE INTO feed_changes VALUES (?,?,?,?,?,?,?,?,?,?)", (now, src, book, eid, odd_id, *val, stamp, start))
+            self.db.commit()
+        self.n[f"change_{src}_{book}"] += 1
+
+    def poll_owls(self, league):
+        from . import owls_client
+        from .owls_books import PROPS, PROP_STATS
+        if league not in PROPS or league not in PROP_STATS:
+            return
+        while True:
+            t0, wait = time.time(), 60.0
+            try:
+                evs = list(self.events.get(league, {}).values())
+                if evs:
+                    busy = sum(bool(v) for v in self.events.values())
+                    wait = max(OWLS_GAP_S, 60 * busy / max(1.0, 0.4 * owls_client.allowed_per_minute()))
+                    b = owls_client.get(f"/api/v1/{PROPS[league]}/props", cache_s=max(2.0, wait - 2), low=True, books=",".join(OWLS_PROPS))
+                    now = time.time()
+                    for e, odd_id, book, ln, o, u, stamp in owls_props(b, league, evs):
+                        ms = self.by_odd.get((e["eventID"], odd_id))
+                        if not ms or now - stamp > 300:
+                            continue
+                        st = sgo_sharp._ts(e["status"]["startsAt"])
+                        if st <= now:
+                            continue
+                        self.note("owls", book, e["eventID"], odd_id, (ln, o, u), stamp, st, now)
+                        iso = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(stamp)) + f".{int(stamp % 1 * 1000):03d}Z"
+                        mk = lambda x: {"byBookmaker": {book: {"odds": x, "available": True, "lastUpdatedAt": iso, "overUnder": ln}}}  # noqa: E731,B023
+                        for m in ms:
+                            r = book_p(mk(o), mk(u), book, odd_id, m["line"], m["model"])
+                            if r:
+                                mv = self.state.setdefault((m["ref"], book + "_owls"), BookState()).add(*r, now)
+                                if mv:
+                                    self.move(m, book + "_owls", r, mv, now)
+                    self.n["owls_polls"] += 1
+                self.err.pop("owls " + league, None)
+            except Exception as ex:  # noqa: BLE001
+                self.err["owls " + league] = str(ex)[:160]
+                wait = 30.0
+            time.sleep(max(0.5, wait - (time.time() - t0)))
 
     def move(self, m, b, r, mv, now):
         self.n["moves"] += 1
@@ -322,7 +445,7 @@ class Lab:
             return
         self.logged[(m["ref"], b, s)] = now
         ser = list(self.mids[m["ref"]])
-        oth = {o: [round(x.v, 4), round(now - x.upd)] for o in BOOKS if o != b and (x := self.state.get((m["ref"], o))) and x.v is not None}
+        oth = {o: [round(x.v, 4), round(now - x.upd)] for o in BOOKS + tuple(x + "_owls" for x in OWLS_PROPS) if o != b and (x := self.state.get((m["ref"], o))) and x.v is not None}
         with self.dblock:
             cur = self.db.execute(
                 "INSERT INTO moves (ts,venue,ref,event_id,league,game,label,odd_id,line,start,book,kind,d,v0,v1,moved_line,book_age,since_prev,side,"
@@ -453,7 +576,7 @@ class Lab:
             time.sleep(1200)
 
     def run(self):
-        for f, *a in [(self.poll, lg) for lg in LEAGUES] + [(self.map_loop,), (self.sample_loop,), (self.mark_loop,), (self.close_loop,), (self.settle_loop,)]:
+        for f, *a in [(self.poll, lg) for lg in LEAGUES] + [(self.poll_owls, lg) for lg in LEAGUES] + [(self.map_loop,), (self.sample_loop,), (self.mark_loop,), (self.close_loop,), (self.settle_loop,)]:
             threading.Thread(target=f, args=a, daemon=True, name=f"{f.__name__}{''.join(a)}").start()
         while True:
             time.sleep(30)
@@ -467,6 +590,8 @@ class Lab:
 def report():
     a = api()
     print(a["total"], "moves recorded")
+    for b, r in (a.get("race") or {}).items():
+        print(f"race {b}: {r}")
     pct = lambda t: "-" if not t else f"{100*t[0]:+.1f}%" + (f" ({100*t[1]:+.1f}..{100*t[2]:+.1f})" if t[1] is not None else "")  # noqa: E731
     c = lambda x: "  -  " if x is None else f"{100*x:+.2f}c"  # noqa: E731
     for r in a["rules"]:

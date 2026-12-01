@@ -73,3 +73,23 @@ def test_mid_at_and_cluster():
 def test_no_order_code():
     src = open(ml.__file__).read()
     assert "executor" not in src and "_place_" not in src
+
+
+def test_race():
+    k = ("fanduel", "E", "o")
+    rows = [(100, "owls", *k, 2.5, -110, -110), (140, "sgo", *k, 2.5, -110, -110), (500, "sgo", *k, 2.5, -120, 100), (503, "owls", *k, 2.5, -120, 100),
+            (900, "owls", *k, 3.5, -110, -110), (5000, "sgo", *k, 2.5, -110, -110)]
+    r = ml.race(rows)["fanduel"]
+    assert (r["n"], r["owls_first"], r["sgo_first"], r["only_owls"], r["only_sgo"]) == (2, 1, 1, 1, 1)
+
+
+def test_owls_props_exact_player_only():
+    ev = {"eventID": "E", "leagueID": "NBA", "status": {"startsAt": "2026-12-02T00:10:00Z"}, "players": {"A_B_1_NBA": {"name": "A B"}},
+          "teams": {"home": {"names": {"long": "Philadelphia 76ers"}}, "away": {"names": {"long": "Memphis Grizzlies"}}}}
+    pr = lambda n, **k: {"playerName": n, "category": "points", "line": 24.5, "overPrice": -114, "underPrice": -106, "lastUpdate": "2026-12-01T07:53:51.049Z", **k}  # noqa: E731
+    g = {"homeTeam": "Philadelphia 76ers", "awayTeam": "Memphis Grizzlies", "commenceTime": "2026-12-02T00:10:00Z", "isLive": False,
+         "books": [{"key": "fanduel", "props": [pr("A B"), pr("Someone Else"), pr("A B", line=30.5, overPrice=300, underPrice=-400), pr("A B", underPrice=None)]},
+                   {"key": "novig", "props": [pr("A B")]}]}
+    out = ml.owls_props({"data": [g]}, "NBA", [ev])
+    assert [(x[1], x[2], x[3], x[4]) for x in out] == [("points-A_B_1_NBA-game-ou-over", "fanduel", 24.5, -114.0)]
+    assert ml.owls_props({"data": [{**g, "isLive": True}]}, "NBA", [ev]) == []
