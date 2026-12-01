@@ -6122,3 +6122,10 @@ negative). Not tested: entering in seconds (Kalshi candles are 1 min), Polymarke
 **Did book and Kalshi AGREE before the move? — 2026-11-30** (`tools/kalshi_fast_signal.py`). FanDuel move, Kalshi still, by the book-minus-Kalshi gap before:
 agreed (<= 1.5 pts) 3 pts +1.45 / +1.29c (CLV -1.7 / -2.0%), 5 pts +2.22 / +1.61c (-0.2 / -1.4%); book behind (only catching up) 3 pts ~+0.7c (-3.4%);
 already ahead 2+ and moves 3 more: +2.23 / +2.68c (-0.3 / +2.1%, n 65 / 90, z 1.1 - hypothesis). Agreement ~doubles the signal vs. catch-up moves; still <= fee.
+
+**Book-move paper test, live — 2026-11-30** (`bot/move_lab.py`, page `/moves`, data/move_lab.db, kept up by keep_ev_running.sh; NO order code). Pre-game
+NBA/NFL/NHL/NCAAB/NCAAF: FanDuel / DraftKings / Pinnacle / BetOnline / Caesars polled from SportsGameOdds every 4 s (10 s when > 6 h out), Kalshi +
+Polymarket US books live. Every 1.5+ pt move is stored raw (exchange mid before/at the move, ask + size, marks +1 s..+30 min, last mid before the start, Kalshi
+result); RULES A (agreed, FanDuel 3+) and B (FanDuel 2+ ahead, 3+ more) were fixed before any data; judge on own CLV after fee, games as clusters, 300+
+closed bets. Feed ages measured overnight for next-day games: Pinnacle ~6 s, DraftKings ~20 s (refresh ~25-30 s), FanDuel ~55 s (refresh ~80 s) - not yet
+measured close to game time (`book_age` is stored per move). Mapping check: ~4,000 book/exchange pairs, median gap ~1 pt, 0 mirrored.

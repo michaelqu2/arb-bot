@@ -150,6 +150,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(e)}, status=500)
         elif url.path in ("/sim", "/sim.html"):
             self._send_file("sim.html", "text/html")
+        elif url.path in ("/moves", "/moves.html"):
+            self._send_file("moves.html", "text/html")
+        elif url.path == "/api/moves":
+            try:
+                from . import move_lab
+                self._send_json(move_lab.api())
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path in ("/predicts", "/predicts.html"):
             self._send_file("predicts.html", "text/html")
         elif url.path == "/api/sim/placement":
