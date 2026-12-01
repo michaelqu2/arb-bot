@@ -97,3 +97,19 @@ def test_a_period_whose_total_doesnt_fit_is_skipped():
 
 def test_player_id_matches_kalshi_name_rules():
     assert op.player_id("Deebo Samuel Sr.", "NFL") == op.player_id("Deebo Samuel", "NFL") == "DEEBO_SAMUEL_1_NFL"
+
+
+def test_pre_game_prices_never_land_on_a_game_in_progress():
+    from bot import owls_pinnacle as op
+    data = {**_game(10),
+            **_prop(11, 10, "Baker Mayfield Total Passing Yards")}
+    ev = _board_event()[0] if isinstance(_board_event(), list) else _board_event()
+    assert op.add_props("NFL", [ev], data) == 1
+    for flag in ("live", "started"):
+        ev = _board_event()[0] if isinstance(_board_event(), list) else _board_event()
+        ev["status"][flag] = True
+        assert op.add_props("NFL", [ev], data) == 0
+        assert op.add_games("NFL", [ev], data) == 0
+    rec = next(iter(data["10"]["topics"].values()))
+    both = {"10": {"id": 10, "topics": {"reg/lg/1/pre": {**rec, "version": 9}, "reg/lg/1/live/ld": {**rec, "version": 2, "isLive": True}}}}
+    assert op.flatten(both, True)[0]["version"] == 2 and op.flatten(both, False)[0]["version"] == 9

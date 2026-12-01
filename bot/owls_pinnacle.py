@@ -63,11 +63,18 @@ def player_id(name: str, league: str) -> str:
     return "_".join(player_key(name).upper().split()) + f"_1_{league}"
 
 
-def flatten(data: dict) -> list[dict]:
-    """{id: {topics: {...}}} -> one matchup per id (newest version across its topics). Pure."""
+def in_play(ev: dict) -> bool:
+    s = ev.get("status") or {}
+    return bool(s.get("live") or s.get("started"))
+
+
+def flatten(data: dict, live: bool | None = None) -> list[dict]:
+    """{id: {topics: {...}}} -> one matchup per id (newest version across its topics). live=True: only
+    in-play topics (.../live/..., isLive), False: only pre-game ones. Pure."""
     out = []
     for v in (data or {}).values():
-        tops = [t for t in (v.get("topics") or {}).values() if isinstance(t, dict)]
+        tops = [t for k, t in (v.get("topics") or {}).items() if isinstance(t, dict)
+                and (live is None or bool(t.get("isLive") and "/live" in k) == live)]
         if tops:
             out.append(max(tops, key=lambda t: t.get("version") or 0))
     return out
@@ -118,7 +125,9 @@ def add_props(league: str, events: list[dict], data: dict, upd_iso: str | None =
         if sp.get("category") != "Player Props" or " Total " not in desc:
             continue
         ev = games.get(m.get("parentId"))
-        if not ev:
+        if not ev or in_play(ev):
+            # Pinnacle keeps listing its PRE-GAME props after the start (2026-11-30: Kent Johnson Under
+            # 0.5 assists "57%" in the 1st period while Kalshi had 9c). Never on a game in progress.
             continue
         player, stat_words = desc.split(" Total ", 1)
         if "(" in stat_words or not player.strip():
@@ -210,12 +219,12 @@ def add_games(league: str, events: list[dict], data: dict, upd_iso: str | None =
     where the board has no Pinnacle price, plus halves / quarters / periods and team totals.
     In place; returns lines added."""
     pmap = PERIODS.get(league) or {}
-    ms = flatten(data)
-    games = link_games(ms, events)
+    pre, lv = flatten(data, False), flatten(data, True)
+    games = link_games(flatten(data), events)
     n = 0
-    for m in ms:
+    for m, m_live in [(x, False) for x in pre] + [(x, True) for x in lv]:
         ev = games.get(m.get("id"))
-        if not ev:
+        if not ev or in_play(ev) != m_live:      # a pre-game price never on a game in progress
             continue
         if league in ("NCAAF", "NCAAB"):
             # The board names college teams with mascots ("Texas Longhorns"); Pinnacle uses the

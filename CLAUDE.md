@@ -6058,3 +6058,10 @@ pick'em page and in the simulation's entries; moved lines only shown as a tag. O
 e.g. -108/-4900) never enter the market average (`bad_two_way`, `mkt_dropped`). `bot/pickem_lab.py` (table pk_lab) records EVERY
 Underdog/Sleeper/Pick6 full-game line with its real payout and each book's number+chance, first seen and last 30 min, then the
 stat; `tools/pickem_lab_report.py` replays every method. Saved idea (sharp moved, who follows): docs/ideas.md. 2095 tests.
+
+**Pre-game Pinnacle prices on live games — fixed 2026-11-30 17:25.** Pinnacle's v2 feed keeps its pre-game props / period lines
+listed after the start and `owls_pinnacle` put them on games in progress (fresh feed time), faking +20%..+498% live edges at
+Kalshi/Polymarket. Now `add_props` skips games in play and `add_games` uses only in-play topics for them. 249 open live sim bets on
+such lines (runs 2+3) set to 'unresolvable' $0 with a note. Full-game live lines remain Owls' board copy of Pinnacle: in the probe it
+had 1-2 distinct prices in 4 min and 8 of 9 Kalshi moves >= 4c were never followed within 3 min (FanDuel ~16 s): live +EV on Owls'
+board is mostly our sharp price being late, not an edge. Pregame is unaffected.
