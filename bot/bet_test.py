@@ -219,8 +219,9 @@ class Test:
                     new += 1
                     if r["ref"]:
                         m: dict = {}
+                        t0 = time.time()                       # from the moment it's saved: a scan takes seconds
                         with self.lock:
-                            self.due += [(now + s, s, cur.lastrowid, r["book"], r["ref"], r["ref_side"], m)
+                            self.due += [(t0 + s, s, cur.lastrowid, r["book"], r["ref"], r["ref_side"], m)
                                          for s in (LIVE_MARKS if phase == "live" else PRE_MARKS)]
             c.commit()
         self.last[phase] = {"ts": now, "rows": len(rows), "new": new}

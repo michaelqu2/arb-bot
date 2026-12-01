@@ -67,7 +67,9 @@ def test_step_reset_and_settle(monkeypatch):
     monkeypatch.setattr(bt, "own_top", lambda *a: (.495, .50, 5.0, .01))
     t = bt.Test()
     monkeypatch.setattr(bt, "T", t)
-    assert t.step([brow()], NOW, "pregame") == 1 and t.step([brow()], NOW + 60, "pregame") == 0         # once
+    assert t.step([brow()], NOW, "pregame") == 1
+    assert t.due[0][0] > NOW + 1e6                               # timers run from the save, not from the scan's start
+    assert t.step([brow()], NOW + 60, "pregame") == 0         # once
     assert t.step([brow(sharp_books={"pinnacle": .56})], NOW + 60, "pregame") == 1                        # its class changed (one sharp book)
     assert t.step([brow(book="fanduel", liq=None, ev=.04, eff_decimal=1.9, fair_p=.56), brow(book="draftkings", liq=None, ev=.06, eff_decimal=1.93)], NOW, "pregame") == 1
     run = bt.current_run()
