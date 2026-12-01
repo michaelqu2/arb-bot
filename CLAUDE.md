@@ -6111,3 +6111,10 @@ NBA +5.2% (1,098, z 1.5), NFL +22% (58, z 1.3) - hypothesis, many variants tried
 bets: NBA props TAKE 1%: Kalshi moved our way 21% / against 64%, avg -1.16c, own CLV after fee -5.8%, result -8.5%; POST 1: -1.4% / -4.3%.
 Own CLV predicts results: moved 2c+ our way +7.6% CLV -> +6.8%; against -7.7% -> -10.5%. Judge Kalshi/Polymarket bets by the exchange's own
 closing mid, not by a sportsbook's close (which showed 62-85% "beat close" on losing bets).
+
+**When does Kalshi move our way? — 2026-11-30** (`tools/kalshi_move_signals.py` 803k 5-min readings / 15,005 past prop markets / 439 games, split in
+time halves; `tools/kalshi_fast_signal.py` entry at the next full minute). What comes before a Kalshi move: a sportsbook MOVING (+0.20 c per point in
+10 min, z 16.8; Pinnacle +0.15, z 11.4) - not the gap (slightly the wrong way, z -3.4) and not Kalshi's own momentum (z -4.3, small pull back).
+FanDuel moves 3 pts and Kalshi hasn't: +1.13c / +1.12c in the two halves; 5 pts +1.77 / +1.20; 8 pts +2.14 / +1.51. Costs ~2.3c (1.7c taker fee
++ half spread) -> own CLV -2.5% / -1.1..-2.2% / -0.6..-1.3%: real signal, smaller than the fee. Posting gets filled on the wrong ones (n small,
+negative). Not tested: entering in seconds (Kalshi candles are 1 min), Polymarket, game lines. Use candidates: pick'em apps (no fee per move).
