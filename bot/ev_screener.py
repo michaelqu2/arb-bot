@@ -1286,6 +1286,8 @@ class Screener:
             from . import board_health, pick_test
             pick_test.T.step(out["pickem"], now)
             board_health.update(all_events, now)
+            from . import entry
+            entry.tick(now)
         except Exception:  # noqa: BLE001
             log.exception("pick test failed")
         for x in out["pickem"]:

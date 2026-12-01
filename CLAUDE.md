@@ -6168,3 +6168,10 @@ pick'em fairs drop a book 15+ min older than the newest while 3+ remain. `bot/bo
 `nav.js` = one grouped navigation (Find bets / Test / Track) on every page; /sim/archive = past runs as columns (`bot/sim_archive.py`), /sim/run?run=N = one old run in full.
 Audit that day: 1,600 Underdog / 1,377 Sleeper / 499 Pick6 lines matched, 0 errors; unmatched Underdog lines = stats with no book price (NHL 398, TDs, first scorer), FIFA and tennis (not covered).
 Graded lab picks (1,889): fair chances honest (56% said -> 64% won, 51-52% -> 53%).
+
+**Pick'em entry builder, pregame and live - 2026-12-01.** `bot/entry.py` + `bot/dashboard_static/entry.js` (Pick'em page): a tray fixed at the bottom (add from any row, re-priced every 6 s, the
+app's line / payout change shown with one-tap Update, amount / payout editable, Fill with the best picks, Copy, Open app, "I placed it"); tabs Picks / Live / Check a line / Placed.
+Check a line = search a player, set the number and the pick's payout, books' chance at exactly that number (pregame estimates from nearby numbers are marked; LIVE IS NEVER ESTIMATED and live
+prices over 60 s old are ignored). Live props are read only while the page is used: Owls /props every 7 s + SportsGameOdds full live games every 12 s; Underdog's in-game board has no
+public feed (login 403), so its live lines are typed in. Placed entries (table `entries`, data/bet_test.db) are graded from box scores with the chance at the start. Built at 2am with no
+live games: the live parsers are tested on real data with the live flag set, not yet on a real live game. 78 of 78 Underdog 2-pick = 3.5x; other payouts say "isn't confirmed".

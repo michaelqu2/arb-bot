@@ -172,6 +172,26 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 log.exception("archive")
                 self._send_json({"error": str(e)[:200]}, 500)
+        elif url.path == "/entry.js":
+            self._send_file("entry.js", "application/javascript")
+        elif url.path.startswith("/api/entry/"):
+            try:
+                from . import entry
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                what = url.path.rsplit("/", 1)[-1]
+                if what == "lookup":
+                    self._send_json({"props": entry.lookup(q.get("q", ""), q.get("live") == "1")})
+                elif what == "live":
+                    self._send_json(entry.live_board())
+                elif what == "auto":
+                    self._send_json(entry.auto(q.get("app", "underdog"), max(2, min(6, int(q.get("n", 2))))))
+                elif what == "placed":
+                    self._send_json(entry.placed())
+                else:
+                    self._send_json({"error": "unknown"}, 404)
+            except Exception as e:  # noqa: BLE001
+                log.exception("entry api")
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/pickem/ready":
             try:
                 from . import pick_test
@@ -369,6 +389,22 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("unknown action")
                 self._send_json({"ok": True, **r})
+            except (KeyError, ValueError, TypeError) as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
+        if self.path.startswith("/api/entry/"):
+            from . import entry
+            try:
+                b, what = self._body(), self.path.rsplit("/", 1)[-1]
+                if what == "price":
+                    self._send_json({"legs": entry.price_legs(b.get("legs") or [])})
+                elif what == "placed":
+                    self._send_json({"ok": True, **entry.save(b)})
+                elif what == "delete":
+                    entry.delete(int(b["id"]))
+                    self._send_json({"ok": True})
+                else:
+                    self._send_json({"error": "unknown"}, 404)
             except (KeyError, ValueError, TypeError) as e:
                 self._send_json({"error": str(e)}, status=400)
             return

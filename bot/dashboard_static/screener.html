@@ -427,6 +427,27 @@
 .pkl.diff{border-color:#c77;color:#c55}
 .rdy{border:1px solid var(--border-2);border-radius:12px;padding:16px 18px;margin:0 0 18px;background:var(--panel)}
 .rdy h3{margin:0 0 4px;font-size:18px}.rdy p{margin:4px 0;max-width:900px;font-size:13px}.rdy ul{margin:6px 0;padding-left:18px;font-size:13px}.rdy li{margin:4px 0}
+.pl{border-top:1px solid var(--border);padding:10px 0}
+.x{border:0;background:none;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:4px 8px}.x:hover{color:var(--text)}
+.tag.live{color:var(--red);border-color:var(--red)}
+.field.big{width:min(520px,100%);font-size:16px;padding:11px 14px;margin:8px 0}
+.ck-row{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--border);background:none;padding:10px 4px;cursor:pointer;font-size:14px}.ck-row:hover{background:var(--row-hover)}.ck-row .dim{display:block;font-size:12px}
+.ck{border:1px solid var(--border-2);border-radius:12px;padding:14px;margin-top:12px;background:var(--bg)}
+.ck-top{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}.ck-top>div{flex:1;min-width:180px;font-size:15px}
+.ck-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0}.ck-line input{width:88px;font-size:18px;text-align:center}
+.ck-sides{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ck-side{border:1px solid var(--border);border-radius:10px;padding:12px}.ck-side.good{border-color:var(--ev)}
+.ck-side label{display:block;margin:8px 0}.ck-side input{width:74px}.ck-side .btn{width:100%}.ck-p{font:700 30px var(--sans);margin-top:6px;font-variant-numeric:tabular-nums}
+.ck-b{margin-top:10px;font-size:13px;width:100%;max-width:560px}.ck-b td,.ck-b th{padding:5px 10px 5px 0;text-align:left}.ck-b .r{text-align:right}.ck-b tr.off{opacity:.5}
+.tray{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:min(980px,100%);background:var(--panel);border:1px solid var(--border-2);border-bottom:0;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.14);z-index:40;max-height:74vh;overflow:auto}
+.tr-head{display:flex;align-items:center;gap:14px;width:100%;border:0;background:none;padding:12px 18px;cursor:pointer;font-size:14px}.tr-head>span:first-child{flex:1;text-align:left}
+.tr-big{font:700 20px var(--sans);font-variant-numeric:tabular-nums}
+.tr-body{padding:0 18px 16px}.tr-leg{display:flex;gap:12px;align-items:center;border-top:1px solid var(--border);padding:9px 0;font-size:14px}.tr-leg>div{flex:1;min-width:0}.tr-leg.bad{background:color-mix(in srgb,var(--red) 8%,transparent)}
+.tr-leg input{width:66px}.tr-leg .dim{font-size:12px}
+.tr-sum{display:flex;gap:18px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding:10px 0;font-size:14px}.tr-sum input{width:74px}
+.tr-warn{margin:4px 0 10px;padding-left:18px;font-size:13px;color:var(--gold)}
+.tr-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tr-act .sp{flex:1}
+.tr-up{color:var(--gold);font-size:13px;margin-top:3px}.pkside{display:inline-block}.ck-top .x{order:1}.ck-top .seg{order:2}
+@media (max-width:640px){.tr-leg{flex-wrap:wrap}.tr-leg>div{flex:1 0 100%}.ck-top .seg{width:100%;overflow-x:auto;flex-wrap:nowrap}.ck-sides{gap:8px}.ck-side{padding:10px}.ck-p{font-size:25px}.ck{padding:10px}.rdy{padding:12px}.tr-act .btn{flex:1}.ck-b{font-size:12px}}
 .rent{border-top:1px solid var(--border);padding:10px 0}.rev{color:var(--ev);font-family:var(--mono);font-weight:600}.rdy summary{cursor:pointer;font-size:13px;margin-top:8px}
 </style>
 </head>
@@ -434,7 +455,7 @@
 
 <header class="topnav">
   <a class="brand" href="/">Bet<i>/</i>Tracker</a>
-  <nav class="pages" id="nav" aria-label="Pages"></nav><script src="/nav.js"></script>
+  <nav class="pages" id="nav" aria-label="Pages"></nav><script src="/nav.js"></script><script src="/entry.js"></script>
   <span class="sp"></span>
   <span class="status" id="status"><i></i><span>loading</span></span>
   <button class="btn icon" id="themeBtn" title="Light / dark (shared with the Bet Tracker)">◐</button>
@@ -582,7 +603,7 @@
   </div>
   <details class="botbox" data-only="ev" id="botBox" hidden></details>
   <div class="pkbar" data-only="pickem">
-    <div class="seg pktabs" id="pkTabs"><button data-v="picks">Picks <span class="cnt" id="pkTabN"></span></button><button data-v="build">Build an entry <span class="cnt" id="pkTabSlip"></span></button></div>
+    <div class="seg pktabs" id="pkTabs"><button data-v="picks">Picks <span class="cnt" id="pkTabN"></span></button><button data-v="live">Live</button><button data-v="check">Check a line</button><button data-v="placed">Placed</button></div>
     <div class="seg" id="pkSortSeg"><button data-v="edge">Best edge first</button><button data-v="start">Starting soonest</button></div>
     <label class="chk"><input type="checkbox" id="fPkGroup"> Group by game</label>
   </div>
@@ -594,7 +615,10 @@
     <b>Lines</b> shows the sharp books' number next to every app's number; red = a different number. Click a row for every book's price on both sides.</div></details>
   <div class="pklive" data-only="pickem" id="pkLiveNote"></div>
   <section class="rdy" id="rdy" data-only="pickem"></section>
-  <div class="slip" id="slip" data-only="pickem"></div>
+  <div class="tray" id="tray" data-only="pickem"></div>
+  <section class="rdy" id="pkCheck" data-only="pickem" hidden></section>
+  <section class="rdy" id="pkLiveTab" data-only="pickem" hidden></section>
+  <section class="rdy" id="pkPlaced" data-only="pickem" hidden></section>
   <div class="tbl pktbl" data-only="pickem" id="pkTbl"><table>
     <thead><tr>
       <th data-psort="edge" class="sorted">Edge ↓</th><th data-psort="pick">Pick</th><th data-psort="app">App · payout</th>
@@ -907,75 +931,6 @@ function pkRows() {
                be: x => x.need, sharp: x => x.fsrc === 'best' ? x.fnm : x.fn, age: x => -(x.first_seen_ts || 0)}[S.psort] || (x => x.edge);
   return rows.sort((a, b) => { const u = key(a), v = key(b); return (u < v ? -1 : u > v ? 1 : 0) * S.pdir || b.edge - a.edge; });
 }
-function slipPicks() {
-  const all = new Map(pkAll().map(x => [x.pkey, x]));
-  return S.slip.map(k => all.get(k)).filter(Boolean);
-}
-// Full-hit payouts by entry size (before Underdog's per-pick multipliers).
-// Underdog 2-pick 3.5x is confirmed from Michael's own entries; the rest are
-// the apps' standard tables (the slip's "Pays" box can override).
-const PAYOUTS = {underdog: {2: 3.5, 3: 6.5, 4: 10, 5: 20, 6: 37.5}, prizepicks: {2: 3, 3: 5, 4: 10, 5: 20, 6: 37.5},
-                 sleeper: {2: 3.17, 3: 5.64, 4: 10.04, 5: 17.87, 6: 31.81}, pick6: {2: 3, 3: 6, 4: 10, 5: 20, 6: 40}};
-const payFor = (app, n) => (PAYOUTS[app] || PAYOUTS.prizepicks)[n] || 0;
-// The best ready-made entries for one app and size from the current board
-// (same filters as the list): highest chance x multiplier first, one pick per
-// game, each pick in one suggestion only.
-function suggestEntries(app, n, k = 6) {
-  const picks = pkRows().filter(x => x.book === app && x.edge > 0 && !x.warn).sort((a, b) => b.p * b.mult - a.p * a.mult);
-  const used = new Set(), out = [];
-  while (out.length < k) {
-    const legs = [], games = new Set();
-    for (const x of picks) {
-      if (used.has(x.pkey) || games.has(x.event_id) || used.has('k:' + x.key)) continue;
-      legs.push(x); games.add(x.event_id);
-      if (legs.length === n) break;
-    }
-    if (legs.length < n) break;
-    legs.forEach(x => { used.add(x.pkey); used.add('k:' + x.key); });
-    const pay = payFor(app, n), prob = legs.reduce((a, x) => a * x.p, 1), mult = legs.reduce((a, x) => a * x.mult, 1);
-    const ev = pay * mult * prob - 1;
-    if (ev <= 0) break;
-    out.push({legs, pay, prob, mult, ev});
-  }
-  return out;
-}
-let SUGG = [];
-function renderSlip() {
-  const legs = slipPicks();
-  if (S.slip.length && legs.length !== S.slip.length) { S.slip = legs.map(x => x.pkey); save(); }
-  const apps = [...new Set(pkRows().map(x => x.book))].sort();
-  if (!apps.includes(S.bApp) && apps.length) S.bApp = apps.includes('underdog') ? 'underdog' : apps[0];
-  SUGG = apps.length ? suggestEntries(S.bApp, S.bN) : [];
-  const builder = `<h2>Build an entry · best picks from different games, filters above applied</h2>
-    <div class="builder"><span class="seg">${apps.map(a => `<button data-bapp="${esc(a)}" class="${a === S.bApp ? 'on' : ''}">${esc(nameOf(a))}</button>`).join('')}</span>
-      <span class="seg">${[2, 3, 4, 5, 6].map(n => `<button data-bn="${n}" class="${n === S.bN ? 'on' : ''}">${n} picks</button>`).join('')}</span>
-      <span class="sub">pays ${payFor(S.bApp, S.bN)}× if all hit${S.bApp === 'underdog' && S.bN === 2 ? ' (confirmed)' : ' (standard table, check the app)'}</span></div>
-    ${SUGG.length ? SUGG.map((e, i) => `<div class="sugg"><div class="legs">${e.legs.map(x => `<span>${esc(x.selection)}${x.mult !== 1 ? ` <span class="pkmult ${x.mult > 1 ? 'up' : 'dn'}">×${x.mult}</span>` : ''} · ${pct(x.p)}</span>`).join('')}</div>
-        <span class="sub">all hit ${pct(e.prob, 1)} · pays ${(e.pay * e.mult).toFixed(2)}×</span><b class="mono ${cls(e.ev)}">${sgn(e.ev)}%</b>
-        <button class="btn sm" data-useentry="${i}">Use this entry</button><button class="btn sm" data-copyentry="${i}">Copy</button></div>`).join('')
-      : `<div class="help">No ${S.bN}-pick ${esc(nameOf(S.bApp))} entry with positive EV from the picks on the board right now. Try fewer picks, a lower minimum edge, or another app.</div>`}`;
-  if (!legs.length) { $('slip').innerHTML = builder; return; }
-  const n = legs.length, apps2 = new Set(legs.map(x => x.book));
-  if (S.slipAuto && apps2.size === 1) S.slipM = payFor([...apps2][0], n) || S.slipM;
-  const m = +S.slipM || 0;
-  const prob = legs.reduce((a, x) => a * x.p, 1), multAll = legs.reduce((a, x) => a * x.mult, 1);
-  const ev = m * multAll * prob - 1, games = new Set(legs.map(x => x.event_id));
-  $('slip').innerHTML = builder + `<h2 style="margin-top:14px">Your slip · ${n} pick${n > 1 ? 's' : ''}${apps2.size > 1 ? ' · <span class="warn">picks from different apps can\'t go in one entry</span>' : ''}</h2>
-    <div class="legs">${legs.map(x => `<span>${esc(x.selection)}${x.mult !== 1 ? ` <span class="pkmult">×${x.mult}</span>` : ''} · ${pct(x.p)}<button data-unslip="${esc(x.pkey)}" title="Remove">×</button></span>`).join('')}</div>
-    <div class="row"><label>Pays × <input class="field" id="sSlipM" type="number" min="1" step="0.5" value="${m}"></label>
-      <label class="chk"><input type="checkbox" id="sSlipAuto" ${S.slipAuto ? 'checked' : ''}> by size</label>
-      <span>Chance all hit <b class="mono">${pct(prob, 2)}</b></span>
-      <span>Pays <b class="mono">${(m * multAll).toFixed(2)}×</b>${multAll !== 1 ? ` <span class="sub">(${m}× × pick multipliers ${multAll.toFixed(2)})</span>` : ''}</span>
-      <span>EV <b class="mono ${cls(ev)}">${sgn(ev)}%</b></span>
-      <button class="btn sm" id="slipCopy">Copy picks</button><button class="btn sm" id="slipClear">Clear</button>
-      ${apps2.size === 1 && [...apps2][0] === 'underdog' ? '<a class="btn sm" href="https://app.underdogfantasy.com/pick-em" target="_blank" rel="noopener">Open Underdog ↗</a>' : ''}</div>
-    ${games.size < n ? '<div class="help warn" style="margin-top:6px">Two picks from the same game move together, so the real chance isn\'t just the product.</div>' : ''}
-    <div class="help" style="margin-top:4px">EV assumes the picks are independent and that every pick hits (Flex entries pay on fewer hits, not counted here).</div>`;
-  $('sSlipM').oninput = e => { S.slipM = +e.target.value; S.slipAuto = false; save(); renderSlip(); };
-  $('sSlipAuto').onchange = e => { S.slipAuto = e.target.checked; save(); renderSlip(); };
-  $('slipCopy').onclick = () => copyText(legs.map(x => x.selection).join('\n'), 'Picks copied');
-  $('slipClear').onclick = () => { S.slip = []; save(); renderList(); };
-}
 function renderPickem() {
   const rows = pkRows(), now = Date.now() / 1000;
   sortHeads('psort', S.psort, S.pdir);
@@ -985,17 +940,19 @@ function renderPickem() {
     : '';
   $('pkLiveNote').hidden = !$('pkLiveNote').innerHTML;
   $('pkTabN').textContent = rows.length || '';
-  $('pkTabSlip').textContent = S.slip.length || '';
   for (const b of $('pkTabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.pkTab);
   for (const b of $('pkSortSeg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.psort);
-  const build = S.pkTab === 'build';
-  $('slip').hidden = !build; $('pkTbl').hidden = build; $('more').hidden = build;
-  if (build) return renderSlip();
+  if (!['picks', 'live', 'check', 'placed'].includes(S.pkTab)) S.pkTab = 'picks';
+  const other = S.pkTab !== 'picks';
+  $('pkTbl').hidden = other; $('more').hidden = other; $('rdy').hidden = other; document.querySelector('.pkhow').hidden = other; $('pkSortSeg').hidden = other; $('fPkGroup').parentElement.hidden = other;
+  if (other) $('pkLiveNote').hidden = true;
+  Entry.renderTab();
+  if (other) return;
   if (!rows.length) {
     $('pkRows').innerHTML = `<tr><td colspan="8"><div class="empty">${(D.pickem || []).length ? 'No picks match your filters. Try a lower minimum edge, fewer sharp books, or "Use the other books".' : "No pick'em lines on the board right now."}</div></td></tr>`;
     return moreBtn(0);
   }
-  const shown = rows.slice(0, LIMIT), inSlip = new Set(S.slip);
+  const shown = rows.slice(0, LIMIT);
   const row = x => {
     const open = OPEN.has(x.pkey), stale = x.updated_ts && now - x.updated_ts > S.stale;
     const mult = REAL_PAY.has(x.source)
@@ -1011,7 +968,7 @@ function renderPickem() {
       <td class="c-fair r"><div class="mono pkodds pos">${am(toAm(x.p))}${src}</div><div class="sub">${pct(x.p)} real</div></td>
       <td class="pklines">${pkLines(x)}</td>
       <td class="c-age r"><span class="mono">${ago(x.first_seen_ts)}</span>${stale ? `<div class="sub">line set ${ago(x.updated_ts)} ago</div>` : ''}</td>
-      <td class="c-act"><span class="acts">${betBtn(x, 'Open')}<button class="btn sm ${inSlip.has(x.pkey) ? 'on' : ''}" data-slip="${esc(x.pkey)}">${inSlip.has(x.pkey) ? '✓ Slip' : '+ Slip'}</button><span class="caret">›</span></span></td></tr>` + (open ? pkDetail(x) : '');
+      <td class="c-act"><span class="acts">${betBtn(x, 'Open')}<button class="btn sm ${Entry.has(Entry.rowLeg(x)) ? 'on' : ''}" data-slip="${esc(x.pkey)}">${Entry.has(Entry.rowLeg(x)) ? '✓ Added' : '+ Add'}</button><span class="caret">›</span></span></td></tr>` + (open ? pkDetail(x) : '');
   };
   if (!S.pkGroup) { $('pkRows').innerHTML = shown.map(row).join(''); return moreBtn(rows.length); }
   // one block per game, games in the order of their first (best / soonest) pick
@@ -1205,14 +1162,13 @@ function renderList() { renderBot(); if (PAGE === 'arbs') renderArbs(); else if 
 function stat([l, v, s, c]) { return `<div class="stat"><div class="l">${l}</div><div class="v ${c || ''}">${v}</div><div class="s">${s}</div></div>`; }
 function renderStats() {
   if (PAGE === 'pickem') {
-    const rows = pkRows(), pos = rows.filter(x => x.edge > 0), legs = slipPicks();
-    const ev = legs.length ? (+S.slipM || 0) * legs.reduce((a, x) => a * x.p * x.mult, 1) - 1 : null;
+    const rows = pkRows(), pos = rows.filter(x => x.edge > 0), legs = Entry.legs, ev = Entry.ev();
     const ud = D.pickem_sources || {};
     $('stats').innerHTML = [
       ['Picks shown', rows.length.toLocaleString(), `${pos.length} above break-even`],
       ['Best edge', rows.length ? sgn(Math.max(...rows.map(x => x.edge))) + '%' : '—', rows[0] ? `${esc(rows[0].book_name)} · ${esc(rows[0].player)}` : '', 'pos'],
       ['Underdog break-even', pct(beOf('underdog')), `${S.udN}-pick paying ${S.udM}×`],
-      ['Your slip', ev == null ? '—' : sgn(ev) + '%', legs.length ? `EV of ${legs.length} picks` : 'press + Slip on a row', ev == null ? '' : cls(ev)],
+      ['Your entry', ev == null ? '—' : sgn(ev) + '%', legs.length ? `EV of ${legs.length} pick${legs.length > 1 ? 's' : ''}` : 'press + Add on a row', ev == null ? '' : cls(ev)],
       ['Underdog board', D.demo ? 'demo' : ud.underdog_board ? (ud.underdog_rows || 0).toLocaleString() : 'off', ud.underdog_board ? 'lines matched to the books' : 'using the odds feed instead'],
     ].map(stat).join('');
     return;
@@ -1584,17 +1540,9 @@ document.addEventListener('click', e => {
   if (t.closest('[data-log]')) { openLog(t.closest('[data-log]').dataset.log); return; }
   if (t.closest('[data-logarb]')) { openLogArb(t.closest('[data-logarb]').dataset.logarb); return; }
   const sl = t.closest('[data-slip]');
-  if (sl) { const k = sl.dataset.slip; S.slip = S.slip.includes(k) ? S.slip.filter(x => x !== k) : [...S.slip, k]; save(); render(); return; }
+  if (sl) { const x = pkAll().find(y => y.pkey === sl.dataset.slip); if (x) Entry.add(Entry.rowLeg(x)); render(); return; }
   const pt = t.closest('#pkTabs button'); if (pt) { S.pkTab = pt.dataset.v; save(); renderList(); return; }
   const ps = t.closest('#pkSortSeg button'); if (ps) { S.psort = ps.dataset.v; S.pdir = ps.dataset.v === 'start' ? 1 : -1; save(); renderList(); return; }
-  const ba = t.closest('[data-bapp]'); if (ba) { S.bApp = ba.dataset.bapp; save(); renderSlip(); return; }
-  const bn = t.closest('[data-bn]'); if (bn) { S.bN = +bn.dataset.bn; save(); renderSlip(); return; }
-  const ue = t.closest('[data-useentry]');
-  if (ue) { const e = SUGG[+ue.dataset.useentry]; if (e) { S.slip = e.legs.map(x => x.pkey); S.slipAuto = true; save(); render(); toast('Entry added to your slip'); } return; }
-  const ce = t.closest('[data-copyentry]');
-  if (ce) { const e = SUGG[+ce.dataset.copyentry]; if (e) copyText(e.legs.map(x => x.selection).join('\n'), 'Picks copied'); return; }
-  const usl = t.closest('[data-unslip]');
-  if (usl) { S.slip = S.slip.filter(x => x !== usl.dataset.unslip); save(); render(); return; }
   const pp = t.closest('[data-pkpart]');
   if (pp) { set('pkPart', pp.dataset.pkpart); return; }
   const pth = t.closest('th[data-psort]');
@@ -1683,14 +1631,16 @@ async function loadReady() {
   if (PAGE !== 'pickem') return;
   let j; try { j = await (await fetch('/api/pickem/ready')).json(); } catch (e) { return; }
   if (j.error) return;
+  window.READY = j;
   const P = x => (100 * x).toFixed(1) + '%', sg = x => (x >= 0 ? '+' : '') + P(x), when = t => new Date(1000 * t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
   const pick = p => `<li><b>${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)}</b> <span class="dim">${esc(p.game)}, ${when(p.start)}${Math.abs(p.mult - 1) > .004 ? `, pays x${p.mult.toFixed(2)}` : ''}</span><div class="dim">Needs ${P(p.be / p.mult)}, books say ${P(p.p)} (${p.n_agree} of ${p.n_best} agree, ${p.n_fresh} fresh), edge ${sg(p.edge)}</div></li>`;
   const c = j.checks;
   $('rdy').innerHTML = `<h3>Ready to place</h3><p class="dim">${100 * c.edge}%+ edge, ${c.books}+ books at the app's exact number, ${c.fresh}+ of them updated in the last 5 minutes, books within ${100 * c.spread} points of each other, most agreeing, and still there on a second look. Paper-tested on the <a href="/sim">Simulation</a> page, under Pick'em. Check the line and payout in the app before you place it.</p>`
-    + (j.entries.length ? j.entries.map(e => `<div class="rent"><div><b>${esc(e.app_name)}, ${e.picks.length} picks</b> <span class="rev">${sg(e.ev)}</span> <span class="dim">pays ${e.payout.toFixed(2)}x, hits ${P(e.chance)} of the time</span></div><ul>${e.picks.map(pick).join('')}</ul></div>`).join('') : `<p><b>Nothing passes every check right now.</b></p>`)
+    + (j.entries.length ? j.entries.map((e, i) => `<div class="rent"><div><button class="btn sm primary" data-e="use" data-i="${i}">Use this</button> <b>${esc(e.app_name)}, ${e.picks.length} picks</b> <span class="rev">${sg(e.ev)}</span> <span class="dim">pays ${e.payout.toFixed(2)}x, hits ${P(e.chance)} of the time</span></div><ul>${e.picks.map(pick).join('')}</ul></div>`).join('') : `<p><b>Nothing passes every check right now.</b></p>`)
     + (j.singles.length ? `<p class="dim" style="margin-top:10px">Good picks waiting for a partner in another game:</p><ul>${j.singles.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span></li>`).join('')}</ul>` : '')
     + (j.near.length ? `<details><summary>Closest to passing, and why not (${j.near.length})</summary><ul>${j.near.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span> <span class="dim">${p.why.map(esc).join('; ')}</span></li>`).join('')}</ul></details>` : '');
 }
+if (PAGE === 'pickem') Entry.start();
 loadReady(); setInterval(loadReady, 10000);
 setInterval(load, PAGE === 'pickem' ? 10000 : 15000);   // server re-scans every ~60s; Underdog's board every ~10s
 setInterval(() => { if (D && VIEW !== 'mine') renderList(); }, 30000);   // countdowns
