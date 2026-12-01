@@ -6089,3 +6089,10 @@ Pinnacle closes 41% of a gap in 16 s, 73% in 64 s; Kalshi closes 0%. Fine test (
 Kalshi had already moved in 11, followed later in 0; of 15 Kalshi moves Pinnacle had moved first in 2, followed later in 10 (median 11 s).
 Our Pinnacle is itself several seconds late, so an ~11 s gap can't say who moved first in the real world - only that what we RECEIVE from
 Pinnacle is behind Kalshi. FanDuel ~30-35 s behind. 180 more min recording (data/lead_lag_20261130.jsonl, `--report`).
+
+**Simulation verdict was flattering live bets — fixed 2026-11-30.** "Edge left" used the LATEST reading that existed; for spreads/totals
+the line usually moves within a minute (only ~40-60% still have a same-line sharp price at 60 s), so the only reading left was from the
+first seconds. Moneylines (line can't move), run 1 exchanges: +4.2% at the bet, +2.4% at 30 s, +0.4% at 2 min, -2.4% at 5 min; run 5: +3.7% ->
+-2.2% (30 s) -> -5.9% (60 s). Sportsbook moneylines kept +3.5% at 2 min but results still trailed (run 1 +0.8% ROI vs ~+4.4%). Now: reading
+at exactly 60 s, range counts games, < 80% coverage = "Line moved away", 100+ graded clearly below expected = "Not paying"; a pregame
+close counts only within 15 min of the start (CLOSE_MAX_AGE_S). 2102 tests.

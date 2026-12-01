@@ -64,6 +64,7 @@ LIVE_POLL_S = float(os.getenv("SIM_LIVE_POLL_S", "3"))
 PREGAME_LEAD_S = 5 * 60              # a pregame bet must be placed >= 5 min before the start
 UNKNOWN_PAYOUT_FACTOR = 0.7          # PrizePicks/Sleeper: payouts not in the feed
 SETTLE_EVERY_S = 600
+CLOSE_MAX_AGE_S = 900
 SETTLE_GIVE_UP_S = 5 * 86400
 
 US_LEGAL = {"draftkings", "fanduel", "betmgm", "caesars", "williamhill", "espnbet", "fanatics", "betrivers", "sugarhouse",
@@ -1407,12 +1408,16 @@ def _enrich_bets(rows: list, now: float, slim: bool = False) -> None:
         r["marks"] = marks.get(r["id"], [])
         r["opp"] = json.loads(r.pop("opp_json") or "null")
         r["closed"] = (r["phase"] == "pregame" and r["close_fair_p"] is not None and r["start_ts"] is not None
-                       and now >= r["start_ts"])
+                       and now >= r["start_ts"]
+                       # a real closing price only: the last sharp reading within 15 min of the start (2026-11-30:
+                       # the Mac slept through starts and hours-old readings counted as "the close")
+                       and r["start_ts"] - (r.get("close_ts") or 0) <= CLOSE_MAX_AGE_S)
         r["clv_ev"] = r["close_fair_p"] * r["eff_decimal"] - 1 if r["closed"] else None
         r["clv_pts"] = r["close_fair_p"] - r["fair_p"] if r["closed"] else None
         r["beat"] = (r["close_fair_p"] > 1 / r["eff_decimal"]) if r["closed"] else None
         mk = {m["offset_s"]: m for m in r["marks"]}
         # markout = same-line fair chance N seconds later - at the bet
+        r["m60"] = 60 in mk           # a 60 s reading was taken (its fair price is missing when the line moved away)
         r["markouts"] = {o: (mk[o]["fair_p"] - r["fair_p"]) for o in mk if mk[o]["fair_p"] is not None}
         r["ev_after"] = {o: mk[o]["fair_p"] * r["eff_decimal"] - 1 for o in mk if mk[o]["fair_p"] is not None}
         # your OWN book's price after the bet, in implied-chance points: positive = the book shortened

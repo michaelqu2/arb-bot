@@ -346,9 +346,9 @@
       <details class="explain" id="eachExplain" open><summary>How to read this table</summary>
         <div class="ex-grid">
           <div><b>Fair chance.</b> Take the sharp books' (Pinnacle, Circa…) odds on your bet, remove their margin, and you get the chance your bet really wins, e.g. <b>55%</b>. Your price is good if it pays as if the chance were lower, e.g. +100 pays like 50%, so 55% fair = <b>+10% edge</b>.</div>
-          <div><b>pts = percentage points of a chance.</b> 55% → 56% is <b class="pos">+1 pt</b>. <b>Sharp moved</b> = how the fair chance changed after your bet (pregame: to kickoff; live: the last reading, up to 5 min later). <b>Your book moved</b> = how your own book's price changed: <b class="pos">+</b> means the book cut your price (you got the better number, the book was slow), <b class="neg">−</b> means it now pays more than you got.</div>
+          <div><b>pts = percentage points of a chance.</b> 55% → 56% is <b class="pos">+1 pt</b>. <b>Sharp moved</b> = how the fair chance changed after your bet (pregame: to kickoff; live: 60 seconds later). <b>Your book moved</b> = how your own book's price changed: <b class="pos">+</b> means the book cut your price (you got the better number, the book was slow), <b class="neg">−</b> means it now pays more than you got.</div>
           <div><b>Why sharp moved can be negative while the bet is still good.</b> The edge is how far your price beat the fair chance, not which way the line went. Bet at +10% edge; the fair chance then slips 1 pt (−1 pt ≈ −2% of edge); you still have about <b>+8%</b> left. That is <b>Edge left</b>: your price against the LATER sharp price. Expected profit uses the edge at the bet, so it stays positive.</div>
-          <div><b>Verdict = Edge left</b>, averaged with a 95% range. <span class="vd ok">Working</span> whole range above 0 · <span class="vd bad">Not working</span> below 0 · <span class="vd mid">Unclear</span> could be either · <span class="vd">Too early</span> under 10 bets. Profit / W-L-P are mostly luck until there are hundreds of settled bets.</div>
+          <div><b>Verdict = Edge left</b>, averaged with a 95% range. <span class="vd ok">Working</span> whole range above 0 · <span class="vd bad">Not working</span> below 0 · <span class="vd mid">Unclear</span> could be either · <span class="vd">Too early</span> under 10 bets or 8 games · <span class="vd mid">Line moved away</span> under 80% of live bets still had the same line 60 s later, so the ones left look better than they are · <span class="vd bad">Not paying</span> 100+ graded bets made clearly less than expected. Profit / W-L-P are mostly luck until there are hundreds of settled bets.</div>
         </div></details>
       <div class="lb-tools"><label class="chk"><input type="checkbox" id="eachEmpty"> Show books with no bets</label><span class="dim" id="eachCount"></span></div>
       <div class="tbl"><table class="lb"><thead id="eachHead"></thead><tbody id="eachTop"></tbody><tbody id="eachBody"></tbody></table></div>
@@ -719,8 +719,9 @@ function spark(rows) {
     <div class="dim" style="font-size:12px">Solid = profit, dashed = expected (stake × EV), over ${done.length} settled bets. ${money(p)} actual vs ${money(e)} expected.</div>`;
 }
 // per-bet "line move": pregame = kickoff fair - fair at bet; live = 30 s markout (both in fair-chance points)
-// live: the LATEST reading (up to 5 min after the bet)
-const lastOf = o => { if (!o) return null; const k = Object.keys(o).map(Number).sort((a, b) => b - a)[0]; return k == null ? null : o[k]; };
+// live: the reading 60 s after the bet, never an earlier one. (Until 2026-11-30 it was the LATEST reading that
+// existed: when the line moved away only the first seconds were left, which flattered every live edge.)
+const lastOf = o => (o && o[60] != null) ? o[60] : null;
 const moveOf = r => r.phase === 'live' ? lastOf(r.markouts) : (r.closed && r.close_fair_p != null ? r.close_fair_p - r.fair_p : null);
 // your own book: implied chance after minus at the bet (+ = the book cut your price)
 const bookMoveOf = r => r.phase === 'live' ? lastOf(r.book_moves) : r.book_close_pts;
@@ -728,14 +729,26 @@ const bookMoveOf = r => r.phase === 'live' ? lastOf(r.book_moves) : r.book_close
 const edgeLeftOf = r => r.phase === 'live' ? lastOf(r.ev_after) : r.clv_ev;
 const meanOf = (rows, f) => { const v = rows.map(f).filter(x => x != null); return {n: v.length, m: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null}; };
 function verdict(rows) {
-  const v = rows.map(edgeLeftOf).filter(x => x != null), n = v.length;
-  if (!n) return {n, mean: null, lo: null, hi: null, label: 'Too early', k: 'none', rank: 1};
-  const m = v.reduce((a, b) => a + b, 0) / n, sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : 0;
-  const h = n > 1 ? 1.96 * sd / Math.sqrt(n) : Infinity, lo = m - h, hi = m + h;
-  if (n < 10) return {n, mean: m, lo, hi, label: 'Too early', k: 'none', rank: 1};
-  if (lo > 0) return {n, mean: m, lo, hi, label: 'Working', k: 'ok', rank: 3};
-  if (hi < 0) return {n, mean: m, lo, hi, label: 'Not working', k: 'bad', rank: 0};
-  return {n, mean: m, lo, hi, label: 'Unclear', k: 'mid', rank: 2};
+  const use = rows.filter(r => edgeLeftOf(r) != null), v = use.map(edgeLeftOf), n = v.length;
+  const took = rows.filter(r => r.phase === 'live' && r.m60), cov = took.length ? took.filter(r => edgeLeftOf(r) != null).length / took.length : 1;
+  if (!n) return {n, cov, mean: null, lo: null, hi: null, label: 'Too early', k: 'none', rank: 1};
+  // bets on the same game move together: the range counts games, not bets
+  const m = v.reduce((a, b) => a + b, 0) / n, g = {};
+  use.forEach((r, i) => { g[r.event_id] = (g[r.event_id] || 0) + v[i] - m; });
+  const gs = Object.values(g), h = gs.length > 1 ? 1.96 * Math.sqrt(gs.reduce((a, b) => a + b * b, 0) * gs.length / (gs.length - 1)) / n : Infinity, lo = m - h, hi = m + h;
+  if (n < 10 || gs.length < 8) return {n, cov, mean: m, lo, hi, label: 'Too early', k: 'none', rank: 1};
+  if (cov < 0.8) return {n, cov, mean: m, lo, hi, label: 'Line moved away', k: 'mid', rank: 1.5};
+  // a nice later price that isn't turning into money isn't working
+  const done = rows.filter(r => r.pnl != null && (r.result === 'win' || r.result === 'loss')), gp = {};
+  if (done.length >= 100) {
+    let d = 0;
+    done.forEach(r => { const x = r.pnl - r.stake * r.ev; d += x; gp[r.event_id] = (gp[r.event_id] || 0) + x; });
+    const sd = Math.sqrt(Object.values(gp).reduce((a, b) => a + b * b, 0));
+    if (sd && d / sd < -2) return {n, cov, mean: m, lo, hi, label: 'Not paying', k: 'bad', rank: 0.5};
+  }
+  if (lo > 0) return {n, cov, mean: m, lo, hi, label: 'Working', k: 'ok', rank: 3};
+  if (hi < 0) return {n, cov, mean: m, lo, hi, label: 'Not working', k: 'bad', rank: 0};
+  return {n, cov, mean: m, lo, hi, label: 'Unclear', k: 'mid', rank: 2};
 }
 const ECOLS = [
   ['book', 'Book', ''], ['verdict', 'Verdict', ''], ['edge', 'Edge left', 'r'], ['ev', 'Edge at bet', 'r'], ['move', 'Sharp moved', 'r'],
@@ -753,7 +766,7 @@ function lbRow(x, top) {
   return `<tr class="lbrow ${open ? 'open' : ''}" data-each="${esc(x.id)}">
     <td class="bk"><b>${open ? '▾' : '▸'} ${esc(x.name)}</b><span class="sub2">${esc(x.tag || '')}</span></td>
     <td><span class="vd ${vd.k === 'none' ? '' : vd.k}">${vd.label}</span></td>
-    <td class="r mono ${cls(vd.mean)}" title="${esc(tip)}"><span class="nw">${spct(vd.mean, 2)}</span><span class="sub2">${vd.n} bets${vd.n > 1 && isFinite(vd.lo) ? ` · ${spct(vd.lo, 1)} to ${spct(vd.hi, 1)}` : ''}</span></td>
+    <td class="r mono ${cls(vd.mean)}" title="${esc(tip)}"><span class="nw">${spct(vd.mean, 2)}</span><span class="sub2">${vd.n} bets${vd.cov < 0.995 ? ` · ${Math.round(100 * vd.cov)}% had a 60 s price` : ''}${vd.n > 1 && isFinite(vd.lo) ? ` · ${spct(vd.lo, 1)} to ${spct(vd.hi, 1)}` : ''}</span></td>
     <td class="r mono"><span class="nw">${spct(ev0.m ?? s.avgEv, 2)}</span><span class="sub2">same bets</span></td>
     <td class="r mono ${cls(mv.m)}"><span class="nw">${pts(mv.m, 2)}</span><span class="sub2">${mv.n} read</span></td>
     <td class="r mono ${cls(bm.m)}"><span class="nw">${pts(bm.m, 2)}</span><span class="sub2">${bm.n} read</span></td>

@@ -206,6 +206,10 @@ def test_end_to_end_pregame_record_track_close_settle(monkeypatch, st):
     assert sim.settle(now=20_000.0, fetch=lambda ids: [_event(ML)]) == 1
     r = sim.db._acct_select("SELECT * FROM sim_bets")[0]
     assert r["result"] == "win" and abs(r["pnl"] - 10 * 1.2) < 1e-9
+    b = sim.api_data(days=3650, now=20_000.0)["bets"][0]
+    assert not b["closed"] and b["clv_ev"] is None        # its last reading was hours before the start: not a closing price
+    with sim.db.get_conn() as c:
+        c.execute("UPDATE sim_bets SET close_ts = start_ts - 60")
     d = sim.api_data(days=3650, now=20_000.0)
     b = d["bets"][0]
     assert b["closed"] and abs(b["clv_ev"] - (0.51 * 2.2 - 1)) < 1e-9 and b["opp"]["selection"] == "A"
