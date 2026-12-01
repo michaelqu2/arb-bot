@@ -6118,3 +6118,7 @@ time halves; `tools/kalshi_fast_signal.py` entry at the next full minute). What 
 FanDuel moves 3 pts and Kalshi hasn't: +1.13c / +1.12c in the two halves; 5 pts +1.77 / +1.20; 8 pts +2.14 / +1.51. Costs ~2.3c (1.7c taker fee
 + half spread) -> own CLV -2.5% / -1.1..-2.2% / -0.6..-1.3%: real signal, smaller than the fee. Posting gets filled on the wrong ones (n small,
 negative). Not tested: entering in seconds (Kalshi candles are 1 min), Polymarket, game lines. Use candidates: pick'em apps (no fee per move).
+
+**Did book and Kalshi AGREE before the move? — 2026-11-30** (`tools/kalshi_fast_signal.py`). FanDuel move, Kalshi still, by the book-minus-Kalshi gap before:
+agreed (<= 1.5 pts) 3 pts +1.45 / +1.29c (CLV -1.7 / -2.0%), 5 pts +2.22 / +1.61c (-0.2 / -1.4%); book behind (only catching up) 3 pts ~+0.7c (-3.4%);
+already ahead 2+ and moves 3 more: +2.23 / +2.68c (-0.3 / +2.1%, n 65 / 90, z 1.1 - hypothesis). Agreement ~doubles the signal vs. catch-up moves; still <= fee.

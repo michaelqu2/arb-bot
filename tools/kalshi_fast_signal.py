@@ -33,11 +33,19 @@ for lg, x, q, cs, se in M.load():
         if not .05 < now < .95 or a - b > .04: continue
         others = [hh[-1][1] for o, hh in hist.items() if o != bk and hh and t - hh[-1][0] < 6 * 3600]
         s = 1 if d > 0 else -1
+        kb = (cs[j][1] + cs[j][2]) / 2
+        still = k * s < abs(d) / 3
+        g0 = (prev[-1][1] - kb) * s              # book minus Kalshi BEFORE the move, in the move's direction
+        fresh = t - prev[-1][0] <= 1800
         agree = [o for o in others if (o - now) * s > 0]
         for m in (.015, .03, .05, .08):
             if abs(d) < m: continue
             for tag, ok in (("any book moved", True), ("moved, Kalshi didn't", k * s < abs(d) / 3), ("moved, Kalshi didn't, other books agree", k * s < abs(d) / 3 and others and len(agree) == len(others)),
-                            ("moved, Kalshi didn't, new price past Kalshi", k * s < abs(d) / 3 and (v - now) * s >= .01)):
+                            ("moved, Kalshi didn't, new price past Kalshi", k * s < abs(d) / 3 and (v - now) * s >= .01),
+                            ("AGREED before (1.5pt), moved, Kalshi didn't", still and abs(g0) <= .015),
+                            ("AGREED before, moved within 30m, Kalshi didn't", still and abs(g0) <= .015 and fresh),
+                            ("book was BEHIND (2pt+ the other way)", still and g0 <= -.02),
+                            ("book was already AHEAD (2pt+)", still and g0 >= .02)):
                 key = (tag, m, s)
                 if not ok or key in done: continue
                 done.add(key)
@@ -47,5 +55,5 @@ for lg, x, q, cs, se in M.load():
 cut = sorted(set(starts))[len(set(starts)) // 2][0]
 for key, v in sorted(G.items(), key=lambda kv: (kv[0][0] != "all", kv[0])):
     a, b = M.stat([r[:5] for r in v if r[5] < cut]), M.stat([r[:5] for r in v if r[5] >= cut])
-    if a and b and (key[0] == "all" or key[1] == "moved, Kalshi didn't"):
+    if a and b and (key[0] == "all" or key[1] == "moved, Kalshi didn't" or key[1][:2] in ("AG", "bo") and key[0] in ("fanduel", "pinnacle")):
         print(f"{key[0]:10s} {100*key[2]:3.1f}pt {key[1]:46s} | 1st {a[0]:5d} moved {a[1]:+.2f}c CLV {a[3]:+5.1f}% | 2nd {b[0]:5d} moved {b[1]:+.2f}c CLV {b[3]:+5.1f}% (z {b[4]:+.1f}) result {b[5]:+6.1f}%")
