@@ -6096,3 +6096,13 @@ first seconds. Moneylines (line can't move), run 1 exchanges: +4.2% at the bet, 
 -2.2% (30 s) -> -5.9% (60 s). Sportsbook moneylines kept +3.5% at 2 min but results still trailed (run 1 +0.8% ROI vs ~+4.4%). Now: reading
 at exactly 60 s, range counts games, < 80% coverage = "Line moved away", 100+ graded clearly below expected = "Not paying"; a pregame
 close counts only within 15 min of the start (CLOSE_MAX_AGE_S). 2102 tests.
+
+**Automated Kalshi, pre-game, backtested — 2026-11-30** (Michael: "kalshi and polymarket are the only two i can completely automate").
+`tools/kalshi_backtest.py` (455 NBA/NFL games: Kalshi minute candles, trade-through fills, results; 16,266 prop markets) -
+`tools/kalshi_vs_books.py`, `tools/kalshi_mm_backtest.py`. (1) TAKE when FanDuel+DraftKings say +EV on a Kalshi NBA prop: 3,400 bets
+-8.6% ROI (z -4.7), POST under their fair -4..-6%; yet 62-85% "beat the close" measured by those same books. (2) Kalshi's mid is MORE
+accurate than FD+DK at the same number (NBA 4,906 lines, log loss .6867 vs .6880, z 3.0 per player-game); books 2-4 pts above Kalshi
+(78% overs): books 52.5, Kalshi 49.9, happened 46.2 (n=755; NFL 131 lines opposite). (3) Moneylines vs Pinnacle: ~68 TAKE bets in 294
+games, closing edge -4.9% (Owls' history Pinnacle is slow). (4) Market making around Kalshi's own mid: ~-1% near the mid; bids 5 pts under:
+NBA +5.2% (1,098, z 1.5), NFL +22% (58, z 1.3) - hypothesis, many variants tried. KXNBA*/KXNFL* player props have NO maker fee
+("quadratic"); game lines do (25% of taker). Pick'em lab first night: 1,419 graded, no Underdog picks at 2%+ by any method.

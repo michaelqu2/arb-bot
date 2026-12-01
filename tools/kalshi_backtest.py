@@ -93,7 +93,8 @@ def pseudo(g) -> dict:
     return {"eventID": d["game"]["eventId"], "leagueID": lg, "source": "owls",
             "status": {"startsAt": d["game"]["commenceTime"], "live": False, "started": False, "ended": False},
             "teams": {"home": {"names": {"long": home}}, "away": {"names": {"long": away}}},
-            "players": {player_id(n, lg): {"name": n} for n in names}, "odds": {}}
+            "players": {player_id(n, lg): {"name": n} for n in names}, # every prop these players could have (the matcher only maps bets the game lists)
+            "odds": {f"{st}-{player_id(n, lg)}-game-ou-{x}": {} for n in names for st in PROP_STAT[lg].values() for x in ("over", "under")}}
 
 
 def candles(tickers: list[str], a: int, b: int) -> dict:
