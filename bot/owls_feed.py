@@ -211,16 +211,26 @@ def live_refetch_s() -> float:
     return min(MIN_REFETCH_S, max(LIVE_REFETCH_S, need))
 
 
-def fetch_league(league: str, now: float | None = None) -> list[dict]:
+def fetch_league(league: str, now: float | None = None, live_only: bool = False) -> list[dict]:
     """Screener events for one league, with Owls' real-time Pinnacle prices on top whenever that
     feed is up (bot/owls_realtime.py)."""
     from . import owls_realtime, sgo_sharp
-    # SportsGameOdds' sharp prices while Owls' real-time Pinnacle is down (bot/sgo_sharp.py)
-    return owls_realtime.overlay(league, sgo_sharp.overlay(league, _fetch_board(league, now), now), now)
+    # every book price from SportsGameOdds while Owls' real-time feed is down (bot/sgo_sharp.py)
+    evs = _fetch_board(league, now, live_only)
+    return owls_realtime.overlay(league, sgo_sharp.overlay(league, evs, now), now)
 
 
-def _fetch_board(league: str, now: float | None = None) -> list[dict]:
+def _copy(evs: list[dict], live_only: bool) -> list[dict]:
+    """live_only: just the games in play or past their start (cheap enough for the fast loop)."""
+    if live_only:
+        t = time.time()
+        evs = [e for e in evs if e["status"]["live"] or e["status"].get("started") or (_ts(e["status"].get("startsAt")) or 9e18) < t]
+    return copy.deepcopy(evs)
+
+
+def _fetch_board(league: str, now: float | None = None, live_only: bool = False) -> list[dict]:
     """The normal board (cached; [] for leagues Owls isn't wired for yet)."""
+    from . import sgo_sharp
     now = time.time() if now is None else now
     sport = SPORTS.get(league)
     if not sport:
@@ -228,16 +238,17 @@ def _fetch_board(league: str, now: float | None = None) -> list[dict]:
     with _lock:
         ts, cached = _cache.get(league, (0.0, None))
         live = any(e["status"]["live"] for e in cached or [])
-        refetch = live_refetch_s() if live else MIN_REFETCH_S
+        # its prices aren't used while SportsGameOdds supplies them: only the game list / live status
+        refetch = (30 if sgo_sharp.ON else live_refetch_s()) if live else MIN_REFETCH_S
         fresh = refetch if cached else EMPTY_RECHECK_S
         if cached is not None and now - ts < fresh:
-            return copy.deepcopy(cached)      # callers add prices in place; the cache stays clean
+            return _copy(cached, live_only)      # callers add prices in place; the cache stays clean
     try:
         board = owls_client.get(f"/api/v1/{sport}/odds", cache_s=refetch).get("data") or {}
     except RuntimeError as e:          # budget / key: keep the last good board rather than going blank
         if cached is not None:
             log.info("owls %s: %s - using the last board (%.0fs old)", league, e, now - ts)
-            return copy.deepcopy(cached)
+            return _copy(cached, live_only)
         raise
     evs = build_events(league, board, now)
     if evs and PINNACLE_PROPS:
@@ -249,13 +260,13 @@ def _fetch_board(league: str, now: float | None = None) -> list[dict]:
             log.debug("owls %s: %d Pinnacle props, %d Pinnacle game lines", league, n, g)
         except Exception as e:  # noqa: BLE001 - props never stop the game lines
             log.warning("owls %s: Pinnacle props failed: %s", league, e)
-    if evs:
+    if evs and not sgo_sharp.ON:
         from . import owls_books
         log.debug("owls %s extra books: %s", league, owls_books.add_all(league, evs, now))
     set_reference_lines(evs)
     with _lock:
         _cache[league] = (now, evs)
-    return copy.deepcopy(evs)
+    return _copy(evs, live_only)
 
 
 SHARP = ("pinnacle", "circa", "betonline", "bookmakereu")

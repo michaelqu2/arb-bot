@@ -6074,3 +6074,12 @@ SGO_SHARP=0 turns off. Probe: live SGO Pinnacle 9 s old, follows Kalshi >= 4c mo
 bets on the board fell 132 -> 20. Side run "FanDuel + DraftKings" (`record_fd_dk`): first read, edge +3.0% at the bet is -1.5% against
 Pinnacle 30 s later (n=30) - not a good live reference. Simulation panel "How the exchange bets were placed" (`bot/sim_placement.py`,
 /api/sim/placement?run=N): order-book fill, sharp age, edge later, results, per feed era.
+
+**Owls' prices off; everything from SportsGameOdds — 2026-11-30 18:07** (Michael: "dont use owl until the real time comes back").
+`bot/sgo_sharp.py` now REPLACES every Owls book price (Owls = game list/ids, Polymarket market list, grading only; Crypto.com off - its
+book comes through Owls; real-time Pinnacle still switches itself on top). Live: `oddID`-filtered request every 1.5 s (0.27 s, 0.5 MB
+vs 2.5-5 s unfiltered), Pinnacle 2-4 s old; sharp > 20 s / other books > 60 s never used; sim live loop every 3 s (bets record at
+~4.7 s sharp age, max ~10 s). Pre-game each league in full ~every 60 s in its own thread; falls back to Owls' board only if SGO stops
+answering. Gaps: tennis (SGO lists none now), ~3 NCAAB games whose names don't join. Exchange tab restarted as run 5
+(`restart_side_run`; run 3 = "Every exchange bet (old)"), live sharp age <= 15 s. First read (n~35): edge +3.4% at the bet,
++0.4% after 30 s, -1.6% after 60 s.

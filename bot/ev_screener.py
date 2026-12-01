@@ -1239,8 +1239,9 @@ class Screener:
             except Exception:  # noqa: BLE001
                 log.exception("owls polymarket prices failed")
             try:
-                from . import cdna_map
-                cdna_map.add_prices(all_events, now)
+                from . import cdna_map, sgo_sharp
+                if not sgo_sharp.ON:            # its order book comes through Owls (minutes old)
+                    cdna_map.add_prices(all_events, now)
             except Exception:  # noqa: BLE001
                 log.exception("crypto.com prices failed")
         # Underdog's own board (real per-pick payouts) replaces SportsGameOdds'

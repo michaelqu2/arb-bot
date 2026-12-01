@@ -60,7 +60,7 @@ from .pickem_board import REAL_SOURCES
 log = logging.getLogger("arb_bot.screener_sim")
 
 ON = os.getenv("SIM_ON", "1") not in ("0", "false", "")
-LIVE_POLL_S = float(os.getenv("SIM_LIVE_POLL_S", "6"))
+LIVE_POLL_S = float(os.getenv("SIM_LIVE_POLL_S", "3"))
 PREGAME_LEAD_S = 5 * 60              # a pregame bet must be placed >= 5 min before the start
 UNKNOWN_PAYOUT_FACTOR = 0.7          # PrizePicks/Sleeper: payouts not in the feed
 SETTLE_EVERY_S = 600
@@ -425,7 +425,7 @@ def ensure() -> None:
 
 _RUN_KEYS = {"sim_bets": "side_key", "sim_slips": "slip_key", "sim_arbs": "arb_key"}
 _RUN_OF = "COALESCE((SELECT id FROM sim_runs WHERE started_ts <= ? AND side = 0 ORDER BY id DESC LIMIT 1), 1)"
-_KEY_PREFIX = re.compile(r"^(run\d+|all|fd)~")
+_KEY_PREFIX = re.compile(r"^(?:run\d+~)?(?:(?:all|fd)~)?")
 
 
 def current_run() -> int:
@@ -557,6 +557,7 @@ def record(picked: list[dict], now: float, st: dict | None = None, run_id: int |
 ALL_EXCHANGES = ("kalshi_bot", "polymarket_bot", "cdna")
 ALL_MAX_EV = 0.20           # the board's own default ceiling
 ALL_NAME = "Every exchange bet"
+ALL_MAX_SHARP_AGE_S = float(os.getenv("SIM_ALL_MAX_SHARP_AGE_S", "15"))   # live (2026-11-30: "30 seconds is way too slow")
 
 
 FD_NAME = "FanDuel + DraftKings"     # 2026-11-30, Michael: "test fanduel and draftkings too"
@@ -600,6 +601,17 @@ def record_fd_dk(events: list[dict], now: float, phase: str, st: dict | None = N
     return record_all(bets, now, phase, st, FD_NAME, "fd~")
 
 
+def restart_side_run(name: str, now: float | None = None) -> int:
+    """Finish an experiment's tab (kept whole, still graded) and start an empty one with the same name."""
+    now = time.time() if now is None else now
+    old = all_run(name)
+    with db.get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE sim_bets SET side_key = ? || side_key WHERE run_id = ?", (f"run{old}~", old))
+        conn.execute("UPDATE sim_runs SET ended_ts = ?, name = ? WHERE id = ?", (now, f"{name} (old)", old))
+    return all_run(name)
+
+
 def all_candidates(bets: list[dict], now: float, phase: str) -> list[dict]:
     """Every exchange bet on the board above zero after fees (up to ALL_MAX_EV). Pure."""
     out = []
@@ -607,6 +619,8 @@ def all_candidates(bets: list[dict], now: float, phase: str) -> list[dict]:
         if b.get("book") not in ALL_EXCHANGES or ("live" if b.get("live") else "pregame") != phase:
             continue
         if not 0 < b.get("ev", 0) <= ALL_MAX_EV or not (b.get("liq") or {}).get("ok"):
+            continue
+        if phase == "live" and (b.get("sharp_age_s") is None or b["sharp_age_s"] > ALL_MAX_SHARP_AGE_S):
             continue
         if phase == "pregame" and b.get("start_ts") and b["start_ts"] - now < PREGAME_LEAD_S:
             continue
@@ -1159,7 +1173,7 @@ def fetch_live_events() -> list[dict]:
         out = []
         for lg in owls_feed.SPORTS:
             try:
-                out += [e for e in owls_feed.fetch_league(lg) if (e.get("status") or {}).get("live")]
+                out += [e for e in owls_feed.fetch_league(lg, live_only=True) if (e.get("status") or {}).get("live")]
             except Exception:  # noqa: BLE001
                 log.exception("owls live fetch %s failed", lg)
         try:

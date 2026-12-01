@@ -1,19 +1,16 @@
-"""SportsGameOdds' sharp prices on the Owls board (2026-11-30, Michael: "just use sportsgameodds'
-sharp book for pinnacle until owls come back again").
+"""Every sportsbook price from SportsGameOdds, on the Owls game list (2026-11-30, Michael: "lets just
+dont use owl until the real time comes back ... sportsgameodds sharp price age so its faster").
 
-Owls' board stays the board (games, ids, every other book, exchanges). This replaces its Pinnacle
-(and BetOnline / Bookmaker, and in play FanDuel / DraftKings) with SportsGameOdds' copy of the same
-bet, which is far fresher: checked the same evening, live Pinnacle 5-10 s old vs ~45-60 s on Owls
-(OKC @ Brooklyn -313 vs +105 with FanDuel -440), pre-game 5-9 s.
-  - A background thread reads live games every LIVE_S and each wanted league pre-game every PRE_S
-    (Pro key: 300 requests/min, no monthly cap). Games join by both team names + start (find_game);
-    one that doesn't join is left out.
-  - In play, Owls' own Pinnacle / BetOnline / Bookmaker copies are REMOVED: only a fresh SportsGameOdds
-    price (MAX_LIVE_AGE_S) counts. Circa and the other Nevada books never on a live game.
-  - Pre-game a SportsGameOdds price is used when it is at most MAX_PRE_AGE_S old, else Owls' stays.
-  - A sport whose Owls real-time Pinnacle is up (bot/owls_realtime.py) is left to that feed.
-SGO_SHARP=0 turns it off. If SportsGameOdds stops answering, pre-game falls back to Owls' board; in
-play there is simply no Pinnacle.
+Owls still supplies the LIST of games (ids the simulation, Kalshi/Polymarket matching and grading use)
+and nothing else: its book prices are removed from every event and SportsGameOdds' put in their place.
+When Owls' real-time Pinnacle returns, bot/owls_realtime.py puts that on top by itself.
+  - Live: one small request (full-game and period main lines only) every LIVE_S (1.5 s): measured 0.27 s a
+    call, Pinnacle 2-4 s old (Owls' board: 40-60 s). Sharp prices over MAX_LIVE_SHARP_S, other books
+    over MAX_LIVE_OTHER_S, and closed sides are never used; Nevada books never on a live game.
+  - Pre-game: each league in full about once a minute (its own thread, never slows the live loop).
+  - Games join by both team names + start (find_game); one that doesn't join has no prices.
+  - SportsGameOdds not answering: live has no prices at all; pre-game falls back to Owls' board.
+Pro key: 300 requests/min, no monthly cap. SGO_SHARP=0 goes back to Owls' prices.
 """
 from __future__ import annotations
 
@@ -22,25 +19,33 @@ import os
 import threading
 import time
 
+import requests
+
 log = logging.getLogger("arb_bot.sgo_sharp")
 
 ON = os.getenv("SGO_SHARP", "1") != "0"
 LEAGUES = {"NFL", "NCAAF", "NBA", "NCAAB", "WNBA", "NHL", "MLB", "ATP", "WTA", "EPL", "LA_LIGA", "BUNDESLIGA", "IT_SERIE_A", "FR_LIGUE_1"}
-SHARP = ("pinnacle", "betonline", "bookmakereu")
-FAST = ("fanduel", "draftkings")                # in play: the reference test needs them fresh too
-BOOKS = ",".join(SHARP + FAST)
-LIVE_S = float(os.getenv("SGO_SHARP_LIVE_S", "4"))
+SHARP = ("pinnacle", "betonline", "bookmakereu", "circa")
+SKIP_BOOKS = {"kalshi", "polymarket"}            # read directly from the exchanges
+LIVE_S = float(os.getenv("SGO_SHARP_LIVE_S", "1.5"))
 PRE_S = 60.0
-MAX_LIVE_AGE_S = 45.0
-MAX_PRE_AGE_S = 900.0
-DATA_OLD_S = 40.0            # live data older than this (feed not answering): not used
+MAX_LIVE_SHARP_S = 20.0
+MAX_LIVE_OTHER_S = 60.0
+MAX_PRE_AGE_S = 1800.0
+DATA_OLD_S = 15.0            # live data older than this (feed not answering): not used
+PRE_OLD_S = 600.0
+
+_PERIODS = ("game", "1h", "1q", "2q", "3q", "1p", "2p", "3p")
+LIVE_ODD_IDS = ",".join(
+    [f"points-{s}-{p}-{bt}-{s}" for p in _PERIODS for s in ("home", "away") for bt in ("ml", "sp")]
+    + [f"points-{w}-{p}-ou-{s}" for p in _PERIODS for w in ("all", "home", "away") for s in ("over", "under")])
 
 _lock = threading.Lock()
 _want: dict = {}             # league -> last asked
-_live: dict = {"ts": 0.0, "events": []}
-_pre: dict = {}              # league -> (ts, events)
-_err: str | None = None
-_thread = None
+_live: dict = {"ts": 0.0, "games": []}
+_pre: dict = {}              # league -> (ts, games)
+_err: dict = {"live": None, "pre": None}
+_threads: list = []
 _note: dict = {}
 
 
@@ -49,11 +54,17 @@ def _ts(s):
     return f(s)
 
 
-def _get_all(**params) -> list[dict]:
-    from . import sharp_odds_client as sgo
+def _get_all(sess: requests.Session, **params) -> list[dict]:
+    from . import config
     out, cur = [], None
-    for _ in range(10):
-        page = sgo._get("/events/", {"oddsAvailable": "true", "limit": 100, "bookmakerID": BOOKS, "cursor": cur, **params})
+    for _ in range(12):
+        r = sess.get("https://api.sportsgameodds.com/v2/events/", timeout=25,
+                     headers={"x-api-key": config.SPORTSGAMEODDS_API_KEY or ""},
+                     params={k: v for k, v in {"oddsAvailable": "true", "limit": 100, "cursor": cur, **params}.items() if v is not None})
+        if r.status_code == 429:
+            raise RuntimeError("rate limited (429)")
+        r.raise_for_status()
+        page = r.json()
         out += page.get("data") or []
         cur = page.get("nextCursor")
         if not cur:
@@ -61,135 +72,156 @@ def _get_all(**params) -> list[dict]:
     return out
 
 
-def step(now: float | None = None) -> None:
-    """One round: the live games, then at most one league's pre-game board."""
-    global _err
-    now = time.time() if now is None else now
+def compact(s: dict) -> dict | None:
+    """One SportsGameOdds event -> only what apply() needs: every open two-sided price. Pure."""
+    from .owls_feed import NO_LIVE_BOOKS
+    st, t = s.get("status") or {}, s.get("teams") or {}
+    if st.get("ended") or st.get("cancelled"):
+        return None
     try:
-        evs = _get_all(live="true")
-        with _lock:
-            _live.update(ts=time.time(), events=evs)
-        due = [lg for lg, t in list(_want.items()) if now - t < 600 and now - _pre.get(lg, (0, None))[0] >= PRE_S]
-        if due:
-            lg = min(due, key=lambda x: _pre.get(x, (0, None))[0])
-            before = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 4 * 86400))
-            evs = _get_all(leagueID=lg, startsBefore=before)
-            with _lock:
-                _pre[lg] = (time.time(), evs)
-        _err = None
-    except Exception as e:  # noqa: BLE001
-        if str(e)[:80] != (_err or "")[:80]:
-            log.warning("SportsGameOdds sharp feed: %s", str(e)[:200])
-        _err = str(e)[:200]
-        time.sleep(5)
+        away, home = t["away"]["names"]["long"], t["home"]["names"]["long"]
+    except (KeyError, TypeError):
+        return None
+    live = bool(st.get("live"))
+    if not live and st.get("started"):
+        return None
+    odds_in, odds = s.get("odds") or {}, {}
+    for odd_id, entry in odds_in.items():
+        parts = odd_id.split("-")
+        if len(parts) < 5 or parts[-2] not in ("ml", "sp", "ou", "yn", "eo"):
+            continue
+        fld = {"sp": "spread", "ou": "overUnder"}.get(parts[-2])
+        opp = odds_in.get(entry.get("opposingOddID") or "")
+        if not opp:
+            continue
+        books = {}
+        obb = opp.get("byBookmaker") or {}
+        for b, x in (entry.get("byBookmaker") or {}).items():
+            y = obb.get(b)
+            if b in SKIP_BOOKS or not isinstance(x, dict) or not isinstance(y, dict) or not x.get("available") or not y.get("available"):
+                continue
+            if live and b in NO_LIVE_BOOKS or x.get("odds") in (None, ""):
+                continue
+            u, u2 = _ts(x.get("lastUpdatedAt")), _ts(y.get("lastUpdatedAt"))
+            if not u or not u2:
+                continue
+            rec = {"odds": x["odds"], "available": True, "lastUpdatedAt": x["lastUpdatedAt"], "sgo": True}
+            if fld:
+                try:
+                    rec[fld] = float(x.get(fld))
+                except (TypeError, ValueError):
+                    continue
+            if x.get("deeplink"):
+                rec["deeplink"] = x["deeplink"]
+            books[b] = (rec, min(u, u2))
+        if books:
+            odds[odd_id] = {"books": books, "playerID": entry.get("playerID"), "opp": entry.get("opposingOddID")}
+    return {"league": s.get("leagueID"), "away": away, "home": home, "start": _ts(st.get("startsAt")), "live": live,
+            "odds": odds, "players": s.get("players") or {}, "links": (s.get("links") or {}).get("bookmakers") or {}}
 
 
-def _loop() -> None:
+def live_step(sess, now: float | None = None) -> None:
+    evs = _get_all(sess, live="true", oddID=LIVE_ODD_IDS)
+    games = [g for g in map(compact, evs) if g and g["live"]]
+    with _lock:
+        _live.update(ts=time.time(), games=games)
+
+
+def pre_step(sess, now: float) -> bool:
+    due = [lg for lg, t in list(_want.items()) if now - t < 900 and now - _pre.get(lg, (0, None))[0] >= PRE_S]
+    if not due:
+        return False
+    lg = min(due, key=lambda x: _pre.get(x, (0, None))[0])
+    before = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 7 * 86400))
+    games = [g for g in map(compact, _get_all(sess, leagueID=lg, startsBefore=before)) if g and not g["live"]]
+    with _lock:
+        _pre[lg] = (time.time(), games)
+    return True
+
+
+def _run(name, fn, gap) -> None:
+    sess = requests.Session()
     while True:
-        t0 = time.time()
-        step(t0)
-        time.sleep(max(0.5, LIVE_S - (time.time() - t0)))
+        t0, wait = time.time(), gap
+        try:
+            if fn(sess, t0) is False:
+                wait = max(wait, 1.0)
+            _err[name] = None
+        except Exception as e:  # noqa: BLE001
+            if _err[name] is None:
+                log.warning("SportsGameOdds %s feed: %s", name, str(e)[:160].replace("\n", " "))
+            _err[name] = str(e)[:160]
+            wait = 5.0
+        time.sleep(max(0.2, wait - (time.time() - t0)))
 
 
 def start() -> None:
-    global _thread
     with _lock:
-        if _thread is None:
-            _thread = threading.Thread(target=_loop, name="sgo-sharp", daemon=True)
-            _thread.start()
+        if _threads:
+            return
+        for name, fn, gap in (("live", live_step, LIVE_S), ("pre", pre_step, 0.5)):
+            t = threading.Thread(target=_run, args=(name, fn, gap), name=f"sgo-{name}", daemon=True)
+            _threads.append(t)
+            t.start()
 
 
-def _quote(entry: dict, book: str, bt: str):
-    """(american, line field, line, updated epoch, raw) for one book's open price, else None."""
-    x = (entry.get("byBookmaker") or {}).get(book)
-    if not isinstance(x, dict) or not x.get("available") or x.get("odds") in (None, ""):
-        return None
-    upd = _ts(x.get("lastUpdatedAt"))
-    if not upd:
-        return None
-    fld = {"sp": "spread", "ou": "overUnder"}.get(bt)
-    ln = None
-    if fld:
-        try:
-            ln = float(x.get(fld))
-        except (TypeError, ValueError):
-            return None
-    return x["odds"], fld, ln, upd, x
-
-
-def apply(league: str, events: list[dict], live_evs: list[dict], live_ts: float, pre_evs: list[dict], now: float) -> dict:
-    """SportsGameOdds prices onto the board events (in place). Pure."""
+def apply(league: str, events: list[dict], live_games: list[dict], live_ts: float, pre_games: list[dict] | None, now: float) -> dict:
+    """Owls' prices out, SportsGameOdds' in (in place). pre_games None = feed not answering: pre-game
+    events keep Owls' board. Pure."""
     from . import owls_feed as of
     from .owls_books import find_game
-    n = {"set": 0, "removed": 0, "live_games": 0, "live_unmatched": 0, "pre_games": 0}
-    ours_live = [e for e in events if e["status"]["live"] or e["status"].get("started")]
-    ours_pre = [e for e in events if not (e["status"]["live"] or e["status"].get("started"))]
-    # in play Owls' own sharp copies are too late to mean anything
-    for e in ours_live:
-        for entry in e["odds"].values():
-            for b in SHARP:
-                if (entry.get("byBookmaker") or {}).pop(b, None) is not None:
-                    n["removed"] += 1
-    jobs = []
-    if now - live_ts <= DATA_OLD_S:
-        jobs.append((live_evs, ours_live, True))
-    jobs.append((pre_evs, ours_pre, False))
-    touched = []
+    n = {"set": 0, "live_games": 0, "live_unmatched": 0, "pre_games": 0, "pre_unmatched": 0}
+
+    def playing(e):
+        return bool(e["status"]["live"] or e["status"].get("started"))
+    lv, pre = [e for e in events if playing(e)], [e for e in events if not playing(e)]
+    fresh = live_games if now - live_ts <= DATA_OLD_S else []
+    for s in fresh:          # SportsGameOdds sees the start first: the game is in play from now on
+        if s["league"] == league and (g := find_game(s["away"], s["home"], s["start"], pre)):
+            g["status"].update(live=True, started=True)
+            lv.append(g)
+            pre.remove(g)
+    jobs = [(fresh, lv, True)]
+    if pre_games is not None:
+        jobs.append((pre_games, pre, False))
     for src, ours, live in jobs:
+        for e in ours:
+            e["odds"] = {}
         for s in src:
-            st = s.get("status") or {}
-            if s.get("leagueID") != league or bool(st.get("live")) != live or st.get("ended") or st.get("cancelled"):
+            if s["league"] != league or s["live"] != live:
                 continue
-            if not live and st.get("started"):
-                continue
-            t = s.get("teams") or {}
-            try:
-                g = find_game(t["away"]["names"]["long"], t["home"]["names"]["long"], _ts(st.get("startsAt")), ours)
-            except (KeyError, TypeError):
-                g = None
+            g = find_game(s["away"], s["home"], s["start"], ours)
             if g is None:
-                n["live_unmatched"] += live
+                n["live_unmatched" if live else "pre_unmatched"] += 1
                 continue
             n["live_games" if live else "pre_games"] += 1
-            touched.append(g)
-            names = s.get("players") or {}
-            for odd_id, entry in (s.get("odds") or {}).items():
+            for b, u in s["links"].items():
+                (g.setdefault("links", {}).setdefault("bookmakers", {}))[b] = u
+            for odd_id, o in s["odds"].items():
                 parts = odd_id.split("-")
-                if len(parts) < 5 or parts[-2] not in ("ml", "sp", "ou", "yn"):
-                    continue
                 bt = parts[-2]
                 if (league in of.TENNIS and bt != "ml") or (league in of.SOCCER and bt == "ml"):
                     continue
-                opp = (s.get("odds") or {}).get(entry.get("opposingOddID") or "")
-                if not opp:
+                bb = {}
+                for b, (rec, upd) in o["books"].items():
+                    age = now - upd
+                    if age > (MAX_PRE_AGE_S if not live else MAX_LIVE_SHARP_S if b in SHARP else MAX_LIVE_OTHER_S):
+                        continue
+                    ln = rec.get("spread", rec.get("overUnder"))
+                    if league in of.SOCCER and ln is not None and (ln * 2) != int(ln * 2):
+                        continue
+                    bb[b] = dict(rec)
+                if not bb:
                     continue
-                for b in SHARP + (FAST if live else ()):
-                    q, q2 = _quote(entry, b, bt), _quote(opp, b, bt)
-                    if not q or not q2 or now - min(q[3], q2[3]) > (MAX_LIVE_AGE_S if live else MAX_PRE_AGE_S):
-                        continue                 # both sides open and recent, or not at all
-                    if league in of.SOCCER and q[2] is not None and (q[2] * 2) != int(q[2] * 2):
-                        continue
-                    cur = g["odds"].get(odd_id)
-                    if cur is None:
-                        if b not in SHARP:
-                            continue
-                        cur = g["odds"][odd_id] = {"oddID": odd_id, "statID": parts[0], "statEntityID": "-".join(parts[1:-3]),
-                                                   "periodID": parts[-3], "betTypeID": bt, "sideID": parts[-1], "byBookmaker": {}}
-                        pid = entry.get("playerID")
-                        if pid:
-                            cur["playerID"] = pid
-                            if pid in names:
-                                g.setdefault("players", {}).setdefault(pid, names[pid])
-                    old = cur.setdefault("byBookmaker", {}).get(b) or {}
-                    if b in FAST and (_ts(old.get("lastUpdatedAt")) or 0) >= q[3]:
-                        continue
-                    cur["byBookmaker"][b] = {"odds": q[0], "available": True, "lastUpdatedAt": q[4]["lastUpdatedAt"],
-                                             **({q[1]: q[2]} if q[1] else {}), "sgo": True,
-                                             **({"deeplink": q[4]["deeplink"]} if q[4].get("deeplink") else
-                                                {"deeplink": old["deeplink"]} if old.get("deeplink") else {})}
-                    n["set"] += 1
-    if touched or ours_live:
-        of.set_reference_lines(touched + ours_live)
+                cur = {"oddID": odd_id, "statID": parts[0], "statEntityID": "-".join(parts[1:-3]), "periodID": parts[-3],
+                       "betTypeID": bt, "sideID": parts[-1], "opposingOddID": o["opp"], "byBookmaker": bb}
+                if o["playerID"]:
+                    cur["playerID"] = o["playerID"]
+                    if o["playerID"] in s["players"]:
+                        g.setdefault("players", {}).setdefault(o["playerID"], s["players"][o["playerID"]])
+                g["odds"][odd_id] = cur
+                n["set"] += len(bb)
+        of.set_reference_lines(ours)
     return n
 
 
@@ -199,23 +231,16 @@ def overlay(league: str, events: list[dict], now: float | None = None) -> list[d
     try:
         if not ON or not events or league not in LEAGUES:
             return events
-        from . import owls_feed as of
-        from . import owls_realtime
-        if (owls_realtime._state.get(of.SPORTS.get(league)) or {}).get("up"):
-            return events                    # Owls' own real-time Pinnacle is back for this sport
         _want[league] = now
         start()
         with _lock:
-            lv, lts, (pts, pre) = _live["events"], _live["ts"], _pre.get(league, (0.0, []))
-        if not lts and not pts:
-            return events                    # nothing read yet
-        _note[league] = apply(league, events, lv, lts, pre if now - pts <= 600 else [], now)
+            lv, lts, (pts, pre) = _live["games"], _live["ts"], _pre.get(league, (0.0, None))
+        _note[league] = apply(league, events, lv, lts, pre if pre is not None and now - pts <= PRE_OLD_S else None, time.time())
     except Exception:  # noqa: BLE001
         log.exception("sgo sharp overlay failed")
     return events
 
 
 def status(now: float | None = None) -> dict:
-    now = time.time() if now is None else now
-    return {"on": ON, "error": _err, "live_age_s": max(0.0, round(time.time() - _live["ts"], 1)) if _live["ts"] else None,
-            "live_games": len(_live["events"]), "applied": dict(_note)}
+    return {"on": ON, "error": _err["live"] or _err["pre"], "live_age_s": round(time.time() - _live["ts"], 1) if _live["ts"] else None,
+            "live_games": len(_live["games"]), "applied": dict(_note)}
