@@ -6175,3 +6175,6 @@ Check a line = search a player, set the number and the pick's payout, books' cha
 prices over 60 s old are ignored). Live props are read only while the page is used: Owls /props every 7 s + SportsGameOdds full live games every 12 s; Underdog's in-game board has no
 public feed (login 403), so its live lines are typed in. Placed entries (table `entries`, data/bet_test.db) are graded from box scores with the chance at the start. Built at 2am with no
 live games: the live parsers are tested on real data with the live flag set, not yet on a real live game. 78 of 78 Underdog 2-pick = 3.5x; other payouts say "isn't confirmed".
+
+**Sleep guard - 2026-12-01.** The Mac slept 4:24-5:14 am (battery 10%; caffeinate -i does not hold with the lid shut / battery low); on waking, Underdog-only updates were compared with 50-minute-old
+book prices. `ev_screener.SCAN_STALE_S` (240 s): Underdog updates are skipped, `ready()` / `entry.auto()` return nothing and the screener pages show a warning until a full scan. 21 picks recorded then are run=-1.

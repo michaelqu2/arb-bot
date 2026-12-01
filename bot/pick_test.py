@@ -125,6 +125,7 @@ class PickTest:
         self.first: dict = {}                # bkey -> first time seen at 0%+ (for ready())
         self.now_picks: list[dict] = []
         self.last: dict = {}
+        self.scan_ts = 0.0                   # last FULL scan (book prices); Underdog-only updates don't count
         self.last_settle = 0.0
         self.lock = threading.Lock()
 
@@ -146,6 +147,8 @@ class PickTest:
             for p in picks:
                 p["seen_s"] = now - self.first.setdefault(p["bkey"], now)
             self.now_picks = keep + picks
+            if apps is None:
+                self.scan_ts = now
         new = 0
         with bt._lock:
             c = conn()
@@ -196,6 +199,10 @@ class PickTest:
             self.last_settle = now
             threading.Thread(target=self._settle, daemon=True).start()
         return new
+
+    def old(self, now: float) -> float | None:
+        """Seconds since the last full scan when that's too long to use (the computer slept, the feed is down), else None."""
+        return now - self.scan_ts if self.scan_ts and now - self.scan_ts > es.SCAN_STALE_S else None
 
     @staticmethod
     def _settle():
@@ -265,8 +272,9 @@ def check(p: dict, now: float) -> list[str]:
 def ready(now: float | None = None) -> dict:
     """Picks passing every check, as 2-pick entries (different games), and the nearest misses."""
     now = time.time() if now is None else now
+    old = T.old(now)
     with T.lock:
-        ps = [dict(p) for p in T.now_picks if p["start"] - now > 0]
+        ps = [] if old else [dict(p) for p in T.now_picks if p["start"] - now > 0]
     for p in ps:
         p["why"] = check(p, now)
         p.pop("detail", None)
@@ -291,7 +299,7 @@ def ready(now: float | None = None) -> dict:
                     pp, mult = pp * x["p"], mult * x["mult"]
                 entries.append({"app": app, "app_name": APPS[app], "picks": legs, "payout": M * mult, "chance": pp, "ev": M * mult * pp - 1})
     return {"now": now, "entries": sorted(entries, key=lambda e: -e["ev"]), "singles": [p for p in ok if p["bkey"] not in used], "near": miss,
-            "checks": READY, "counts": {a: sum(p["app"] == a for p in ps) for a in APPS}, "apps": APPS}
+            "old": old, "checks": READY, "counts": {a: sum(p["app"] == a for p in ps) for a in APPS}, "apps": APPS}
 
 
 # --- reading -----------------------------------------------------------------------

@@ -425,6 +425,7 @@
 @media (min-width: 900px){.pklines{min-width:170px}}
 .pkl{display:inline-block;padding:1px 6px;border-radius:6px;border:1px solid var(--line,#ccc);margin:0 3px 3px 0;font-family:var(--mono,monospace)}
 .pkl.diff{border-color:#c77;color:#c55}
+.oldwarn{border:1px solid var(--gold);color:var(--gold);border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:14px}
 .rdy{border:1px solid var(--border-2);border-radius:12px;padding:16px 18px;margin:0 0 18px;background:var(--panel)}
 .rdy h3{margin:0 0 4px;font-size:18px}.rdy p{margin:4px 0;max-width:900px;font-size:13px}.rdy ul{margin:6px 0;padding-left:18px;font-size:13px}.rdy li{margin:4px 0}
 .pl{border-top:1px solid var(--border);padding:10px 0}
@@ -591,6 +592,7 @@
 </aside>
 
 <main>
+<div id="old" class="oldwarn" hidden></div>
 <div id="banner"></div>
 
 <section id="view-board">
@@ -1083,6 +1085,9 @@ function render() {
     + (PAGE === 'pickem' && udTs ? ` · Underdog board ${ago(udTs)} old` : '') : '';
   const reason = {no_key: 'There is no SportsGameOdds key in <code>.env</code> yet.', rejected: `SportsGameOdds rejected the key (${esc(D.key.message || '')}).`,
     unreachable: 'SportsGameOdds could not be reached.', not_checked: 'Checking the SportsGameOdds key…'}[D.key.reason] || '';
+  const oldS = !demo && D.updated_ts ? Date.now() / 1000 - D.updated_ts : 0;
+  $('old').hidden = oldS < 240;
+  $('old').textContent = oldS < 240 ? '' : `Book prices are ${ago(D.updated_ts)} old (the computer may have been asleep). Don't bet from this page until they refresh.`;
   $('banner').innerHTML = demo
     ? `<div class="banner demo"><b>Demo data — made-up odds.</b> ${reason} Put the key in <code>.env</code> as <code>SPORTSGAMEODDS_API_KEY=…</code>
        and save; within a minute this page switches to live odds by itself (no restart).</div>`

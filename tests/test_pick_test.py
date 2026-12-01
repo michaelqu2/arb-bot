@@ -101,3 +101,26 @@ def test_old_prices_leave_the_consensus_only_while_others_remain():
     assert set(f["best_books"]) == {"fanduel", "draftkings", "betmgm"} and "caesars" in f["mkt_dropped"]
     T2 = {k: T[k] for k in ("fanduel", "draftkings", "caesars")}
     assert set(es.pickem_fair(en("-110", T2), en("-110", T2), 2.5, None, True)["best_books"]) == set(T2)
+
+
+def test_nothing_is_ready_when_the_last_full_scan_is_old(monkeypatch):
+    t = pt.PickTest()
+    monkeypatch.setattr(pt, "T", t)
+    t.now_picks = [{"start": 1e12}]
+    t.scan_ts = NOW - 3000                       # the computer slept
+    r = pt.ready(NOW)
+    assert r["old"] == 3000 and r["entries"] == r["singles"] == r["near"] == []
+    from bot import entry
+    monkeypatch.setattr(entry.time, "time", lambda: NOW)
+    t.now_picks = [{"start": 1e12, "app": "underdog", "edge": .1, "flags": [], "event_id": "e"}]
+    assert entry.auto("underdog", 2)["legs"] == []
+
+
+def test_underdog_update_is_ignored_when_book_prices_are_old(monkeypatch):
+    from bot import ev_screener as es, pickem_board
+    s = es.Screener()
+    s._ud_idx = {1: 1}
+    s.state = {"updated_ts": NOW - 3000, "pickem": ["x"]}
+    monkeypatch.setattr(pickem_board, "underdog_rows", lambda *a: [{"key": "k", "book": "underdog"}])
+    s.on_underdog_board([], NOW)
+    assert s.state["pickem"] == ["x"]

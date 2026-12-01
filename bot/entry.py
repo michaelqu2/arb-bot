@@ -360,7 +360,7 @@ def auto(app: str, n: int) -> dict:
     from . import pick_test as pt
     now = time.time()
     with pt.T.lock:
-        ps = [p for p in pt.T.now_picks if p["app"] == app and p["start"] > now + 120 and (p["edge"] or 0) > 0 and not p["flags"]]
+        ps = [] if pt.T.old(now) else [p for p in pt.T.now_picks if p["app"] == app and p["start"] > now + 120 and (p["edge"] or 0) > 0 and not p["flags"]]
     ps = sorted(ps, key=lambda p: (len(pt.check({**p}, now)) > 1, -(p["edge"] or 0)))
     legs, games = [], set()
     for p in ps:

@@ -456,6 +456,7 @@ MKT_MAX_HOLD = float(os.getenv("SCREENER_MKT_MAX_HOLD", "0.10"))
 # of them 4+ pts off); at 10-12% 65% are 4+ pts off and 12%+ 80%, nearly all toward the under. Was 10%.
 MKT_MAX_HOLD_EXCHANGE = float(os.getenv("SCREENER_MKT_MAX_HOLD_EXCHANGE", "0.04"))
 # a pick'em fair price ignores a book this much older than the newest one at the number, while 3+ others remain
+SCAN_STALE_S = 240.0    # book prices older than this (last full scan) are never used for a pick'em pick
 PICKEM_OLD_S = 900
 
 
@@ -1355,8 +1356,8 @@ class Screener:
         rows = pickem_board.underdog_rows(picks, idx, now)
         with self.lock:
             st = self.state
-            if not st.get("updated_ts"):
-                return
+            if not st.get("updated_ts") or now - st["updated_ts"] > SCAN_STALE_S:
+                return                    # computer slept / feed down: never compare a fresh app line with old book prices
             for x in rows:
                 x["first_seen_ts"] = self.first_seen.setdefault(x["key"], now)
             try:
