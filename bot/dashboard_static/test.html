@@ -251,30 +251,20 @@
 <body>
 <header class="topnav">
   <a class="brand" href="/">Bet<i>·</i>Tracker</a>
-  <nav class="pages" aria-label="Pages">
-    <a href="/">Bet Tracker</a>
-    <a href="/screener">+EV Screener</a>
-    <a href="/arbs">Arb Screener</a>
-    <a href="/pickem">Pick'em</a>
-    <a href="/game">Game</a>
-    <a href="/predicts">FanDuel Predicts</a>
-    <a href="/sim" class="on">Simulation</a>
-    <a href="/moves">Book Moves</a>
-  </nav>
+  <nav class="pages" id="nav" aria-label="Pages"></nav><script src="/nav.js"></script>
   <span class="sp"></span>
   <span class="status" id="status"><i></i><span>loading</span></span>
 </header>
 <main class="tb">
   <div class="head"><div><h1>What <i>works</i></h1><div class="line"><span class="meta" id="meta"></span></div></div>
-    <div class="tagline">Every +EV price your dashboard shows, paper-bet with $10 at the real order book, then judged by the exchange's own price later.</div></div>
+    <div class="tagline">Every +EV bet your dashboards show, paper-bet at real prices, then judged by what happened next.</div></div>
   <div class="bar">
-    <div class="sw" id="phase"><button data-v="pregame">Pregame</button><button data-v="live">Live</button></div>
+    <div class="sw" id="phase"><button data-v="pregame">Pregame</button><button data-v="live">Live</button><button data-v="pickem">Pick'em</button></div>
     <span class="small" id="line"></span><span class="sp"></span>
     <select class="field" id="run" aria-label="Which test"></select>
-    <a class="small" href="/sim/archive">Runs before Dec 1 →</a>
     <button class="btn" id="reset">Start a new test</button>
   </div>
-  <div class="tbl"><table><thead><tr><th class="nosort">Bet when</th><th class="nosort">Kalshi</th><th class="nosort">Polymarket US</th><th class="nosort">Crypto.com</th><th class="nosort">Sportsbooks (comparison)</th></tr></thead><tbody id="board"></tbody></table></div>
+  <div class="tbl"><table><thead><tr><th class="nosort">Bet when</th><th class="nosort" data-h="0"></th><th class="nosort" data-h="1"></th><th class="nosort" data-h="2"></th><th class="nosort" data-h="3"></th></tr></thead><tbody id="board"></tbody></table></div>
   <p class="note" id="legend"></p>
   <div class="panel" id="panel"></div>
   <details class="how"><summary>How this is judged</summary>
@@ -282,6 +272,7 @@
     <p><b>Later price</b> is the same exchange's own middle price. Pregame: its last one before the start (your CLV). Live: 60 seconds later. The percentage is that price against everything paid, fee included, so above 0% means you'd have beaten it even after the fee.</p>
     <p><b>Ranges</b> in brackets are 95% and count games, not bets, because bets on one game win and lose together.</p>
     <p><b>Verdicts.</b> Too early: under 50 bets with a later price, or under 15 games. Fails: the whole range is below 0. Unclear: the range includes 0. Promising: the whole range is above 0. Works: promising, plus 200+ finished bets that made money. With 9 strategies on 4 venues, expect one to look good by luck; trust it when it repeats in a new test.</p>
+    <p><b>Pick'em</b> picks are priced per pick: the chance needed is the app's break-even (Underdog 2 picks at 3.5x = 53.5%, Sleeper's standard pick = 56.2%, Pick6 3 picks at 6x = 55.0%) divided by that pick's own payout multiplier.</p>
     <p><b>Sportsbooks</b> are the best regular-book price at 2%+, only to check whether +EV works there when it doesn't on exchanges.</p>
   </details>
 </main>
@@ -292,7 +283,8 @@ const sp = (x, d = 1) => x == null ? '—' : (x >= 0 ? '+' : '') + (100 * x).toF
 const cents = x => x == null ? '—' : (100 * x).toFixed(1) + '¢', usd = x => x == null ? '—' : (x < 0 ? '-$' : '+$') + Math.abs(x).toFixed(2);
 const cl = x => x == null ? '' : x > 0 ? ' style="color:var(--ev)"' : ' style="color:var(--red)"';
 const rng = t => !t ? '—' : `<span${cl(t[0])}>${sp(t[0])}</span>` + (t[1] == null ? '' : ` <span class="small">(${sp(t[1])} to ${sp(t[2])})</span>`);
-const VN = {kalshi: 'Kalshi', polymarket: 'Polymarket US', cdna: 'Crypto.com', books: 'Sportsbooks'}, VK = ['kalshi', 'polymarket', 'cdna', 'books'];
+const VN = {kalshi: 'Kalshi', polymarket: 'Polymarket US', cdna: 'Crypto.com', books: 'Sportsbooks (comparison)', underdog: 'Underdog', sleeper: 'Sleeper', pick6: 'Pick6', prizepicks: 'PrizePicks (payout assumed)'};
+const VKS = {bets: ['kalshi', 'polymarket', 'cdna', 'books'], pickem: ['underdog', 'sleeper', 'pick6', 'prizepicks']}, VK = () => VKS[S.phase === 'pickem' ? 'pickem' : 'bets'];
 const VD = {early: 'Too early', works: 'Works', promising: 'Promising', unclear: 'Unclear', fails: 'Fails'};
 const BYS = [['', 'None'], ['bet', 'Bet type'], ['league', 'League'], ['edge', 'Edge size'], ['time', 'Time before start'], ['sharps', 'Sharp books'], ['price', 'Price'], ['spread', 'Bid/ask gap']];
 let S = {phase: 'pregame', strategy: 'all', venue: 'kalshi', by: '', run: 0}, J = null, OPEN = null;
@@ -306,34 +298,42 @@ async function load() {
 function cell(r, v) {
   const s = r.v[v], on = S.strategy === r.key && S.venue === v;
   if (!s.n) return `<td class="cell${on ? ' on' : ''}" data-s="${r.key}" data-v="${v}"><span class="small">No bets yet</span></td>`;
-  return `<td class="cell${on ? ' on' : ''}" data-s="${r.key}" data-v="${v}"><span class="vd ${s.verdict}">${VD[s.verdict]}</span><div class="mono"${s.clv ? cl(s.clv[0]) : ''}>${s.clv ? sp(s.clv[0]) : '—'} <span class="small">later price</span></div><div class="small">${s.n} bets, ${s.games} games${s.graded ? `, result ${sp(s.result && s.result[0])}` : ''}</div></td>`;
+  return `<td class="cell${on ? ' on' : ''}" data-s="${r.key}" data-v="${v}"><span class="vd ${s.verdict}">${VD[s.verdict]}</span><div class="mono"${s.clv ? cl(s.clv[0]) : ''}>${s.clv ? sp(s.clv[0]) : '—'} <span class="small">later price</span></div><div class="small">${s.n} ${S.phase === 'pickem' ? 'pick' : 'bet'}${s.n === 1 ? '' : 's'}, ${s.games} game${s.games === 1 ? '' : 's'}${s.graded ? `, result ${sp(s.result && s.result[0])}` : ''}</div></td>`;
 }
 function render() {
-  const j = J, live = S.phase === 'live', t = j.last[S.phase], on = t && j.now - t.ts < 300;
+  const j = J, live = S.phase === 'live', pk = S.phase === 'pickem', t = j.last[S.phase], on = t && j.now - t.ts < 300;
   $('status').lastElementChild.textContent = j.run !== j.current ? 'finished test' : on ? 'recording' : live ? 'no live games' : 'waiting';
+  if (!VK().includes(S.venue)) S.venue = VK()[0];
+  if (!j.board.some(r => r.key === S.strategy)) S.strategy = 'all';
+  document.querySelectorAll('[data-h]').forEach(h => h.textContent = VN[VK()[+h.dataset.h]]);
   document.querySelectorAll('#phase button').forEach(b => b.classList.toggle('on', b.dataset.v === S.phase));
   const r0 = j.runs.find(r => r.id === j.run);
   $('meta').textContent = `${r0.name} · since ${new Date(1000 * r0.started).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}`;
-  $('line').textContent = `${j.counts.pregame.toLocaleString()} pregame and ${j.counts.live.toLocaleString()} live sides saved`;
+  $('line').textContent = pk ? `${j.counts.pickem.toLocaleString()} picks saved` : `${j.counts.pregame.toLocaleString()} pregame and ${j.counts.live.toLocaleString()} live sides saved`;
   $('run').innerHTML = j.runs.map(r => `<option value="${r.id}"${r.id === j.run ? ' selected' : ''}>${esc(r.name)}${r.id === j.current ? ' (now)' : ''}</option>`).join('');
   $('run').hidden = j.runs.length < 2; $('reset').hidden = j.run !== j.current;
-  $('board').innerHTML = j.board.map(r => `<tr><td class="wrap"><b>${esc(r.name)}</b><div class="small">${esc(r.text)}</div></td>${VK.map(v => cell(r, v)).join('')}</tr>`).join('');
-  $('legend').textContent = live ? 'Later price = the same exchange\'s own middle price 60 seconds after the bet, against what we paid with the fee. Click a cell for details.' : 'Later price = the same exchange\'s own closing price (your CLV), against what we paid with the fee. Click a cell for details.';
+  $('board').innerHTML = j.board.map(r => `<tr><td class="wrap"><b>${esc(r.name)}</b><div class="small">${esc(r.text)}</div></td>${VK().map(v => cell(r, v)).join('')}</tr>`).join('');
+  $('legend').textContent = pk ? 'Later price = the books\' last chance before the start at your number, against the app\'s payout (above 0% = still +EV at the start). Missed = the app had already moved the line or cut the payout when we looked again. Click a cell for details.' : live ? 'Later price = the same exchange\'s own middle price 60 seconds after the bet, against what we paid with the fee. Click a cell for details.' : 'Later price = the same exchange\'s own closing price (your CLV), against what we paid with the fee. Click a cell for details.';
   panel();
 }
 function panel() {
-  const r = J.board.find(x => x.key === S.strategy) || J.board[0], s = r.v[S.venue], live = S.phase === 'live';
-  const rows = J.recent.filter(b => ({kalshi_bot: 'kalshi', polymarket_bot: 'polymarket', cdna: 'cdna'}[b.book] || 'books') === S.venue).slice(0, 60);
+  const r = J.board.find(x => x.key === S.strategy) || J.board[0], s = r.v[S.venue], live = S.phase === 'live', pk = S.phase === 'pickem';
+  const rows = J.recent.filter(b => (pk ? b.book : {kalshi_bot: 'kalshi', polymarket_bot: 'polymarket', cdna: 'cdna'}[b.book] || 'books') === S.venue).slice(0, 60);
   const sect = J.split.filter(x => x.venue === S.venue);
   const n = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
-  $('panel').innerHTML = `<h2>${esc(r.name)} on ${VN[S.venue]}, ${S.phase}</h2><div class="small">${esc(r.text)} · <span class="vd ${s.verdict}">${VD[s.verdict]}</span></div>
-  <div class="nums">${n(s.n, `bets in ${s.games} games`)}${n(s.n + s.missed ? pc(s.missed / (s.n + s.missed)) : '—', 'missed (price gone in 1 s)')}${n(sp(s.ev), 'edge promised')}${n(rng(s.clv), live ? 'own price 60 s later' : 'own closing price (CLV)')}${n(s.beat == null ? '—' : pc(s.beat), 'beat it after the fee')}${n(rng(s.sharp), live ? 'sharp price 60 s later' : 'sharp price at the close')}${n(rng(s.result), `result, ${s.won}-${s.graded - s.won}`)}${n(s.graded ? `<span${cl(s.profit)}>${usd(s.profit)}</span>` : '—', 'profit on finished bets')}${n(s.avail == null ? '—' : '$' + Math.round(s.avail).toLocaleString(), 'typical amount available')}</div>
-  <div class="small">Break down by</div><div class="chips">${BYS.map(([k, l]) => `<button data-by="${k}" class="${S.by === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  $('panel').innerHTML = `<h2>${esc(r.name)} on ${VN[S.venue]}${pk ? '' : ', ' + S.phase}</h2><div class="small">${esc(r.text)} · <span class="vd ${s.verdict}">${VD[s.verdict]}</span></div>
+  <div class="nums">${n(s.n, `bets in ${s.games} games`)}${n(s.n + s.missed ? pc(s.missed / (s.n + s.missed)) : '—', pk ? 'missed (gone when we looked again)' : 'missed (price gone in 1 s)')}${n(sp(s.ev), 'edge promised')}${n(rng(s.clv), pk ? 'edge left at the start' : live ? 'own price 60 s later' : 'own closing price (CLV)')}${n(s.beat == null ? '—' : pc(s.beat), pk ? 'still +EV at the start' : 'beat it after the fee')}${pk ? n(s.app_moved && s.app_moved.n ? `${s.app_moved.with} / ${s.app_moved.against}` : '—', 'app moved its line your way / against') : n(rng(s.sharp), live ? 'sharp price 60 s later' : 'sharp price at the close')}${n(rng(s.result), `result, ${s.won}-${s.graded - s.won}`)}${n(s.graded ? `<span${cl(s.profit)}>${usd(s.profit)}</span>` : '—', pk ? 'if every pick were a $10 bet at its break-even price' : 'profit on finished bets')}${pk ? n(s.need == null ? '—' : `${pc(s.won / s.graded)} vs ${pc(s.need)}`, 'won vs needed') : n(s.avail == null ? '—' : '$' + Math.round(s.avail).toLocaleString(), 'typical amount available')}</div>
+  <div class="small">Break down by</div><div class="chips">${BYS.map(([k, l]) => [k, pk ? {price: 'Payout', spread: 'Over/under', bet: 'Stat'}[k] || l : l]).map(([k, l]) => `<button data-by="${k}" class="${S.by === k ? 'on' : ''}">${l}</button>`).join('')}</div>
   ${sect.length ? `<div class="tbl"><table><thead><tr><th class="nosort">Group</th><th class="nosort r">Bets</th><th class="nosort r">Games</th><th class="nosort r">Edge promised</th><th class="nosort r">Later price</th><th class="nosort r">Result</th><th class="nosort">Verdict</th></tr></thead><tbody>${sect.map(x => `<tr><td>${esc(x.group)}</td><td class="r mono">${x.n}</td><td class="r mono">${x.games}</td><td class="r mono">${sp(x.ev)}</td><td class="r mono">${rng(x.clv)}</td><td class="r mono">${rng(x.result)}</td><td><span class="vd ${x.verdict}">${VD[x.verdict]}</span></td></tr>`).join('')}</tbody></table></div>` : ''}
   <h3 style="margin:20px 0 6px;font-size:15px">Latest bets</h3>
-  <div class="tbl"><table><thead><tr><th class="nosort">When</th><th class="nosort">Bet</th><th class="nosort r">Paid + fee</th><th class="nosort r">Sharp fair</th><th class="nosort r">Edge</th><th class="nosort r">Books agreeing</th><th class="nosort r">Later price</th><th class="nosort">Result</th></tr></thead><tbody>${rows.map(b => `<tr class="row" data-id="${b.id}"><td class="mono">${new Date(1000 * b.ts).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</td><td class="wrap"><b>${esc(b.selection)}</b><div class="small">${esc(b.game)}${S.venue === 'books' ? ' · ' + esc(b.book_name) : ''}${b.filled === false ? ' · missed' : ''}</div></td><td class="r mono">${cents(b.cost)}</td><td class="r mono">${cents(b.fair)}</td><td class="r mono">${sp(b.ev)}</td><td class="r mono">${b.n_books ? b.n_agree + ' of ' + b.n_books : '—'}</td><td class="r mono"${b.later == null ? '' : cl(b.later / b.cost - 1)}>${b.later == null ? '—' : cents(b.later)}</td><td>${b.result ? esc(b.result[0].toUpperCase() + b.result.slice(1)) : '—'}</td></tr>${OPEN && OPEN.id === b.id ? `<tr class="more"><td colspan="8">${more(OPEN)}</td></tr>` : ''}`).join('') || '<tr><td colspan="8" class="small">No bets yet.</td></tr>'}</tbody></table></div>`;
+  <div class="tbl"><table><thead><tr><th class="nosort">When</th><th class="nosort">Bet</th><th class="nosort r">${pk ? 'Needs' : 'Paid + fee'}</th><th class="nosort r">${pk ? 'Books say' : 'Sharp fair'}</th><th class="nosort r">Edge</th><th class="nosort r">Books agreeing</th><th class="nosort r">Later price</th><th class="nosort">Result</th></tr></thead><tbody>${rows.map(b => `<tr class="row" data-id="${b.id}"><td class="mono">${new Date(1000 * b.ts).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</td><td class="wrap"><b>${esc(b.selection)}</b><div class="small">${esc(b.game)}${S.venue === 'books' ? ' · ' + esc(b.book_name) : ''}${b.filled === false ? ' · missed' : ''}</div></td><td class="r mono">${pk ? pc(b.cost) : cents(b.cost)}</td><td class="r mono">${pk ? pc(b.fair) : cents(b.fair)}</td><td class="r mono">${sp(b.ev)}</td><td class="r mono">${b.n_books ? b.n_agree + ' of ' + b.n_books : '—'}</td><td class="r mono"${b.later == null ? '' : cl(b.later / b.cost - 1)}>${b.later == null ? '—' : pk ? pc(b.later) : cents(b.later)}</td><td>${b.result ? esc(b.result[0].toUpperCase() + b.result.slice(1)) : '—'}</td></tr>${OPEN && OPEN.id === b.id ? `<tr class="more"><td colspan="8">${more(OPEN)}</td></tr>` : ''}`).join('') || '<tr><td colspan="8" class="small">No bets yet.</td></tr>'}</tbody></table></div>`;
 }
 function more(b) {
+  if (S.phase === 'pickem') {
+    const d = b.detail, need = b.be / b.mult, L = Object.entries(d.books || {}).sort((x, y) => y[1] - x[1]).map(([k, p]) => `<span${cl(p - need)}>${esc(b.names[k] || k)} ${pc(p)}</span>`).join(', ') || '—';
+    const N = Object.entries(d.numbers || {}).map(([k, v]) => `${esc(b.names[k] || k)} ${v}`).join(', ') || '—', w = k => b.marks[k] == null ? '—' : b.marks[k] ? 'still there' : 'gone';
+    return `<div class="nums" style="margin:6px 0"><div><b>${pc(need)}</b><span>chance needed (payout x${b.mult.toFixed(2)})</span></div><div><b>${b.p_best == null ? '—' : pc(b.p_best)}</b><span>books at this number say</span></div><div><b>${b.n_fresh} of ${b.n_best}</b><span>books updated within 5 min</span></div><div><b>${w('10')} / ${w('60')} / ${w('300')}</b><span>on the app after 10 s / 1 min / 5 min</span></div><div><b>${b.app_line ?? '—'}</b><span>the app's last line (yours ${b.line})</span></div></div><p><b>Each book's chance of your side</b> (green = beats what's needed): ${L}</p><p><b>Each book's number:</b> ${N}</p>${(d.flags || []).length ? `<p><b>Warnings:</b> ${d.flags.map(esc).join('; ')}</p>` : ''}${b.actual != null ? `<p><b>Final:</b> ${b.actual}</p>` : ''}`;
+  }
   const d = b.detail, P = (o) => Object.entries(o || {}).sort((x, y) => y[1] - x[1]).map(([k, p]) => `<span${cl(p - b.cost)}>${esc(b.names[k] || k)} ${cents(p)}</span>`).join(', ') || '—';
   const mk = Object.entries(b.marks).filter(([k, v]) => v && !k.startsWith('f')).sort((x, y) => x[0] - y[0]).map(([k, v]) => `${+k < 60 ? k + ' s' : +k / 60 + ' min'}: ${cents(v[0])}`).join(', ') || '—';
   return `<div class="nums" style="margin:6px 0">
@@ -345,7 +345,7 @@ document.addEventListener('click', async e => {
   if (c) { S.strategy = c.dataset.s; S.venue = c.dataset.v; OPEN = null; save(); await load(); $('panel').scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
   else if (p) { S.phase = p.dataset.v; OPEN = null; save(); load(); }
   else if (by) { S.by = by.dataset.by; save(); load(); }
-  else if (row) { const id = +row.dataset.id; OPEN = OPEN && OPEN.id === id ? null : await (await fetch('/api/test?bet=' + id)).json(); panel(); }
+  else if (row) { const id = +row.dataset.id; OPEN = OPEN && OPEN.id === id ? null : await (await fetch(`/api/test?bet=${id}&phase=${S.phase}`)).json(); panel(); }
 });
 $('run').onchange = e => { S.run = +e.target.value; OPEN = null; load(); };
 $('reset').onclick = async () => {

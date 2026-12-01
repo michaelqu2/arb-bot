@@ -150,13 +150,44 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(e)}, status=500)
         elif url.path in ("/sim", "/sim.html"):
             self._send_file("test.html", "text/html")
-        elif url.path == "/sim/archive":                 # every run before 2026-12-01, read-only
+        elif url.path == "/sim/archive":                 # every run before 2026-12-01, as one table
+            self._send_file("archive.html", "text/html")
+        elif url.path == "/sim/run":                     # one old run in full (the old simulation page, read-only)
             self._send_file("sim.html", "text/html")
+        elif url.path == "/nav.js":
+            self._send_file("nav.js", "application/javascript")
+        elif url.path == "/status":
+            self._send_file("status.html", "text/html")
+        elif url.path == "/api/status":
+            try:
+                from . import board_health
+                from .ev_screener import SCREENER
+                self._send_json(board_health.api(SCREENER.state))
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"error": str(e)[:200]}, 500)
+        elif url.path == "/api/archive":
+            try:
+                from . import sim_archive
+                self._send_json(sim_archive.api())
+            except Exception as e:  # noqa: BLE001
+                log.exception("archive")
+                self._send_json({"error": str(e)[:200]}, 500)
+        elif url.path == "/api/pickem/ready":
+            try:
+                from . import pick_test
+                self._send_json(pick_test.ready())
+            except Exception as e:  # noqa: BLE001
+                log.exception("ready")
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/test":
             try:
                 from . import bet_test
                 q = {k: v[0] for k, v in parse_qs(url.query).items()}
-                if q.get("bet"):
+                if q.get("phase") == "pickem":
+                    from . import pick_test
+                    self._send_json((pick_test.pick_detail(int(q["bet"])) or {"error": "no such pick"}) if q.get("bet") else
+                                    pick_test.api(int(q.get("run") or 0) or None, q.get("by", ""), q.get("strategy", "all")))
+                elif q.get("bet"):
                     self._send_json(bet_test.bet(int(q["bet"])) or {"error": "no such bet"})
                 else:
                     self._send_json(bet_test.api(int(q.get("run") or 0) or None, q.get("phase", "pregame"), q.get("by", ""), q.get("strategy", "all")))

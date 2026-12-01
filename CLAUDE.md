@@ -6157,3 +6157,14 @@ spread, size, ages, first 5 book levels. A side is saved again only when its cla
 book (never lost when the line moves): 1 s (gone = "missed", not a bet) .. 5 min live / 1 h pregame, last mid before the start (own CLV), sharp fair later, Kalshi's own
 result (others: final score). 9 fixed STRATEGIES x 4 venues, pregame and live separate, verdict from own CLV after fee with ranges over games. Reset = new test, old kept.
 Runs before Dec 1: /sim/archive (old page, read-only).
+
+**Pick'em test, feed status, one navigation, past runs as columns - 2026-12-01.** `bot/pick_test.py` (table `picks` in data/bet_test.db): every Underdog / Sleeper / Pick6 (real payouts)
++ PrizePicks (standard payout assumed, near-even only) pick any pricing method calls +EV, saved the moment it happens (after every Underdog board change + every scan), then: still on
+the app 10 s / 1 min / 5 min later, the app's last line and payout, the books' last chance at our number, the result. 9 fixed strategies (sharp / every book / exchanges / fresh /
+"books moved, app didn't" / ready...), Pick'em tab on /sim. `ready()` + the "Ready to place" box on /pickem: 2%+ edge, 3+ books at the exact number, 2+ updated < 5 min, books within 5 pts,
+60%+ agree, 45 s on the board, no sharp disagreement -> 2-pick entries (Pick6: 3), never PrizePicks. Underdog payouts confirmed from Michael's entries: 2 picks 3.5x (78x), 5 picks 20x.
+REAL FIX: an exchange's two-way price is a fair price only under a 4% gap (`MKT_MAX_HOLD_EXCHANGE`, was 10%; Novig was 4+ pts off on 65-80% of props over 10%, biased to the under) and
+pick'em fairs drop a book 15+ min older than the newest while 3+ remain. `bot/board_health.py` + /status: every book's price age, distance from the rest, share too wide, per-app coverage.
+`nav.js` = one grouped navigation (Find bets / Test / Track) on every page; /sim/archive = past runs as columns (`bot/sim_archive.py`), /sim/run?run=N = one old run in full.
+Audit that day: 1,600 Underdog / 1,377 Sleeper / 499 Pick6 lines matched, 0 errors; unmatched Underdog lines = stats with no book price (NHL 398, TDs, first scorer), FIFA and tennis (not covered).
+Graded lab picks (1,889): fair chances honest (56% said -> 64% won, 51-52% -> 53%).

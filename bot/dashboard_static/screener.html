@@ -425,21 +425,16 @@
 @media (min-width: 900px){.pklines{min-width:170px}}
 .pkl{display:inline-block;padding:1px 6px;border-radius:6px;border:1px solid var(--line,#ccc);margin:0 3px 3px 0;font-family:var(--mono,monospace)}
 .pkl.diff{border-color:#c77;color:#c55}
+.rdy{border:1px solid var(--border-2);border-radius:12px;padding:16px 18px;margin:0 0 18px;background:var(--panel)}
+.rdy h3{margin:0 0 4px;font-size:18px}.rdy p{margin:4px 0;max-width:900px;font-size:13px}.rdy ul{margin:6px 0;padding-left:18px;font-size:13px}.rdy li{margin:4px 0}
+.rent{border-top:1px solid var(--border);padding:10px 0}.rev{color:var(--ev);font-family:var(--mono);font-weight:600}.rdy summary{cursor:pointer;font-size:13px;margin-top:8px}
 </style>
 </head>
 <body>
 
 <header class="topnav">
   <a class="brand" href="/">Bet<i>/</i>Tracker</a>
-  <nav class="pages" aria-label="Pages">
-    <a href="/">Bet Tracker</a>
-    <a href="/screener" data-page="ev">+EV Screener<span class="cnt" id="topEv"></span></a>
-    <a href="/arbs" data-page="arbs">Arb Screener<span class="cnt" id="topArb"></span></a>
-    <a href="/pickem" data-page="pickem">Pick'em<span class="cnt" id="topPk"></span></a>
-    <a href="/game">Game</a>
-    <a href="/predicts">FanDuel Predicts</a>
-    <a href="/sim">Simulation</a><a href="/moves">Book Moves</a>
-  </nav>
+  <nav class="pages" id="nav" aria-label="Pages"></nav><script src="/nav.js"></script>
   <span class="sp"></span>
   <span class="status" id="status"><i></i><span>loading</span></span>
   <button class="btn icon" id="themeBtn" title="Light / dark (shared with the Bet Tracker)">◐</button>
@@ -598,6 +593,7 @@
     When the sharp fair price is a bigger favorite than the app's price (−148 vs −115), the pick is underpriced and <b>Edge</b> is the gap.
     <b>Lines</b> shows the sharp books' number next to every app's number; red = a different number. Click a row for every book's price on both sides.</div></details>
   <div class="pklive" data-only="pickem" id="pkLiveNote"></div>
+  <section class="rdy" id="rdy" data-only="pickem"></section>
   <div class="slip" id="slip" data-only="pickem"></div>
   <div class="tbl pktbl" data-only="pickem" id="pkTbl"><table>
     <thead><tr>
@@ -1683,6 +1679,19 @@ applyTheme();
 syncSide();
 setView(VIEW);
 load();
+async function loadReady() {
+  if (PAGE !== 'pickem') return;
+  let j; try { j = await (await fetch('/api/pickem/ready')).json(); } catch (e) { return; }
+  if (j.error) return;
+  const P = x => (100 * x).toFixed(1) + '%', sg = x => (x >= 0 ? '+' : '') + P(x), when = t => new Date(1000 * t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+  const pick = p => `<li><b>${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)}</b> <span class="dim">${esc(p.game)}, ${when(p.start)}${Math.abs(p.mult - 1) > .004 ? `, pays x${p.mult.toFixed(2)}` : ''}</span><div class="dim">Needs ${P(p.be / p.mult)}, books say ${P(p.p)} (${p.n_agree} of ${p.n_best} agree, ${p.n_fresh} fresh), edge ${sg(p.edge)}</div></li>`;
+  const c = j.checks;
+  $('rdy').innerHTML = `<h3>Ready to place</h3><p class="dim">${100 * c.edge}%+ edge, ${c.books}+ books at the app's exact number, ${c.fresh}+ of them updated in the last 5 minutes, books within ${100 * c.spread} points of each other, most agreeing, and still there on a second look. Paper-tested on the <a href="/sim">Simulation</a> page, under Pick'em. Check the line and payout in the app before you place it.</p>`
+    + (j.entries.length ? j.entries.map(e => `<div class="rent"><div><b>${esc(e.app_name)}, ${e.picks.length} picks</b> <span class="rev">${sg(e.ev)}</span> <span class="dim">pays ${e.payout.toFixed(2)}x, hits ${P(e.chance)} of the time</span></div><ul>${e.picks.map(pick).join('')}</ul></div>`).join('') : `<p><b>Nothing passes every check right now.</b></p>`)
+    + (j.singles.length ? `<p class="dim" style="margin-top:10px">Good picks waiting for a partner in another game:</p><ul>${j.singles.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span></li>`).join('')}</ul>` : '')
+    + (j.near.length ? `<details><summary>Closest to passing, and why not (${j.near.length})</summary><ul>${j.near.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span> <span class="dim">${p.why.map(esc).join('; ')}</span></li>`).join('')}</ul></details>` : '');
+}
+loadReady(); setInterval(loadReady, 10000);
 setInterval(load, PAGE === 'pickem' ? 10000 : 15000);   // server re-scans every ~60s; Underdog's board every ~10s
 setInterval(() => { if (D && VIEW !== 'mine') renderList(); }, 30000);   // countdowns
 </script>

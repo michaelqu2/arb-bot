@@ -265,15 +265,7 @@
 <body>
 <header class="topnav">
   <a class="brand" href="/">Bet<i>·</i>Tracker</a>
-  <nav class="pages" aria-label="Pages">
-    <a href="/">Bet Tracker</a>
-    <a href="/screener">+EV Screener</a>
-    <a href="/arbs">Arb Screener</a>
-    <a href="/pickem">Pick'em</a>
-    <a href="/game">Game</a>
-    <a href="/predicts">FanDuel Predicts</a>
-    <a href="/sim" class="on">Simulation</a><a href="/moves">Book Moves</a>
-  </nav>
+  <nav class="pages" id="nav" aria-label="Pages"></nav><script src="/nav.js"></script>
   <span class="sp"></span>
   <span class="status" id="status"><i></i><span>loading</span></span>
   <button class="btn icon" id="themeBtn" title="Light / dark (shared with the Bet Tracker)">◐</button>
@@ -281,7 +273,7 @@
 
 <div class="head">
   <div>
-    <h1>Past <i>runs</i></h1><div class="line"><a href="/sim" style="color:var(--accent)">← Back to the simulation</a></div>
+    <h1>Past <i>runs</i></h1><div class="line"><a href="/sim/archive" style="color:var(--accent)">← All past runs</a></div>
     <div class="line"><span class="meta" id="meta"></span></div>
   </div>
   <div class="tagline">What the screeners would have bet, by book: +EV bets, pick'em entries and arbs. Pregame is judged by the closing line; live by where the line went in the seconds after the bet.</div>
@@ -1054,7 +1046,7 @@ $('themeBtn').onclick = () => {
 window.addEventListener('storage', e => { if (e.key === 'betTrackerOptions') applyTheme(); });
 applyTheme();
 if (['now', 'settings'].includes(S.view)) S.view = 'books';
-if (!S.run) S.run = 2;          // archive: open on a past run
+S.run = +new URLSearchParams(location.search).get('run') || S.run || 2;          // opened from the past-runs table
 load();
 // a saved run is big and only changes when its last open bets are graded
 setInterval(() => { if (S.view !== 'settings' && (!isOld() || Date.now() - LOADED_AT > 300000)) load(); }, 30000);

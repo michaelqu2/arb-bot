@@ -85,6 +85,8 @@ def reset(name: str = "") -> dict:
         new = c.execute("INSERT INTO runs (name, started) VALUES (?,?)", (name.strip()[:60] or f"Test {rid + 1}", time.time())).lastrowid
         c.commit()
     T.have.clear()
+    from . import pick_test
+    pick_test.T.have.clear()
     return {"id": new}
 
 

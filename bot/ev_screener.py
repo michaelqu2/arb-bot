@@ -452,14 +452,18 @@ SHARP_MIN_HOLD = -0.005
 # real side and one empty one (2026-11-30: Polymarket Xavier Worthy 19.5 at -108 / -4900 "said"
 # 7.6% while every book said 50%) has no fair price in it.
 MKT_MAX_HOLD = float(os.getenv("SCREENER_MKT_MAX_HOLD", "0.10"))
-MKT_MAX_HOLD_EXCHANGE = float(os.getenv("SCREENER_MKT_MAX_HOLD_EXCHANGE", "0.10"))
+# 2026-12-01, measured on 1,900 live over/unders: an exchange with under 4% between its sides sits ~0.8 pt from the books' middle (0-2%
+# of them 4+ pts off); at 10-12% 65% are 4+ pts off and 12%+ 80%, nearly all toward the under. Was 10%.
+MKT_MAX_HOLD_EXCHANGE = float(os.getenv("SCREENER_MKT_MAX_HOLD_EXCHANGE", "0.04"))
+# a pick'em fair price ignores a book this much older than the newest one at the number, while 3+ others remain
+PICKEM_OLD_S = 900
 
 
 def bad_two_way(book: str, hold: float) -> str | None:
     """Why this book's own two sides can't be devigged into a fair price, or None. Pure."""
     if hold < SHARP_MIN_HOLD:
         return f"its two sides add up to {1 + hold:.1%} (under 100%), so one side is stale"
-    cap = MKT_MAX_HOLD_EXCHANGE if book in EXCHANGE_BOOKS else MKT_MAX_HOLD
+    cap = MKT_MAX_HOLD_EXCHANGE if book in EXCHANGE_BOOKS or book in ("matchbook", "betfairexchange", "sporttrade") else MKT_MAX_HOLD
     return f"{hold:.1%} gap between its two sides, too wide to mean anything" if hold > cap else None
 # A sharp book whose fair chance is this far (probability points) from BOTH the
 # other sharp books and the rest of the market is a lone outlier and dropped.
@@ -533,7 +537,6 @@ def sharp_check(fairs: dict, holds: dict, mkt: dict, tol: float = SHARP_OUTLIER,
 
 # Exchanges: two of them agreeing is strong evidence (2026-11-30: Browns +4.5 at Circa -110 while
 # Kalshi and Polymarket US both had ~40c - Circa's number was the stale one).
-EXCHANGE_BOOKS = ("kalshi_bot", "polymarket_bot", "cdna", "kalshi", "novig", "prophetexchange")
 
 
 def exchanges_disagree(book: str, fairs: dict, mkt: dict, qa: dict, qb: dict, flip: bool,
@@ -573,6 +576,12 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     others = {k: v for k in qa if k not in sharp_books and k not in PICKEM_BOOKS and (v := _two_way(qa, qb, k))}
     mkt_dropped = {k: why for k in others if (why := bad_two_way(k, 1 / qa[k][1] + 1 / qb[k][1] - 1))}
     others = {k: v for k, v in others.items() if k not in mkt_dropped}
+    upd = {k: min(qa[k][3] or 0, qb[k][3] or 0) for k in others if others[k][0] == ln}
+    newest = max(upd.values(), default=0)
+    for k in sorted(upd, key=upd.get):
+        if upd[k] and newest - upd[k] > PICKEM_OLD_S and sum(1 for j in others if others[j][0] == ln) > 3:
+            mkt_dropped[k] = f"its price is {(newest - upd[k]) / 60:.0f} minutes older than the newest one"
+            others = {j: v for j, v in others.items() if j != k}
     fairs = {k: v[1] for k, v in sharp_at.items() if v[0] == ln}
     mkt = {k: v[1] for k, v in others.items() if v[0] == ln}
     holds = {k: 1 / qa[k][1] + 1 / qb[k][1] - 1 for k in fairs}
@@ -612,6 +621,7 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
         best = sum(at.values()) / len(at)
     return {"p_over_best": best, "n_best": len(at), "best_books": at,
             "spread_best": max(at.values()) - min(at.values()) if len(at) >= 2 else None,
+            "best_upd": {k: round(min(qa[k][3] or 0, qb[k][3] or 0)) for k in at if k in qa and k in qb},
             "p_over": p_over, "n_sharp": len(fairs), "estimated": estimated, "sharp_books": fairs,
             "sharp_dropped": dropped, "check_flags": chk["flags"],
             # every book's own over/under price at exactly this line
@@ -1272,6 +1282,12 @@ class Screener:
             pickem_lab.LAB.record(out["pickem"], now)
         except Exception:  # noqa: BLE001
             log.exception("pick'em lab failed")
+        try:
+            from . import board_health, pick_test
+            pick_test.T.step(out["pickem"], now)
+            board_health.update(all_events, now)
+        except Exception:  # noqa: BLE001
+            log.exception("pick test failed")
         for x in out["pickem"]:
             x.pop("quotes", None)
         out["pickem_sources"] = {"underdog_board": bool(n_ud), "underdog_rows": n_ud, "underdog_error": ud_err, "more": more_status,
@@ -1340,8 +1356,14 @@ class Screener:
             if not st.get("updated_ts"):
                 return
             for x in rows:
-                x.pop("quotes", None)
                 x["first_seen_ts"] = self.first_seen.setdefault(x["key"], now)
+            try:
+                from . import pick_test
+                pick_test.T.step(rows, now, {"underdog"})
+            except Exception:  # noqa: BLE001
+                log.exception("pick test failed")
+            for x in rows:
+                x.pop("quotes", None)
             keep = [x for x in st.get("pickem", []) if x.get("book") != "underdog"]
             src = {**(st.get("pickem_sources") or {}), "underdog_board": bool(rows), "underdog_rows": len(rows),
                    "underdog_ts": now}
