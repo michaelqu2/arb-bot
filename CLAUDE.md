@@ -6253,3 +6253,11 @@ Pick'em test, 2026-12-02: new strategies `b3` (3+ books 2%+), `fddk` (FanDuel an
 FD-O-*; the Owls-vs-SGO feed race stops). New: a sharp (Pinnacle) PROP price > SCREENER_SHARP_PROP_OLD_S (60 s) older than the newest regular book at the same number is dropped (pickem_fair).
 Owls props books: FanDuel, DraftKings, Caesars, Novig, now BetMGM (no Hard Rock / ESPN / Fanatics / Bovada props on Owls). Dry run with it off (2am): Underdog entry lines matched 1,448 vs 2,079
 with SportsGameOdds, 2 above 0% vs 14 - fewer books per prop.
+
+**SportsGameOdds off; Owls at full speed on MVP — 2026-12-02** (Michael: "sportsgameodds ends today ... just use as many for now as
+needed for now for mvp. and when you need to switch tell me"). .env: `SGO_SHARP=0`, `OWLS_PACE=full`. `owls_client.allowed_per_minute()`
+returns OWLS_FULL_PER_MIN (380) until only OWLS_RESERVE (20,000) requests are left, then spreads that reserve over the rest of the month.
+`owls_client.status()["switch_plan"]` = under the reserve, or the plan runs out within OWLS_WARN_DAYS (1.5) at the last minute's pace
+and before the reset -> banner on the screener pages (`owls_plan` in /api/screener), a log warning and one Mac notification per
+process. First minute Owls-only: ~69 requests/min, so MVP's 300k/month lasts ~3 days -> Hall of Fame ($200, unlimited) expected
+needed around 2026-12-05/06.

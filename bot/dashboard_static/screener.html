@@ -1093,6 +1093,11 @@ function render() {
     ? `<div class="banner demo"><b>Demo data — made-up odds.</b> ${reason} Put the key in <code>.env</code> as <code>SPORTSGAMEODDS_API_KEY=…</code>
        and save; within a minute this page switches to live odds by itself (no restart).</div>`
     : !ok ? `<div class="banner off"><b>Not connected.</b> ${reason} Tick "Show demo data" under Adjust → Display to try the page.</div>` : '';
+  const op = D.owls_plan;
+  if (op && op.switch_plan && !demo)
+    $('banner').innerHTML += `<div class="banner off"><b>Time to switch Owls to Hall of Fame.</b> ${(op.remaining_month || 0).toLocaleString()} requests left this month`
+      + (op.days_left != null ? ` (about ${op.days_left < 1 ? Math.round(op.days_left * 24) + ' hours' : op.days_left.toFixed(1) + ' days'} at ${op.used_last_minute} a minute)` : '')
+      + `. Until then the readers slow down to make the rest last, so prices get older.</div>`;
   const evN = (D.bets || []).map(adj).filter(passes).length, arbN = (D.arbs || []).filter(passesArb).length, pkN = pkAll().filter(pkPasses).length;
   $('topEv').textContent = evN || ''; $('topArb').textContent = arbN || ''; $('topPk').textContent = pkN || '';
   $('cntBoard').textContent = ({arbs: arbN, pickem: pkN}[PAGE] ?? evN) || '';

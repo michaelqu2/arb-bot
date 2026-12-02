@@ -845,6 +845,17 @@ def _reload_key() -> None:
         config.SPORTSGAMEODDS_API_KEY = key
 
 
+def _owls_plan() -> dict | None:
+    """Owls plan usage for the pages (switch_plan = time to move to Hall of Fame)."""
+    if source() != "owls":
+        return None
+    try:
+        from bot import owls_client
+        return owls_client.status()
+    except Exception:
+        return None
+
+
 def key_status() -> dict:
     """Is the feed's key set and working, and on which plan?"""
     if source() == "owls":
@@ -1454,7 +1465,7 @@ class Screener:
         bets = list_bets()
         for b in bets:
             b["clv"] = bet_clv(b)
-        return {**st, "demo": demo, "key": self.key, "sharp_books": SHARP_BOOKS, "sharp_weights": SHARP_WEIGHTS, "fee_coef": price_fee_coef(), "book_fee": FEE_COEF,
+        return {**st, "owls_plan": _owls_plan(), "demo": demo, "key": self.key, "sharp_books": SHARP_BOOKS, "sharp_weights": SHARP_WEIGHTS, "fee_coef": price_fee_coef(), "book_fee": FEE_COEF,
                 "flat_fee": FLAT_FEE, "poll_s": POLL_S, "hours_ahead": HOURS_AHEAD, "pickem_books": PICKEM_BOOKS,
                 "leagues_configured": LEAGUES, "book_names": BOOK_NAMES, "now": time.time(),
                 "push": {"discord": bool(DISCORD_WEBHOOK), "min_ev": PUSH_MIN_EV, "books": PUSH_BOOKS,
