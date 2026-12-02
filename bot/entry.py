@@ -352,7 +352,15 @@ def live_board(now: float | None = None) -> dict:
                 continue
             out.append({"key": p["key"], "app": app, "app_name": APPS[app], "player": p["player"], "stat": p["stat"], "period": p["period"], "game": p["game"], "league": p["league"],
                         "live": True, "line": ln, "side": side, "p": c, "n": v["n"], "n_sharp": v["n_sharp"], "age": v["age"], "app_age": now - ts, "edge": c / be - 1, "spread": v["spread"]})
-    return {"now": now, "rows": sorted(out, key=lambda r: -r["edge"])[:150], "props": len(props), "games": sorted(games), "ts": LIVE.ts, "errors": dict(LIVE.err)}
+    from . import live_pick6                    # DraftKings Pick6's live lines (real payouts) from Owls
+    with live_pick6.REC.lock:
+        out += [dict(r, app_age=now - (live_pick6.REC.feed_ts.get(r["league"]) or now)) for r in live_pick6.REC.rows]
+    try:
+        p6 = live_pick6.summary()
+    except Exception:  # noqa: BLE001
+        p6 = None
+    return {"now": now, "rows": sorted(out, key=lambda r: -r["edge"])[:200], "props": len(props), "games": sorted(games), "ts": LIVE.ts, "errors": {**LIVE.err, **live_pick6.REC.err},
+            "pick6": p6}
 
 
 def auto(app: str, n: int) -> dict:

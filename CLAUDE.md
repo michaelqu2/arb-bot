@@ -6201,3 +6201,10 @@ a third of NBA/NHL, most NFL right now) are left off - whether his app shows the
 All Underdog pick'em results before this (pick test, lab, ready list) used the wrong payouts.
 Same evening, from test entries in his app: Eberle x1.89 + Ace Bailey x2.01 -> entry x3.64 (not 3.80: the entry payout is Underdog's quote, ~4% under the product, so each pick
 was briefly applied as a ~2%-per-pick cut, then REMOVED at Michael's request: one example isn't a rule; picks are counted at exactly the app's price and the page says the entry may pay less); a standard-price line (Klavzar, x1.87) + Eberle -> x3.5 flat. Standard-price lines stay off the page; Isaac Okoro's standard line wasn't in his app at all.
+
+**Live DraftKings Pick6 - 2026-12-01** (Michael: "yes, include them"). Owls' Pick6 copy (/api/v2/pick6/{sport}, ~8 s old) has the in-game lines with real per-side multipliers and the player's stat so far;
+`bot/pickem_more.py` skips them (pregame only). `bot/live_pick6.py` (LIVE_PICK6=0 off) reads them every 10 s while games are live, prices each side against the live books at EXACTLY that number
+(bot/entry.py's live props, < 60 s old, never estimated), shows them on the Pick'em Live tab, and records every pick reaching 0%+ once per (prop, number, side) in `live_picks` (data/bet_test.db) with
+follow-ups at +10/30/60/300 s (books' chance, still offered at that payout) and a box-score grade. First snapshot (8pm): 1,355 live lines, 201 sides with a book at the number, median -12%, 7 at 2%+
+(mostly one book). Payout = the 3-pick 6x assumption. Also: Underdog's live lines exist only for logged-in accounts (not on its public board or Owls' copy); a logged-in-window reader was
+discussed and NOT built (account risk).
