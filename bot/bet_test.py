@@ -31,7 +31,7 @@ log = logging.getLogger("arb_bot.bet_test")
 DB = os.getenv("BET_TEST_DB") or os.path.join(os.path.dirname(__file__), "..", "data", "bet_test.db")
 STAKE = 10.0
 EXCHANGES = ("kalshi_bot", "polymarket_bot", "cdna")
-FEE = {"kalshi_bot": 0.07, "polymarket_bot": 0.06, "cdna": 0.07}
+FEE = {"kalshi_bot": 0.07, "polymarket_bot": 0.11, "cdna": 0.07}   # Polymarket: 0.11 since at least 2026-12-01
 MAX_EV = 0.20
 MIN_BOOK_EV = 0.02                      # regular sportsbooks (comparison only)
 MAX_LIVE_SHARP_S = 20.0
@@ -491,6 +491,9 @@ def load(run: int) -> list[dict]:
             "sharp_age,n_books,n_agree,check_ok,marks,close_mid,close_fair,close_done,result,score,detail FROM bets WHERE run=? ORDER BY ts", (run,))]
     for r in rows:
         r["mk"] = json.loads(r.pop("marks") or "{}")
+        if r["book"] in FEE and r["price"]:          # re-price with today's fee (Polymarket went 0.06 -> 0.11; older bets were stored at 0.06)
+            r["cost"] = r["price"] + FEE[r["book"]] * r["price"] * (1 - r["price"])
+            r["ev"] = r["fair"] / r["cost"] - 1 if r["fair"] else r["ev"]
         try:
             d = json.loads(r.pop("detail") or "{}")
             r["d"] = {"sharp": d.get("sharp") or {}, "books": d.get("books") or {}}

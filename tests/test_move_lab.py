@@ -123,3 +123,11 @@ def test_gap_summary_one_per_proposition():
     out = ml.gap_summary([r, {**r, "mid": .2, "ask": .21}])
     k = next(x for x in out if x["tag"] == "M1" and x["venue"] == "kalshi")
     assert k["n"] == 1 and abs(k["move"] - .05) < 1e-9 and k["beat"] == 1 and k["graded"] == 1
+
+
+def test_polymarket_results_read_from_the_market():
+    from bot import move_lab as ml
+    assert ml.pm_result({"status": "MARKET_STATUS_RESOLVED", "outcomePrices": '["1","0"]'}) == "yes"
+    assert ml.pm_result({"status": "MARKET_STATUS_RESOLVED", "outcomePrices": '["0","1"]'}) == "no"
+    assert ml.pm_result({"status": "MARKET_STATUS_RESOLVED", "outcomePrices": '["0.5","0.5"]'}) is None     # fair-price settlement: not graded
+    assert ml.pm_result({"status": "MARKET_STATUS_OPEN", "outcomePrices": '["1","0"]'}) is None

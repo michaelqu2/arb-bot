@@ -610,7 +610,9 @@ SIMULATED_ORDER_LATENCY_MS = int(os.environ.get("SIMULATED_ORDER_LATENCY_MS", "3
 KALSHI_FEE_BASE_RATE = 0.07
 KALSHI_MLB_FEE_MULTIPLIER = 0.5
 KALSHI_FEE_COEF = KALSHI_FEE_BASE_RATE * KALSHI_MLB_FEE_MULTIPLIER  # 0.035
-POLYMARKET_FEE_COEF = 0.06
+# 2026-12-02: every Polymarket US market checked (40, all types incl. NBA/NHL lines and props) reports
+# feeCoefficient 0.11, not 0.06 - the taker fee went up. Override with POLYMARKET_FEE_COEF.
+POLYMARKET_FEE_COEF = float(os.getenv("POLYMARKET_FEE_COEF", "0.11"))
 
 # CFB, added 2026-09-12: Kalshi's five KXNCAAF* series all report
 # `fee_multiplier: 1` (confirmed live via /series/<ticker>) - the 0.5
@@ -620,7 +622,7 @@ POLYMARKET_FEE_COEF = 0.06
 # identical to MLB's, not assumed.
 KALSHI_CFB_FEE_MULTIPLIER = 1.0
 KALSHI_CFB_FEE_COEF = KALSHI_FEE_BASE_RATE * KALSHI_CFB_FEE_MULTIPLIER  # 0.07
-POLYMARKET_CFB_FEE_COEF = 0.06
+POLYMARKET_CFB_FEE_COEF = POLYMARKET_FEE_COEF
 
 # NFL, added 2026-09-13: Kalshi's five KXNFL* series all report
 # `fee_multiplier: 1` too (confirmed live), same as CFB - so NFL uses the
@@ -629,7 +631,7 @@ POLYMARKET_CFB_FEE_COEF = 0.06
 # families - identical to MLB/CFB's.
 KALSHI_NFL_FEE_MULTIPLIER = 1.0
 KALSHI_NFL_FEE_COEF = KALSHI_FEE_BASE_RATE * KALSHI_NFL_FEE_MULTIPLIER  # 0.07
-POLYMARKET_NFL_FEE_COEF = 0.06
+POLYMARKET_NFL_FEE_COEF = POLYMARKET_FEE_COEF
 
 # Tennis, added 2026-09-14: every one of Kalshi's confirmed tennis series
 # (KXATPMATCH/KXWTAMATCH/KXATPGTOTAL/KXWTAGTOTAL/KXATPGSPREAD/
@@ -640,7 +642,7 @@ POLYMARKET_NFL_FEE_COEF = 0.06
 # too - identical to every other sport here.
 KALSHI_TENNIS_FEE_MULTIPLIER = 1.0
 KALSHI_TENNIS_FEE_COEF = KALSHI_FEE_BASE_RATE * KALSHI_TENNIS_FEE_MULTIPLIER  # 0.07
-POLYMARKET_TENNIS_FEE_COEF = 0.06
+POLYMARKET_TENNIS_FEE_COEF = POLYMARKET_FEE_COEF
 
 # Legacy flat rates — only the non-MLB check_pair() path still uses these.
 KALSHI_TAKER_FEE_RATE = 0.07

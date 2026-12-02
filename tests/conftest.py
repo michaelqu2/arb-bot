@@ -11,6 +11,12 @@ Tests that want their own DB path (e.g. test_db_arb_fills.py) still
 override config.DB_PATH themselves - their fixture runs after this one.
 """
 
+import os
+
+# The old arb-bot tests were written with hand-computed numbers at Polymarket's former 0.06 fee (it is 0.11 since
+# late 2026; bot/config.py). They test the arithmetic, not the rate, so they keep 0.06.
+os.environ.setdefault("POLYMARKET_FEE_COEF", "0.06")
+
 import pytest
 
 from bot import config

@@ -41,7 +41,7 @@ BOOKS = SHARP + EXCHANGES + ("fanduel", "draftkings", "caesars", "betrivers")
 # real change first is table feed_changes / race()
 OWLS_PROPS = ("fanduel", "draftkings", "pinnacle")
 OWLS_GAP_S = 7.0
-FEE = {"kalshi": 0.07, "polymarket": 0.06}
+FEE = {"kalshi": 0.07, "polymarket": 0.11}     # Polymarket US raised its taker fee to 0.11 (checked 2026-12-02)
 HORIZON_S = 20 * 3600           # games starting within this are watched (rules only use the last 6 h)
 MIN_TO_START_S = 600
 WINDOW = (MIN_TO_START_S, 6 * 3600)       # a rule's default: moves 10 min to 6 h before the start
@@ -709,6 +709,10 @@ class Lab:
                     time.sleep(1)
             except Exception as ex:  # noqa: BLE001
                 log.warning("settle: %s", str(ex)[:160])
+            try:
+                settle_polymarket(self.db, self.dblock)
+            except Exception as ex:  # noqa: BLE001
+                log.warning("settle polymarket: %s", str(ex)[:160])
             time.sleep(1200)
 
     def run(self):
@@ -721,6 +725,45 @@ class Lab:
             with open("data/move_lab_status.json", "w") as f:
                 json.dump(st, f)
             log.info("%s", json.dumps(st))
+
+
+def pm_result(market: dict) -> str | None:
+    """A resolved Polymarket US market -> 'yes' (long side won) / 'no' / None (not resolved, or not 0/1). Pure."""
+    if market.get("status") != "MARKET_STATUS_RESOLVED":
+        return None
+    try:
+        long_price = float(json.loads(market.get("outcomePrices") or "[]")[0])
+    except (ValueError, IndexError, TypeError):
+        return None
+    return "yes" if long_price == 1 else "no" if long_price == 0 else None
+
+
+def settle_polymarket(db, lock, now: float | None = None, fetch=None) -> int:
+    """Grade Polymarket moves/gaps (2026-12-02, Michael: "lets start observing polymarket too") from the market's own
+    resolution. 'yes' = the long side won (move_lab prices long as its yes side)."""
+    now = time.time() if now is None else now
+    if fetch is None:
+        from polymarket_us import PolymarketUS
+        cl = PolymarketUS()
+        fetch = lambda ref: cl.markets.retrieve_by_slug(ref)["market"]  # noqa: E731
+    with lock:
+        refs = [r[0] for r in db.execute("SELECT ref FROM moves WHERE venue='polymarket' AND result IS NULL AND start<? AND start>? UNION "
+                                         "SELECT ref FROM gaps WHERE venue='polymarket' AND result IS NULL AND start<? AND start>?",
+                                         (now - 3 * 3600, now - 10 * 86400) * 2)]
+    n = 0
+    for ref in refs:
+        try:
+            res = pm_result(fetch(ref))
+        except Exception:  # noqa: BLE001
+            continue
+        if res:
+            with lock:
+                db.execute("UPDATE moves SET result=? WHERE ref=?", (res, ref))
+                db.execute("UPDATE gaps SET result=? WHERE ref=?", (res, ref))
+                db.commit()
+            n += 1
+        time.sleep(0.25)
+    return n
 
 
 def report():

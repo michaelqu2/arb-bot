@@ -6231,3 +6231,8 @@ price paid, `pinnov` Pinnacle and Novig both do. First read: pregame 3+ sharps 6
 Live Pick6 now reads every 3 s (only sports with a game in play); live book props every 6 s (SportsGameOdds) / 5 s (Owls). No extra filters - book age is stored per pick for later analysis.
 Book-move rules widened (Michael: "widen it"): A, FD-O-A, DK-A, DK-O-A, NOV-B, PIN-A2 and the BACK control also graded on moves 10-60 min (`@LATE`) and 6-20 h (`@EARLY`) before the start;
 base rules = 10 min-6 h (MIN_TO_START_S..6 h; I had said 1-6 h - wrong). First read (1 night): no window better; the BACK control drifts our way +1-2c in every window too.
+
+**Polymarket US fee is 0.11, not 0.06 - 2026-12-02.** Every market checked (40, all types, incl. markets created 12-01) reports `feeCoefficient: 0.11`. `config.POLYMARKET_FEE_COEF` (env, default
+0.11; the CFB/NFL/tennis copies follow it), ev_screener `polymarket_bot`, bet_test / move_lab FEE, maker default now use it; bet_test re-prices stored Polymarket bets at load. Every Polymarket edge
+before this was ~1-1.3% too generous (pregame Polymarket "+EV" average was really -1.0%). Tests keep 0.06 (conftest sets the env) - they check arithmetic, not the rate.
+Polymarket book moves are now graded too (`move_lab.settle_polymarket`: market status RESOLVED + outcomePrices; 0.5 fair-price settlements left ungraded).

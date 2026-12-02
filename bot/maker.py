@@ -427,7 +427,7 @@ class MakerManager:
         live = self.live_by_game.get(q.game_key)
         from . import live_detector
         fee_fn = live_detector._EXECUTION_FEE_FN.get(type(live)) if live is not None else None
-        fee_fn = fee_fn or (lambda a, b: 0.07 * a * (1 - a) + 0.06 * b * (1 - b))
+        fee_fn = fee_fn or (lambda a, b: 0.07 * a * (1 - a) + config.POLYMARKET_FEE_COEF * b * (1 - b))
         p_now = live.matched.polymarket.sides[q.poly_name].ask if live is not None else None
         max_loss = config.MAKER_MAX_HEDGE_LOSS_CENTS / 100.0
         p_max = None

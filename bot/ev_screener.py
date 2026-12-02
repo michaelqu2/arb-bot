@@ -86,7 +86,7 @@ EXCLUDE_BOOKS = {x.strip() for x in os.getenv(
 # fees unverified -> 0 until set).
 FEE_COEF = {"kalshi": 0.07, "polymarket": 0.06,
             # the +EV bot's own direct reads of the same two exchanges (bot/ev_bridge.py)
-            "kalshi_bot": 0.07, "polymarket_bot": 0.06,
+            "kalshi_bot": 0.07, "polymarket_bot": config.POLYMARKET_FEE_COEF,
             "cdna": 0.07}      # Crypto.com taker fee (bot/cdna_map.py)
 # FanDuel Predicts (CME event contracts): a flat fee per $1 contract, reported
 # as ~2 cents (2026-11-27; FanDuel's own fee page couldn't be read - check the
