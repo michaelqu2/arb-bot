@@ -134,7 +134,7 @@ def _props(**kw):
     return {"data": [{"gameId": "nba:1", "homeTeam": "Sacramento Kings", "awayTeam": "New Orleans Pelicans", "isLive": False, **kw,
                       "books": [{"key": "caesars", "props": [p(12.5, -150, 120), p(13.5, -115, -115), p(14.5, 130, -160)]},
                                 {"key": "fanduel", "props": [p(13.5, -120, None)]},            # one-sided
-                                {"key": "betmgm", "props": [p(13.5, -120, -110)]}]}]}
+                                {"key": "pointsbet", "props": [p(13.5, -120, -110)]}]}]}     # a book not read
 
 
 def test_props_keep_the_line_at_pinnacles_number_else_the_even_one():
