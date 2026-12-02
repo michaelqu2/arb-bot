@@ -283,7 +283,7 @@ const sp = (x, d = 1) => x == null ? '—' : (x >= 0 ? '+' : '') + (100 * x).toF
 const cents = x => x == null ? '—' : (100 * x).toFixed(1) + '¢', usd = x => x == null ? '—' : (x < 0 ? '-$' : '+$') + Math.abs(x).toFixed(2);
 const cl = x => x == null ? '' : x > 0 ? ' style="color:var(--ev)"' : ' style="color:var(--red)"';
 const rng = t => !t ? '—' : `<span${cl(t[0])}>${sp(t[0])}</span>` + (t[1] == null ? '' : ` <span class="small">(${sp(t[1])} to ${sp(t[2])})</span>`);
-const VN = {kalshi: 'Kalshi', polymarket: 'Polymarket US', cdna: 'Crypto.com (Underdog / DK Predictions)', books: 'Sportsbooks (comparison)', underdog: 'Underdog', sleeper: 'Sleeper', pick6: 'Pick6', prizepicks: 'PrizePicks (payout assumed)'};
+const VN = {kalshi: 'Kalshi', polymarket: 'Polymarket US', cdna: 'Crypto.com / Underdog Predict', books: 'Sportsbooks (comparison)', underdog: 'Underdog', sleeper: 'Sleeper', pick6: 'Pick6', prizepicks: 'PrizePicks (payout assumed)'};
 const VKS = {bets: ['kalshi', 'polymarket', 'cdna', 'books'], pickem: ['underdog', 'sleeper', 'pick6', 'prizepicks']}, VK = () => VKS[S.phase === 'pickem' ? 'pickem' : 'bets'];
 const VD = {early: 'Too early', works: 'Works', promising: 'Promising', unclear: 'Unclear', fails: 'Fails'};
 const BYS = [['', 'None'], ['bet', 'Bet type'], ['league', 'League'], ['edge', 'Edge size'], ['time', 'Time before start'], ['sharps', 'Sharp books'], ['price', 'Price'], ['spread', 'Bid/ask gap']];

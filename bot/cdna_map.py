@@ -34,7 +34,8 @@ EMPTY_EVERY_S = 1800
 MAX_BOOK_AGE_S = 240            # Owls' copy of the books may be at most this old
 META_BATCH, META_PER_PASS = 3, 3
 BOOK = "cdna"
-# DraftKings Predictions trades this same book but shows a higher price: checked 2026-12-01 in Michael's app on five
+# DraftKings Predictions: NOT this book for (at least) NHL - DraftKings' own exchange DKeX (Railbird) certified its own
+# NHLWIN contracts with the CFTC on 2026-10-05 (filing shared by Michael). Its prices track this book closely but higher: checked 2026-12-01 in Michael's app on five
 # contracts (+1, +2, +1, +2, +2 cents over the best ask here), then charges its own fee on top (Canadiens to win:
 # 56c shown + 2c fee = 58c, against 55c here). So it is added as its own book at this book's ask + DK_MARKUP
 # (rounded up) with DraftKings' tiered fee (ev_screener.TIERED_FEE) - an estimate, labelled as one.

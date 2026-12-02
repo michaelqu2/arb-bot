@@ -247,7 +247,7 @@
   <p class="sub" id="feeNote"></p>
   <div class="tbl"><table><thead><tr><th>Market</th><th>Side 1</th><th>Side 2</th><th class="r">Sharp</th><th>Kalshi / Polymarket now</th></tr></thead><tbody id="rows"></tbody></table></div>
   <p class="note" id="more"></p>
-  <p class="note">"Pay at most" = fair chance ÷ (1 + edge wanted) − the app's fee, rounded down to a whole cent. A typed price shows its EV after the fee; "Record" saves a paper bet in the Simulation under the app picked above, where its closing line, live markouts and result are tracked like every other book's. Fees are what review sites report, not the apps' own pages: FanDuel Predicts ~2¢ a contract; DraftKings Predictions 1¢ under 20¢, 2¢ from 20¢ to 96¢, 1¢ above. Check the order preview in the app. The right-hand column is Kalshi, Polymarket US and Crypto.com's own price for the same line, before fees. DraftKings Predictions' sports contracts trade on Crypto.com's exchange (reported since Feb 2026), so that price should match DraftKings Predictions' and is already scanned automatically on the +EV page; FanDuel Predicts (CME) has no feed.</p>
+  <p class="note">"Pay at most" = fair chance ÷ (1 + edge wanted) − the app's fee, rounded down to a whole cent. A typed price shows its EV after the fee; "Record" saves a paper bet in the Simulation under the app picked above, where its closing line, live markouts and result are tracked like every other book's. Fees are what review sites report, not the apps' own pages: FanDuel Predicts ~2¢ a contract; DraftKings Predictions 1¢ under 20¢, 2¢ from 20¢ to 96¢, 1¢ above. Check the order preview in the app. The right-hand column is Kalshi, Polymarket US and Crypto.com's own price for the same line, before fees. DraftKings Predictions now lists at least NHL contracts on its own exchange (DKeX, Oct 2026), whose prices track Crypto.com's closely but not exactly; the +EV page shows a rough DraftKings estimate (Crypto.com + 2c + DraftKings' fee). Neither DKeX nor FanDuel Predicts (CME) has a public feed.</p>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -277,7 +277,7 @@ function sideCell(r, s) {
 }
 function refCell(r) {
   const bits = [];
-  for (const [bk, nm] of [['kalshi_bot', 'Kalshi'], ['polymarket_bot', 'Polymarket US'], ['cdna', 'Crypto.com (Underdog / DK)']]) {
+  for (const [bk, nm] of [['kalshi_bot', 'Kalshi'], ['polymarket_bot', 'Polymarket US'], ['cdna', 'Crypto.com / Underdog Predict']]) {
     const q = (r.ref || {})[bk] || {};
     if (q.a != null || q.b != null) bits.push(`${nm} ${q.a != null ? cents(1 / decOf(q.a)) : '—'} / ${q.b != null ? cents(1 / decOf(q.b)) : '—'}`);
   }

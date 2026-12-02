@@ -6219,3 +6219,6 @@ already read automatically as `cdna` (now labelled "Crypto.com (Underdog Predict
 (about 2c at 50c) vs the 0.07*P*(1-P) used for cdna (1.75c at 50c) - close, not identical. FanDuel Predicts (CME) has no public feed; neither Owls nor SportsGameOdds carries either app.
 Checked in Michael's DraftKings Predictions app the same night: five prices 1-2c above Crypto.com's ask, and the buy screen adds a fee (Canadiens to win: 56c + 2c fee = $0.58 vs 55c on
 Crypto.com). `cdna_map.add_prices` now also adds `dkpredictions` = Crypto.com ask + 2c, with DraftKings' tiered fee - an estimate (no DraftKings feed). Underdog Predict's own markup/fee not checked yet.
+CORRECTION same night: Michael shared DKeX's CFTC filing (Railbird Exchange LLC d/b/a DKeX, NHLWIN certification 2026-10-05): DraftKings lists NHL contracts on its OWN exchange, not Crypto.com.
+Its prices track Crypto.com's closely (all six checks within 0-2c), so `dkpredictions` = Crypto.com + 2c + DraftKings' fee stays, labelled "rough est."; `cdna` is labelled Crypto.com / Underdog Predict only.
+No public DKeX market-data API found. DKeX NHL rules: full game includes OT/shootout; non-playoff game not finished within 2 days -> league's declared winner, else last fair market price.
