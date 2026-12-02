@@ -6225,3 +6225,7 @@ No public DKeX market-data API found. DKeX NHL rules: full game includes OT/shoo
 Data for DraftKings Predictions / FanDuel Predicts (researched 2026-12-02): neither app has a public API; Owls doesn't carry them; SportsGameOdds' page calls both "coming soon" and our Pro key
 rejects every bookmakerID tried for them. Betstamp (api.pro.betstamp.com) advertises both live, real-time (REST + SSE stream), moneyline/spread/total/player props - DraftKings book id 203,
 FanDuel 103 in its examples; pricing by demo, trial keys offered. PredictionData.io lists both, custom pricing. Not tested.
+
+**2026-12-02 follow-ups** (Michael). New fixed strategies in bet_test (applied to old bets too, each bet's stored per-book chances): `sh3` 3+ sharp books, `nov` Novig's own no-vig price beats the
+price paid, `pinnov` Pinnacle and Novig both do. First read: pregame 3+ sharps 69/107 won vs ~60 expected but sharp close moved -2 pts against; Novig "agrees" LIVE is worse, not better (ROI -16%).
+Live Pick6 now reads every 3 s (only sports with a game in play); live book props every 6 s (SportsGameOdds) / 5 s (Owls). No extra filters - book age is stored per pick for later analysis.

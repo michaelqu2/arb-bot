@@ -27,7 +27,8 @@ from .pickem_more import PICK6_SPORTS, PICK6_STATS, _f, _iso_ts
 
 log = logging.getLogger("arb_bot.live_pick6")
 ON = os.getenv("LIVE_PICK6", "1") != "0"
-EVERY_S = 10.0
+EVERY_S = 3.0               # 2026-12-02 (Michael: "read pick6 faster, but I don't want to limit the volume"): was 10 s;
+                            # Owls' own copy is ~8 s old, so this mostly saves waiting for our next read. Nothing filtered more.
 MAX_FEED_AGE_S = 45.0          # Owls' copy older than this: not used
 MARKS = (10, 30, 60, 300)
 
@@ -135,9 +136,12 @@ class Recorder:
     def lines(self, now: float) -> list[dict]:
         from . import owls_client
         out = []
+        live = {e.get("leagueID") for e in en.events() if en.es._event_info(e)["live"]}
         for lg, sp in PICK6_SPORTS.items():
+            if lg not in live:              # only sports with a game in progress (each read costs Owls budget)
+                continue
             try:
-                body = owls_client.get(f"/api/v2/pick6/{sp}", cache_s=EVERY_S - 2, low=True)
+                body = owls_client.get(f"/api/v2/pick6/{sp}", cache_s=max(1.0, EVERY_S - 1), low=True)
                 ts = _iso_ts((body.get("meta") or {}).get("cacheTimestamp"))
                 self.feed_ts[lg] = ts
                 if ts is None or now - ts > MAX_FEED_AGE_S:

@@ -387,6 +387,12 @@ def _kalshi_results(tickers: list[str]) -> dict:
 
 # --- reading ----------------------------------------------------------------------
 
+def _says(r: dict, group: str, book: str) -> bool:
+    """That book's chance (margin removed, stored with the bet) is above the price paid. Pure."""
+    p = ((r.get("d") or {}).get(group) or {}).get(book)
+    return p is not None and p > r["cost"]
+
+
 STRATEGIES = [  # (key, name, what it bets, test)
     ("all", "Every +EV price", "Anything the dashboard shows above 0%", lambda r: True),
     ("ev2", "2%+ edge", "Edge of 2% or more", lambda r: r["ev"] >= .02),
@@ -397,6 +403,10 @@ STRATEGIES = [  # (key, name, what it bets, test)
     ("every", "Every book agrees", "4+ other books and every one says +EV", lambda r: r["n_books"] >= 4 and r["n_agree"] == r["n_books"]),
     ("both", "2+ sharps and every book", "2%+, two sharp books, and every other book agrees",
      lambda r: r["ev"] >= .02 and r["n_sharp"] >= 2 and r["n_books"] >= 4 and r["n_agree"] == r["n_books"]),
+    # 2026-12-02 (Michael): "multiple sharp books agreeing might be better", "novig can also be a sharp book"
+    ("sh3", "3+ sharp books", "Three or more sharp books behind the price", lambda r: r["n_sharp"] >= 3),
+    ("nov", "Novig agrees", "Novig's own price (margin removed) also beats what you pay", lambda r: _says(r, "books", "novig")),
+    ("pinnov", "Pinnacle and Novig both agree", "Pinnacle's and Novig's prices both beat what you pay", lambda r: _says(r, "sharp", "pinnacle") and _says(r, "books", "novig")),
     ("lone", "Only the sharp price says so", "Under half of the other books agree (control)", lambda r: r["n_books"] >= 4 and r["n_agree"] / r["n_books"] < .5),
 ]
 BY = {"bet": lambda r: "Player props" if r["prop"] else {"ml": "Moneyline", "sp": "Spread", "ou": "Total"}.get(r["bet_type"], "Other"),
@@ -478,9 +488,14 @@ def load(run: int) -> list[dict]:
     with _lock:
         rows = [dict(r) for r in conn().execute(
             "SELECT id,ts,phase,book,bkey,event_id,league,game,start,market,selection,bet_type,line,prop,ref,odds,ask,mid,spread,price,cost,stake,avail,fair,ev,n_sharp,"
-            "sharp_age,n_books,n_agree,check_ok,marks,close_mid,close_fair,close_done,result,score FROM bets WHERE run=? ORDER BY ts", (run,))]
+            "sharp_age,n_books,n_agree,check_ok,marks,close_mid,close_fair,close_done,result,score,detail FROM bets WHERE run=? ORDER BY ts", (run,))]
     for r in rows:
         r["mk"] = json.loads(r.pop("marks") or "{}")
+        try:
+            d = json.loads(r.pop("detail") or "{}")
+            r["d"] = {"sharp": d.get("sharp") or {}, "books": d.get("books") or {}}
+        except ValueError:
+            r["d"] = {}
     return rows
 
 
