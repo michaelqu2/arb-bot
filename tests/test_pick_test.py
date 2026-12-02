@@ -125,3 +125,14 @@ def test_underdog_update_is_ignored_when_book_prices_are_old(monkeypatch):
     monkeypatch.setattr(pickem_board, "underdog_rows", lambda *a: [{"key": "k", "book": "underdog"}])
     s.on_underdog_board([], NOW)
     assert s.state["pickem"] == ["x"]
+
+
+def test_underdog_update_rebuilds_its_rows_when_prices_are_fresh(monkeypatch):
+    """Regression 2026-12-01: a misplaced line made every quick Underdog update crash (NameError)."""
+    from bot import ev_screener, pickem_board
+    s = ev_screener.Screener()
+    s._ud_idx, s.state = {"x": 1}, {"updated_ts": NOW - 10, "pickem": [{"book": "sleeper"}]}
+    monkeypatch.setattr(pickem_board, "underdog_rows", lambda *a: [{"key": "k", "book": "underdog"}])
+    monkeypatch.setattr(pt.T, "step", lambda *a, **k: 0)
+    s.on_underdog_board([], NOW)
+    assert [x["book"] for x in s.state["pickem"]] == ["sleeper", "underdog"]

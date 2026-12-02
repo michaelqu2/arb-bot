@@ -1361,6 +1361,10 @@ class Screener:
                         self.pushed.update(x["key"] for x in pick)
                     except Exception:  # noqa: BLE001
                         log.exception("Discord push failed")
+        _t.append(("after", time.time()))
+        self.timing = {n: round(t - p, 2) for (_, p), (n, t) in zip(_t, _t[1:])}
+        if _t[-1][1] - _t[0][1] > 45:
+            log.info("screener poll took %.0fs: %s", _t[-1][1] - _t[0][1], self.timing)
 
     def on_underdog_board(self, picks: list[dict], now: float) -> None:
         """Underdog's board changed (pickem_board thread, every ~10 s): rebuild
@@ -1388,10 +1392,6 @@ class Screener:
             src = {**(st.get("pickem_sources") or {}), "underdog_board": bool(rows), "underdog_rows": len(rows),
                    "underdog_ts": now}
             self.state = {**st, "pickem": keep + rows, "pickem_sources": src}
-        _t.append(("after", time.time()))
-        self.timing = {n: round(t - p, 2) for (_, p), (n, t) in zip(_t, _t[1:])}
-        if _t[-1][1] - _t[0][1] > 45:
-            log.info("screener poll took %.0fs: %s", _t[-1][1] - _t[0][1], self.timing)
 
     def on_owls_props(self, league: str) -> None:
         """New FanDuel / DraftKings props (bot/owls_props.py, every ~12 s): onto the board's events, then
