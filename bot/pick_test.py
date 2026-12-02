@@ -52,7 +52,9 @@ def conn():
 
 # entry used per app: (picks, payout). Underdog 2 picks = 3.5x: confirmed by 78 of Michael's own entries. Sleeper: payouts multiply
 # (1.78 = the standard pick). Pick6: 3 picks pay at least 6x (DraftKings). PrizePicks: 5-pick flex, ~54.2% a pick, not used for entries.
-ENTRY = {"underdog": (2, 3.5), "sleeper": (2, 1.78 ** 2), "pick6": (3, 6.0), "prizepicks": (5, 1 / 0.5425 ** 5)}
+# Underdog since late Nov 2026 (Michael's account, California): each pick has its own price, an entry pays them
+# multiplied -> per pick break-even 1 (bot/pickem_board.py).
+ENTRY = {"underdog": (2, 1.0), "sleeper": (2, 1.78 ** 2), "pick6": (3, 6.0), "prizepicks": (5, 1 / 0.5425 ** 5)}
 
 
 def breakeven(app: str) -> float:

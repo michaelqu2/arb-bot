@@ -120,7 +120,8 @@ DEFAULTS = {
     "pk_min_entry_ev": 0.05,       # pick'em: entry EV needed to "place" an entry
     "pk_sizes": [2, 3],
     "pk_stake": 10.0,
-    "pk_payouts": {"underdog": {"2": 3.5, "3": 6.5, "4": 10, "5": 20, "6": 37.5},
+    # Underdog (since late Nov 2026, Michael's account): each pick pays its own price, an entry multiplies them
+    "pk_payouts": {"underdog": {"2": 1, "3": 1, "4": 1, "5": 1, "6": 1},
                    "prizepicks": {"2": 3, "3": 5, "4": 10, "5": 20, "6": 37.5},
                    # Sleeper: an entry pays its picks' payouts multiplied (1.78 = the standard even pick)
                    "sleeper": {"2": 3.17, "3": 5.64, "4": 10.04, "5": 17.87, "6": 31.81},
@@ -173,7 +174,7 @@ def save_settings(new: dict) -> dict:
             if not v:
                 raise ValueError("pick at least one entry size (2-6)")
         elif k == "pk_payouts":
-            v = {app: {str(int(n)): float(m) for n, m in tbl.items() if float(m) > 1} for app, tbl in v.items()}
+            v = {app: {str(int(n)): float(m) for n, m in tbl.items() if float(m) > 0} for app, tbl in v.items()}
         elif isinstance(d, str):
             v = str(v)
         clean[k] = v
@@ -742,7 +743,7 @@ def build_slips(cands: list[dict], used: set, st: dict, now: float) -> list[dict
         taken = set()
         for n in sorted(st["pk_sizes"], reverse=True):                    # biggest entries first, from the best picks
             payout = float(table.get(str(n)) or 0)
-            if payout <= 1:
+            if payout <= 0:
                 continue
             while True:
                 legs, games = [], set()

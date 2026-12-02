@@ -6192,3 +6192,10 @@ gap 0, max 2.6 pts, none flipped; 98%+ same line. DraftKings' stamp can overstat
 judged. Not worked around (no browser disguise): a login lasts ~10 min. `Sync Underdog.command` (double-click, or `python -m bot.underdog_login && python -m bot.underdog_sync`) = log in + sync everything; run it after placing
 entries, before they start (their kickoff lines are recorded only once the entry is known). A refused token is never sent again (was every 2 min, 260 times), the line recorder keeps running without a login, and a one-page sync no
 longer marks entries it didn't see "cancelled".
+
+**Underdog = Predictions prices, not the old Pick'em - 2026-12-01** (Michael: "the odds are very weird"). His app (California) shows each pick with its own price (Scottie Barnes points 24.5:
+x1.90 / x1.86) and an entry pays them multiplied (his 5.43x 2-pick on 11-28). The public board only returns those when asked with his account's `product_experience_id` (no login needed);
+without it, it's the generic Pick'em board (x0.95 / x1.04 for a fixed 3.5x 2-pick) - what every Underdog edge was built on before this. Now: `pickem_board` asks with it; a pick's
+multiplier IS its price and the break-even is 1 (pick_test ENTRY, entry.js PAY, screener.html PK_BE, screener_sim); lines with no Predictions price (all college, soccer, tennis, esports and about
+a third of NBA/NHL, most NFL right now) are left off - whether his app shows them, and how they'd pay, is not known yet. Prices carry ~11% margin on the two sides (old Pick'em ~7%).
+All Underdog pick'em results before this (pick test, lab, ready list) used the wrong payouts.

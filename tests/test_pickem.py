@@ -62,8 +62,19 @@ def test_underdog_board_matches_same_prop_with_real_multipliers():
     assert len(rows) == 1
     r = rows[0]
     assert r["book"] == "underdog" and r["source"] == "underdog_board"
-    assert (r["mult_over"], r["mult_under"]) == (0.9, 1.1)
+    assert abs(r["mult_over"] - 0.9 * 3.5 ** .5) < 1e-9 and abs(r["mult_under"] - 1.1 * 3.5 ** .5) < 1e-9   # old Pick'em: as a per-pick price
     assert r["n_sharp"] == 2 and 0.5 < r["p_over"] < 0.56
+
+
+def test_underdog_predictions_prices_are_used_and_lines_without_one_left_out():
+    """Michael's account (2026-12-01): each pick has its own price (x1.90 / x1.86); lines without one aren't in his app."""
+    b = _board()
+    for o, d in zip(b["over_under_lines"][0]["options"], ("1.9", "1.86")):
+        o["odds"] = {"fantasy": None, "prediction": {"american": "-112", "decimal": d}}
+    other = {**b["over_under_lines"][0], "id": "L2", "stat_value": "30.5", "options": [{"choice": "higher", "payout_multiplier": "1.0", "status": "active"}]}
+    b["over_under_lines"].append(other)
+    picks = pb.parse_board(b)
+    assert [(p["line"], p["mult_over"], p["mult_under"]) for p in picks] == [(24.5, 1.9, 1.86)]
 
 
 def test_underdog_board_never_guesses():

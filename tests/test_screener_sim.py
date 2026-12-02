@@ -27,8 +27,8 @@ def _ev_bet(**kw):
     return b
 
 
-def _pick(book="underdog", event="E1", p=0.6, mult=1.0, side_key=None, start=10_000.0):
-    return {"kind": "pickem", "phase": "pregame", "score": 90, "ev": p * mult / 0.5345 - 1, "fair_p": p, "mult": mult,
+def _pick(book="underdog", event="E1", p=0.6, mult=3.5 ** .5, side_key=None, start=10_000.0):
+    return {"kind": "pickem", "phase": "pregame", "score": 90, "ev": p * mult - 1, "fair_p": p, "mult": mult,
             "side_key": side_key or f"{event}|pts-X-game-ou-over|{book}", "event_id": event, "odd_id": "pts-X-game-ou-over",
             "line": 10.5, "book": book, "selection": "X Over 10.5", "league": "NBA", "event": "A @ B", "start_ts": start}
 
@@ -90,10 +90,10 @@ def test_select_skips_pregame_too_close_to_start(st):
 
 
 def test_pickem_side_uses_real_multiplier_and_hides_unknown_payout_favourites(st):
-    ud = {"p_over": 0.6, "has_over": True, "has_under": True, "mult_over": 0.8, "mult_under": 1.1,
+    ud = {"p_over": 0.6, "has_over": True, "has_under": True, "mult_over": 0.8 * 3.5 ** .5, "mult_under": 1.1 * 3.5 ** .5,
           "source": "underdog_board", "book": "underdog"}
     s = sim.pickem_side(ud, st)
-    assert s["side"] == "over" and abs(s["be"] - (1 / 3.5) ** 0.5) < 1e-12
+    assert s["side"] == "over" and s["be"] == 1.0     # Underdog: each pick pays its own price
     assert sim.pickem_side({"p_over": 0.65, "has_over": True, "has_under": True, "source": "sportsgameodds",
                             "book": "prizepicks"}, st) is None
 
@@ -110,7 +110,7 @@ def test_unknown_payout_pickem_scores_lower(st):
     (c,) = sim.candidates({"pickem": [{**row, "p_over": 0.55}]}, 1000.0, st4)
     assert c["score"] == 100 * sim.UNKNOWN_PAYOUT_FACTOR
     (u,) = sim.candidates({"pickem": [{**row, "p_over": 0.56, "source": "underdog_board", "book": "underdog",
-                                       "mult_over": 1.0, "mult_under": 1.0}]}, 1000.0, st)
+                                       "mult_over": 3.5 ** .5, "mult_under": 3.5 ** .5}]}, 1000.0, st)
     assert u["score"] == 100
 
 

@@ -3,7 +3,8 @@
 const Entry = (function () {
   const APPN = {underdog: 'Underdog', sleeper: 'Sleeper', pick6: 'Pick6', prizepicks: 'PrizePicks'};
   const OPENURL = {underdog: 'https://app.underdogfantasy.com/pick-em', sleeper: 'https://sleeper.com/picks', pick6: 'https://pick6.draftkings.com', prizepicks: 'https://app.prizepicks.com'};
-  const PAY = {underdog: {2: 3.5, 3: 6.5, 4: 10, 5: 20, 6: 37.5}, prizepicks: {2: 3, 3: 5, 4: 10, 5: 20, 6: 37.5}, sleeper: {2: 3.17, 3: 5.64, 4: 10.04, 5: 17.87, 6: 31.81}, pick6: {2: 3, 3: 6, 4: 10, 5: 20, 6: 40}};
+  const PAY = {underdog: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1},   // Underdog: each pick's own price, multiplied
+               prizepicks: {2: 3, 3: 5, 4: 10, 5: 20, 6: 37.5}, sleeper: {2: 3.17, 3: 5.64, 4: 10.04, 5: 17.87, 6: 31.81}, pick6: {2: 3, 3: 6, 4: 10, 5: 20, 6: 40}};
   const SURE = {underdog: [2, 5]};                                  // confirmed on your own entries
   let T = {app: 'underdog', legs: [], stake: 10, pay: null, open: true, n: 2};
   try { T = {...T, ...JSON.parse(localStorage.getItem('entryTray') || '{}')}; } catch (e) { /* default */ }

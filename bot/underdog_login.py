@@ -131,7 +131,7 @@ def capture(refresh: bool = False, minutes: float = 20.0) -> bool:
                         state["refresh"] = True
                 except Exception:  # noqa: BLE001
                     pass
-            if "entry_slips" in resp.url:
+            if "product_experience_id" in resp.url:     # the account's state: which board Underdog shows it
                 q = parse_qs(urlparse(resp.url).query)
                 params = {k: v[0] for k, v in q.items()
                           if k in ("product", "product_experience_id", "state_config_id")}

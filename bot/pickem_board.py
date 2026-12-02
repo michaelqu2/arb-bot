@@ -98,10 +98,18 @@ def norm_name(n: str) -> str:
     return re.sub(r"[^a-z]", "", n)
 
 
+# Michael's account (California). Without it the board is the generic Pick'em one (fixed payouts, x0.95 / x1.04) - not
+# what his app shows. With it each pick has its own decimal price (Underdog Predictions: x1.90 / x1.86) and an
+# entry pays those prices multiplied together. Checked 2026-12-01 against his app (Scottie Barnes points 24.5).
+PRODUCT_EXPERIENCE_ID = "b34dfd93-d0e8-4da3-8bf4-45c15c548dec"
+# Each pick's "multiplier" is then its own price (x1.90) and an entry pays them multiplied: break-even per pick 1.0
+# (bot/pick_test.py ENTRY, entry.js PAY, screener.html PK_BE). See the end of parse_board for lines without one.
+
+
 def _params() -> dict:
     """Underdog serves lines per state; use the state saved by
     bot/underdog_login.py when there is one (no login token is sent)."""
-    params = {"product": "fantasy"}
+    params = {"product": "fantasy", "product_experience_id": PRODUCT_EXPERIENCE_ID}
     try:
         params.update(json.loads(SESSION_FILE.read_text()).get("params") or {})
     except Exception:  # noqa: BLE001 - defaults are fine
@@ -149,10 +157,13 @@ def parse_board(board: dict) -> list[dict]:
         if not p:
             continue
         g = games.get(st.get("match_id") or a.get("match_id")) or {}
-        mult = {}
+        mult, dec = {}, {}
         for o in ln.get("options") or []:
             if o.get("status") in (None, "active") and o.get("choice") in ("higher", "lower"):
-                mult[o["choice"]] = _f(o.get("payout_multiplier"))
+                pred = _f(((o.get("odds") or {}).get("prediction") or {}).get("decimal"))
+                mult[o["choice"]] = pred or _f(o.get("payout_multiplier"))
+                if pred:
+                    dec[o["choice"]] = pred
         value = _f(ln.get("stat_value"))
         if value is None or not mult:
             continue
@@ -160,8 +171,18 @@ def parse_board(board: dict) -> list[dict]:
         out.append({"line_id": ln.get("id"), "sport": p.get("sport_id"), "player": name, "norm": norm_name(name),
                     "stat": st.get("stat"), "display_stat": st.get("display_stat"), "line": value,
                     "mult_over": mult.get("higher"), "mult_under": mult.get("lower"),
+                    "dec_over": dec.get("higher"), "dec_under": dec.get("lower"),
                     "start_ts": ev_screener._parse_ts(g.get("scheduled_at")), "game": g.get("full_team_names_title") or g.get("title"),
                     "updated_ts": max((ev_screener._parse_ts(o.get("updated_at")) or 0 for o in ln.get("options") or []), default=0) or None})
+    # Michael's app (Predictions) shows only lines that carry their own price; the rest are priced for the old
+    # Pick'em (an n-pick entry paying a fixed multiple) and aren't comparable - left off rather than guessed.
+    # A board with no Predictions price at all is the old Pick'em: its multipliers become the same per-pick
+    # price a 2-pick paying 3.5x gives (x1.87 for a standard pick).
+    if any(r["dec_over"] or r["dec_under"] for r in out):
+        return [r for r in out if r["dec_over"] or r["dec_under"]]
+    for r in out:
+        for k in ("mult_over", "mult_under"):
+            r[k] = r[k] * 3.5 ** 0.5 if r[k] else r[k]
     return out
 
 
@@ -231,6 +252,7 @@ def match_rows(picks: list[dict], idx: dict, app: str, app_name: str, source: st
                     "book": app, "book_name": app_name, "line": pk["line"],
                     "has_over": pk["mult_over"] is not None, "has_under": pk["mult_under"] is not None,
                     "mult_over": pk["mult_over"], "mult_under": pk["mult_under"], "source": source,
+                    "dec_over": pk.get("dec_over"), "dec_under": pk.get("dec_under"),
                     "apps": {app: pk["line"]}, "updated_ts": upd, "stale": False,
                     "deeplink": None, "event_link": None})
     return out

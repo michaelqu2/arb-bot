@@ -1,11 +1,12 @@
 from bot import bet_test as bt, board_health as bh, pick_test as pt
 
 NOW = 1000.0
+UD = 3.5 ** .5          # an Underdog price equal to the old standard pick (a 2-pick paying 3.5x): x1.87
 
 
 def row(**k):
     r = {"book": "underdog", "source": "underdog_board", "live": False, "player": "X", "start_ts": NOW + 7200, "event_id": "E", "league": "NBA", "event": "A @ B", "stat": "Points",
-         "odd_id": "points-X_1_NBA-game-ou-over", "line": 24.5, "has_over": True, "has_under": True, "mult_over": 1.0, "mult_under": 1.0, "p_over_best": .56, "n_best": 4,
+         "odd_id": "points-X_1_NBA-game-ou-over", "line": 24.5, "has_over": True, "has_under": True, "mult_over": UD, "mult_under": UD, "p_over_best": .56, "n_best": 4,
          "best_books": {"pinnacle": .56, "fanduel": .56, "draftkings": .55, "novig": .57}, "best_upd": {"pinnacle": NOW - 20, "fanduel": NOW - 60, "draftkings": NOW - 900},
          "p_over": .56, "n_sharp": 1, "estimated": False, "mkt_books": {"fanduel": .56, "draftkings": .55, "novig": .57}, "moved": {}, "quotes": {"pinnacle": [24.5, .56]},
          "spread_best": .02, "check_flags": [], "first_seen_ts": NOW - 100}
@@ -17,13 +18,13 @@ BE = pt.breakeven("underdog")
 
 
 def test_break_evens():
-    assert abs(BE - (1 / 3.5) ** .5) < 1e-9 and abs(pt.breakeven("sleeper") - 1 / 1.78) < 1e-9 and abs(pt.breakeven("pick6") - (1 / 6) ** (1 / 3)) < 1e-9
+    assert BE == 1.0 and abs(pt.breakeven("sleeper") - 1 / 1.78) < 1e-9 and abs(pt.breakeven("pick6") - (1 / 6) ** (1 / 3)) < 1e-9
 
 
 def test_sides_use_the_real_payout():
     p = pt.sides(row(), NOW, BE)
-    assert [x["side"] for x in p] == ["over"] and abs(p[0]["edge"] - (.56 / BE - 1)) < 1e-9 and (p[0]["n_agree"], p[0]["n_fresh"]) == (4, 2)
-    assert not pt.sides(row(mult_over=.9), NOW, BE)                                     # the reduced payout eats it
+    assert [x["side"] for x in p] == ["over"] and abs(p[0]["edge"] - (.56 * UD / BE - 1)) < 1e-9 and (p[0]["n_agree"], p[0]["n_fresh"]) == (4, 2)
+    assert not pt.sides(row(mult_over=.9 * UD), NOW, BE)                                     # the reduced payout eats it
     u = pt.sides(row(p_over_best=.44, p_over=.44, best_books={"pinnacle": .44, "fanduel": .45}, mkt_books={"fanduel": .45}), NOW, BE)
     assert [x["side"] for x in u] == ["under"]
     assert not pt.sides(row(mult_over=None, mult_under=None), NOW, BE)                  # payout unknown on a board with real payouts
@@ -58,7 +59,7 @@ def test_step_follow_close_and_settle(monkeypatch):
     n = pt.settle(NOW + 99999, fetch=lambda ids: [{"eventID": "E", "odds": {"points-X_1_NBA-game-ou-over": {"score": 30}}}])
     a = pt.api()
     s = a["board"][0]["v"]["underdog"]
-    assert n == 1 and (s["n"], s["won"], s["app_moved"]["with"]) == (1, 1, 1) and abs(s["clv"][0] - (.59 / BE - 1)) < 1e-9
+    assert n == 1 and (s["n"], s["won"], s["app_moved"]["with"]) == (1, 1, 1) and abs(s["clv"][0] - (.59 * UD / BE - 1)) < 1e-9
 
 
 def test_ready_builds_two_pick_entries_from_different_games(monkeypatch):

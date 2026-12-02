@@ -514,9 +514,9 @@
 
     <details class="grp" open data-only="pickem"><summary>Your entry</summary>
       <div class="help">Your break-even per pick depends on the payout. For an n-pick entry paying M×, it's (1/M)<sup>1/n</sup>.</div>
-      <div class="ctl"><div class="lab">Underdog <span class="val" id="vUdBe"></span></div>
-        <div class="two"><input class="field" id="sUdN" type="number" min="2" max="8" step="1" aria-label="Underdog picks per entry" title="Picks per entry"><input class="field" id="sUdM" type="number" min="1" step="0.5" aria-label="Underdog payout multiple" title="Pays × (e.g. 3.5)"></div>
-        <div class="help">Picks per entry · pays ×. Each pick's own multiplier (e.g. ×0.83 on a favourite, ×1.12 on an underdog) comes from Underdog's board and is already counted.</div></div>
+      <div class="ctl" hidden><div class="lab">Underdog <span class="val" id="vUdBe"></span></div>
+        <div class="two"><input class="field" id="sUdN" type="number" min="2" max="8" step="1" aria-label="Underdog picks per entry" title="Picks per entry"><input class="field" id="sUdM" type="number" min="1" step="0.5" aria-label="Underdog payout multiple" title="Pays × (e.g. 3.5)"></div></div>
+      <div class="help">Underdog: each pick pays its own price from your account's board (e.g. ×1.90), and an entry pays them multiplied, so a pick is worth it when the books' chance × its price is over 1.</div>
       <div class="ctl"><label for="sPpBe">PrizePicks break-even per pick (%)</label><input class="field" id="sPpBe" type="number" step="0.1">
         <div class="help">54.2% ≈ 5- or 6-pick Flex; 57.7% = 2-pick Power (3×).</div></div>
       <div class="ctl"><label for="sSlBe">Sleeper break-even if payout unknown (%)</label><input class="field" id="sSlBe" type="number" step="0.1"></div>
@@ -611,7 +611,7 @@
   </div>
   <details class="pkhow" data-only="pickem"><summary>How to read a row</summary><div>
     A pick'em app doesn't show odds, but its payout works out to a price per pick.
-    <b>App's price</b> is what you're really paying for one pick (a 2-pick paying 3.5× needs 53.5% a pick ≈ −115).
+    <b>App's price</b> is what you're really paying for one pick (Underdog: its own price, ×1.90 = −111; a 2-pick paying 3.5× elsewhere needs 53.5% a pick ≈ −115).
     <b>Sharp fair</b> is the real chance, from Pinnacle/Circa/BetOnline/Bookmaker with their margin removed (a sharp book far off from both the other sharp books and the rest of the market is dropped).
     When the sharp fair price is a bigger favorite than the app's price (−148 vs −115), the pick is underpriced and <b>Edge</b> is the gap.
     <b>Lines</b> shows the sharp books' number next to every app's number; red = a different number. Click a row for every book's price on both sides.</div></details>
@@ -884,7 +884,8 @@ function arbRows() {
 // --- pick'em -------------------------------------------------------------------------
 // boards that publish each pick's own payout (Sleeper: relative to its 1.78 standard pick)
 const REAL_PAY = new Set(['underdog_board', 'sleeper_board', 'pick6_board']), SL_BE = 1 / 1.78;
-const PK_BE = () => ({underdog: Math.pow(1 / Math.max(S.udM, 1.01), 1 / Math.max(S.udN, 1)), prizepicks: S.ppBe / 100, sleeper: S.slBe / 100, pick6: 1 / Math.sqrt(3)});
+const PK_BE = () => ({underdog: 1,      // Underdog: each pick pays its own price (x1.90), the entry multiplies them
+                       prizepicks: S.ppBe / 100, sleeper: S.slBe / 100, pick6: 1 / Math.sqrt(3)});
 const beOf = app => PK_BE()[app] ?? S.otBe / 100;
 const appOk = app => !S.pkApps || S.pkApps.includes(app);
 function pkFairOf(r) {
@@ -1172,7 +1173,7 @@ function renderStats() {
     $('stats').innerHTML = [
       ['Picks shown', rows.length.toLocaleString(), `${pos.length} above break-even`],
       ['Best edge', rows.length ? sgn(Math.max(...rows.map(x => x.edge))) + '%' : '—', rows[0] ? `${esc(rows[0].book_name)} · ${esc(rows[0].player)}` : '', 'pos'],
-      ['Underdog break-even', pct(beOf('underdog')), `${S.udN}-pick paying ${S.udM}×`],
+      ['Underdog', 'own price', 'each pick pays its price (×1.90 = −111)'],
       ['Your entry', ev == null ? '—' : sgn(ev) + '%', legs.length ? `EV of ${legs.length} pick${legs.length > 1 ? 's' : ''}` : 'press + Add on a row', ev == null ? '' : cls(ev)],
       ['Underdog board', D.demo ? 'demo' : ud.underdog_board ? (ud.underdog_rows || 0).toLocaleString() : 'off', ud.underdog_board ? 'lines matched to the books' : 'using the odds feed instead'],
     ].map(stat).join('');
