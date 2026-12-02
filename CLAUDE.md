@@ -6243,3 +6243,7 @@ one test (Klavzar standard + Eberle x1.89) paid x3.5 flat; the product rule give
 entries and the pick'em lab's saved standard board: Klavzar 1.00 + Eberle 1.00 = x3.5; Eberle 1.00 + Ace Bailey 1.05 = 3.675 (app x3.64; Bailey's multiplier likely 1.04 by then). So two Underdog apps:
 `underdog_std` = ENTRIES (standard public board, every line = payout_multiplier x 1.871 per pick, 2-pick 3.5x) - the default for entries, ready(), the tray; `underdog` = SINGLE picks (his account's
 own-price lines only, one pick, break-even 1/price). The 12-01 evening "fix" to own prices was wrong for entries; the earlier standard-board numbers (pick test before ~17:30 12-01) were right.
+Pick'em test, 2026-12-02: new strategies `b3` (3+ books 2%+), `fddk` (FanDuel and DraftKings each 2%+ at the app's number), `pin` (Pinnacle 2%+), `std` (standard payout only);
+"price" split per app (Underdog entries stored as x1.871 per standard pick). 1,504 Underdog picks recorded before 2026-12-01 17:35 (standard board = entries) moved from app `underdog` to
+`underdog_std` (backup data/bet_test.backup-20261202.db). First read, Underdog entries: every +EV pick +14.7% per pick [+3.6,+25.8] (130 graded, 45 games); exchanges 2%+ +38% [+13,+64] (36);
+"ready" +42% (28) - one night, small.

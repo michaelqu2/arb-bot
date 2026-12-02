@@ -316,6 +316,20 @@ def _ge(p, k, x):
     return v is not None and v >= x
 
 
+def _book_ge(p: dict, book: str, x: float) -> bool:
+    """One book's own chance at the app's number (stored with the pick) gives x+ edge. Pure."""
+    c = ((p.get("d") or {}).get("books") or {}).get(book)
+    return c is not None and c * p["mult"] / p["be"] - 1 >= x
+
+
+def _pay(p: dict) -> str:
+    """Standard / reduced / boosted payout, per app (Underdog entries are stored as x1.871 per standard pick). Pure."""
+    if p["app"] == "underdog":
+        return "Own price (single pick)"
+    m = p["mult"] / (3.5 ** 0.5) if p["app"] == "underdog_std" else p["mult"]
+    return "Standard payout" if abs(m - 1) < .005 else "Reduced payout" if m < 1 else "Boosted payout"
+
+
 STRATEGIES = [
     ("all", "Every +EV pick", "Books at the app's number say 0%+", lambda p: p["n_best"] >= 2 and _ge(p, "p_best", 0)),
     ("e2", "2%+ edge", "Books at the app's number say 2%+", lambda p: p["n_best"] >= 2 and _ge(p, "p_best", .02)),
@@ -325,6 +339,13 @@ STRATEGIES = [
     ("exch", "Betting exchanges, 2%+", "Novig, ProphetX and similar at the app's number say 2%+", lambda p: _ge(p, "p_exch", .02)),
     ("fresh", "2%+ on fresh prices", "2%+ with 3+ books updated in the last 5 minutes", lambda p: p["n_best"] >= 2 and _ge(p, "p_best", .02) and p["n_fresh"] >= 3),
     ("moved", "Books moved, app didn't", "4+ books all moved to a better number; the app still has the old one", lambda p: _ge(p, "p_moved", .02)),
+    # 2026-12-02 (Michael: "keep tracking which ways to find the +EV odds are the most profitable")
+    ("b3", "3+ books, 2%+", "Three or more books at the app's number, together 2%+", lambda p: p["n_best"] >= 3 and _ge(p, "p_best", .02)),
+    ("fddk", "FanDuel and DraftKings both 2%+", "FanDuel's and DraftKings' own prices at the app's number each say 2%+",
+     lambda p: _book_ge(p, "fanduel", .02) and _book_ge(p, "draftkings", .02)),
+    ("pin", "Pinnacle 2%+", "Pinnacle's own price at the app's number says 2%+", lambda p: _book_ge(p, "pinnacle", .02)),
+    ("std", "Standard payout, 2%+", "2%+ on picks paying the app's standard amount (no reduced or boosted multiplier)",
+     lambda p: p["n_best"] >= 2 and _ge(p, "p_best", .02) and _pay(p) == "Standard payout"),
     ("ready", "Passes every ready check", "What the Pick'em page calls ready to place",
      lambda p: p["app"] != "prizepicks" and p["n_best"] >= READY["books"] and _ge(p, "p_best", READY["edge"]) and p["n_fresh"] >= READY["fresh"]
      and (p["spread"] or 0) <= READY["spread"] and p["n_agree"] >= .6 * p["n_best"] and not p["flags"]),
@@ -332,7 +353,7 @@ STRATEGIES = [
 BY = {"league": lambda p: p["league"], "bet": lambda p: p["stat"], "edge": lambda p: "0-2%" if (p["edge"] or 0) < .02 else "2-4%" if p["edge"] < .04 else "4%+",
       "time": lambda p: (lambda h: "Under 1 h before" if h < 1 else "1-6 h before" if h < 6 else "Over 6 h before")((p["start"] - p["ts"]) / 3600),
       "sharps": lambda p: f"{min(3, p['n_sharp'])}{'+' if p['n_sharp'] >= 3 else ''} sharp book{'s' if p['n_sharp'] != 1 else ''}",
-      "price": lambda p: "Standard payout" if abs(p["mult"] - 1) < .005 else "Reduced payout" if p["mult"] < 1 else "Boosted payout",
+      "price": _pay,
       "spread": lambda p: p["side"].title()}
 
 
@@ -369,7 +390,10 @@ def api(run: int | None = None, by: str = "", strategy: str = "all") -> dict:
         runs = [dict(r) for r in conn().execute("SELECT * FROM runs ORDER BY id DESC")]
     for r in rows:
         r["mk"] = json.loads(r.pop("marks") or "{}")
-        r.pop("detail", None)
+        try:
+            r["d"] = {"books": (json.loads(r.pop("detail") or "{}") or {}).get("books") or {}}
+        except ValueError:
+            r["d"] = {}
     by_a = collections.defaultdict(list)
     for r in rows:
         by_a[r["app"]].append(r)
