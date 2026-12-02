@@ -47,7 +47,10 @@ _FB = {"receptions": "receiving_receptions", "receiving_yards": "receiving_yards
        "passing_yards": "passing_yards", "pass_attempts": "passing_attempts", "pass_completions": "passing_completions",
        "passing_tds": "passing_touchdowns", "rush_attempts": "rushing_attempts", "interceptions": "passing_interceptions",
        "touchdowns": "touchdowns", "longest_reception": "receiving_longestReception", "longest_rush": "rushing_longestRush",
-       "rush_rec_yards": "rushing+receiving_yards", "field_goals_made": "fieldGoals_made"}
+       "rush_rec_yards": "rushing+receiving_yards", "field_goals_made": "fieldGoals_made",
+       # 2026-12-02: more Owls categories, same stat ids Underdog's board uses (bot/pickem_board.py UD_STAT_MAP)
+       "pass_rush_yards": "passing+rushing_yards", "longest_completion": "passing_longestCompletion", "sacks": "defense_sacks",
+       "extra_points_made": "extraPoints_kicksMade", "kicking_points": "kicking_totalPoints"}
 PROP_STATS = {"NBA": _BB, "NFL": _FB, "NCAAF": _FB,
               "NHL": {"shots_on_goal": "shots_onGoal", "points": "goals+assists", "assists": "assists", "goals": "goals"}}
 MAX_PROP_HOLD = 0.15
