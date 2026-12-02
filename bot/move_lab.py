@@ -431,8 +431,12 @@ class Lab:
         while True:
             t0, wait = time.time(), 120.0
             try:
-                evs = sgo_sharp._get_all(sess, leagueID=league, startsAfter=fmt(t0 - 600), startsBefore=fmt(t0 + HORIZON_S),
-                                         bookmakerID=",".join(BOOKS), includeAltLines="false")
+                if sgo_sharp.ON:
+                    evs = sgo_sharp._get_all(sess, leagueID=league, startsAfter=fmt(t0 - 600), startsBefore=fmt(t0 + HORIZON_S),
+                                             bookmakerID=",".join(BOOKS), includeAltLines="false")
+                else:                            # SportsGameOdds dropped (2026-12): the same games and books from Owls
+                    from . import owls_feed
+                    evs = [e for e in owls_feed.fetch_league(league, t0) if (sgo_sharp._ts((e.get("status") or {}).get("startsAt")) or 0) < t0 + HORIZON_S]
                 now = time.time()
                 evs = [e for e in evs if not (e.get("status") or {}).get("started") and not (e.get("status") or {}).get("cancelled")
                        and (sgo_sharp._ts((e.get("status") or {}).get("startsAt")) or 0) > now]
@@ -458,7 +462,7 @@ class Lab:
             opp = odds.get(entry.get("opposingOddID") or "")
             if not ms or not opp:
                 continue
-            if odd_id.endswith("-ou-over") and entry.get("playerID"):
+            if odd_id.endswith("-ou-over") and entry.get("playerID") and sgo_sharp.ON:    # the feed race needs both feeds
                 for b in OWLS_PROPS:
                     x, y = (entry.get("byBookmaker") or {}).get(b), (opp.get("byBookmaker") or {}).get(b)
                     try:

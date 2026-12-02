@@ -461,6 +461,7 @@ def _two_way(qa: dict, qb: dict, book: str):
 # 1 sharp book which has really bad odds ... check the other side").
 SHARP_MAX_HOLD = float(os.getenv("SCREENER_SHARP_MAX_HOLD", "0.10"))
 SHARP_MIN_HOLD = -0.005
+SHARP_PROP_OLD_S = float(os.getenv("SCREENER_SHARP_PROP_OLD_S", "60"))
 # A non-sharp book's price counts as "the market" only from a sane two-way: an exchange with one
 # real side and one empty one (2026-11-30: Polymarket Xavier Worthy 19.5 at -108 / -4900 "said"
 # 7.6% while every book said 50%) has no fair price in it.
@@ -596,6 +597,14 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
         if upd[k] and newest - upd[k] > PICKEM_OLD_S and sum(1 for j in others if others[j][0] == ln) > 3:
             mkt_dropped[k] = f"its price is {(newest - upd[k]) / 60:.0f} minutes older than the newest one"
             others = {j: v for j, v in others.items() if j != k}
+    # 2026-12-02 (dropping SportsGameOdds): Owls' Pinnacle props are 1-3+ min behind. A sharp prop price older than
+    # the newest regular book's at the same number by more than SHARP_PROP_OLD_S is left out (never a fake edge).
+    if is_player and newest:
+        for k in [k for k, v in sharp_at.items() if v[0] == ln]:
+            t = min(qa[k][3] or 0, qb[k][3] or 0)
+            if t and newest - t > SHARP_PROP_OLD_S:
+                mkt_dropped[k] = f"sharp price {(newest - t) / 60:.1f} min older than the regular books'"
+                sharp_at.pop(k)
     fairs = {k: v[1] for k, v in sharp_at.items() if v[0] == ln}
     mkt = {k: v[1] for k, v in others.items() if v[0] == ln}
     holds = {k: 1 / qa[k][1] + 1 / qb[k][1] - 1 for k in fairs}

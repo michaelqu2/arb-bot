@@ -6247,3 +6247,9 @@ Pick'em test, 2026-12-02: new strategies `b3` (3+ books 2%+), `fddk` (FanDuel an
 "price" split per app (Underdog entries stored as x1.871 per standard pick). 1,504 Underdog picks recorded before 2026-12-01 17:35 (standard board = entries) moved from app `underdog` to
 `underdog_std` (backup data/bet_test.backup-20261202.db). First read, Underdog entries: every +EV pick +14.7% per pick [+3.6,+25.8] (130 graded, 45 games); exchanges 2%+ +38% [+13,+64] (36);
 "ready" +42% (28) - one night, small.
+
+**Ready to drop SportsGameOdds (Michael, 2026-12-02: "I am going to drop sportsgameodds").** One switch: `SGO_SHARP=0` in .env + restart. With it off: screener / pick'em / +EV prices from Owls
+(board + owls_books + owls_pinnacle + real-time Pinnacle); entry.py live props from Owls only; move_lab's games and book prices from owls_feed (rules A/B then run on Owls' FanDuel - same source as
+FD-O-*; the Owls-vs-SGO feed race stops). New: a sharp (Pinnacle) PROP price > SCREENER_SHARP_PROP_OLD_S (60 s) older than the newest regular book at the same number is dropped (pickem_fair).
+Owls props books: FanDuel, DraftKings, Caesars, Novig, now BetMGM (no Hard Rock / ESPN / Fanatics / Bovada props on Owls). Dry run with it off (2am): Underdog entry lines matched 1,448 vs 2,079
+with SportsGameOdds, 2 above 0% vs 14 - fewer books per prop.

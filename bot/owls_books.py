@@ -51,7 +51,7 @@ _FB = {"receptions": "receiving_receptions", "receiving_yards": "receiving_yards
 PROP_STATS = {"NBA": _BB, "NFL": _FB, "NCAAF": _FB,
               "NHL": {"shots_on_goal": "shots_onGoal", "points": "goals+assists", "assists": "assists", "goals": "goals"}}
 MAX_PROP_HOLD = 0.15
-PROP_BOOKS = {"fanduel": "fanduel", "draftkings": "draftkings", "caesars": "caesars", "novig": "novig"}
+PROP_BOOKS = {"fanduel": "fanduel", "draftkings": "draftkings", "caesars": "caesars", "novig": "novig", "betmgm": "betmgm"}
 
 
 def _ts(s) -> float | None:
@@ -321,7 +321,7 @@ def add_all(league: str, events: list[dict], now: float | None = None) -> dict:
         sp, lg = BOOKMAKER[league]
         jobs.append(("bookmakereu", f"/api/v2/bookmaker/{sp}", {"league": lg}, lambda b: add_bookmaker(soon, b, now)))
     if league in PROPS:
-        jobs.append(("props", f"/api/v1/{PROPS[league]}/props", {"books": "fanduel,draftkings,caesars,novig"},
+        jobs.append(("props", f"/api/v1/{PROPS[league]}/props", {"books": "fanduel,draftkings,caesars,novig,betmgm"},
                      lambda b: add_props(league, soon, b, now)))
     if league in PREDICT:
         jobs.append(("underdogpredict", f"/api/v2/underdogpredict/{PREDICT[league]}", {}, lambda b: add_predict(soon, b, now)))

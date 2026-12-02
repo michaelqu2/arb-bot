@@ -139,6 +139,9 @@ class Live:
     def read_sgo(self, sess, now):
         from . import sgo_sharp
         self.ts["sgo"] = now
+        if not sgo_sharp.ON:                     # SportsGameOdds dropped: live props from Owls only
+            self.sgo = {}
+            return
         try:
             evs = sgo_sharp._get_all(sess, live="true")
             self.err.pop("sgo", None)
