@@ -959,7 +959,7 @@ function renderPickem() {
   const row = x => {
     const open = OPEN.has(x.pkey), stale = x.updated_ts && now - x.updated_ts > S.stale;
     const mult = REAL_PAY.has(x.source)
-      ? `<span class="pkmult ${x.mult > 1.0001 ? 'up' : x.mult < 0.9999 ? 'dn' : ''}">${x.source === 'sleeper_board' ? 'pays ' + (x.mult / SL_BE).toFixed(2) + '×' : x.mult === 1 ? 'standard payout' : '×' + +x.mult.toFixed(3) + ' payout'}</span>`
+      ? `<span class="pkmult ${x.mult > 1.0001 ? 'up' : x.mult < 0.9999 ? 'dn' : ''}">${x.source === 'sleeper_board' ? 'pays ' + (x.mult / SL_BE).toFixed(2) + '×' : x.book === 'underdog' && x.ud_kind === 'pickem' ? 'Pick\'em ×' + (x.mult / Math.sqrt(3.5)).toFixed(2) + ' (fixed payout)' : x.book === 'underdog' ? 'own price ×' + (+x.mult).toFixed(2) : x.mult === 1 ? 'standard payout' : '×' + +x.mult.toFixed(3) + ' payout'}</span>`
       : '<span class="pkmult">payout assumed</span>';
     const src = x.fsrc === 'best' && x.spread_best > 0.05 ? '<span class="tag">books split</span>' : x.fsrc === 'est' ? '<span class="tag">est.</span>' : x.fsrc === 'mkt' ? '<span class="tag">books</span>' : '';
     const evt = S.pkGroup ? '' : `<div class="sub">${esc(x.event)} · ${startText(x.start_ts, x.live)}</div>`;

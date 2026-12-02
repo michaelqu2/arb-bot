@@ -6236,3 +6236,6 @@ base rules = 10 min-6 h (MIN_TO_START_S..6 h; I had said 1-6 h - wrong). First r
 0.11; the CFB/NFL/tennis copies follow it), ev_screener `polymarket_bot`, bet_test / move_lab FEE, maker default now use it; bet_test re-prices stored Polymarket bets at load. Every Polymarket edge
 before this was ~1-1.3% too generous (pregame Polymarket "+EV" average was really -1.0%). Tests keep 0.06 (conftest sets the env) - they check arithmetic, not the rate.
 Polymarket book moves are now graded too (`move_lab.settle_polymarket`: market status RESOLVED + outcomePrices; 0.5 fair-price settlements left ungraded).
+Underdog standard Pick'em lines back on (Michael: "it uses both the fantasy market as well as the pick'em market"): his app shows own-price lines AND standard Pick'em lines (fixed payouts;
+all college, many pro props). `pickem_board` keeps both: `ud_kind` "price" (own decimal price) / "pickem" (payout_multiplier x 1.871 = per-pick price in a 2-pick 3.5x entry). Mixed entries:
+one test (Klavzar standard + Eberle x1.89) paid x3.5 flat; the product rule gives 3.53 - close.

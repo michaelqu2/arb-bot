@@ -105,6 +105,7 @@ PRODUCT_EXPERIENCE_ID = "b34dfd93-d0e8-4da3-8bf4-45c15c548dec"
 # Each pick is counted at exactly the price his app shows. One test entry paid a little less than the prices
 # multiplied (x1.89 + x2.01 -> x3.64, not x3.80) - a single example, not built in (Michael, 2026-12-01: "yes" to showing
 # exact prices and saying so on the page instead). The app's own entry payout is the final word.
+PICKEM_PICK = 3.5 ** 0.5    # one standard pick of a 2-pick entry paying 3.5x, as a per-pick price (x1.871)
 # Each pick's "multiplier" is then its own price (x1.90) and an entry pays them multiplied: break-even per pick 1.0
 # (bot/pick_test.py ENTRY, entry.js PAY, screener.html PK_BE). See the end of parse_board for lines without one.
 
@@ -177,15 +178,15 @@ def parse_board(board: dict) -> list[dict]:
                     "dec_over": dec.get("higher"), "dec_under": dec.get("lower"),
                     "start_ts": ev_screener._parse_ts(g.get("scheduled_at")), "game": g.get("full_team_names_title") or g.get("title"),
                     "updated_ts": max((ev_screener._parse_ts(o.get("updated_at")) or 0 for o in ln.get("options") or []), default=0) or None})
-    # Michael's app (Predictions) shows only lines that carry their own price; the rest are priced for the old
-    # Pick'em (an n-pick entry paying a fixed multiple) and aren't comparable - left off rather than guessed.
-    # A board with no Predictions price at all is the old Pick'em: its multipliers become the same per-pick
-    # price a 2-pick paying 3.5x gives (x1.87 for a standard pick).
-    if any(r["dec_over"] or r["dec_under"] for r in out):
-        return [r for r in out if r["dec_over"] or r["dec_under"]]
+    # Michael's app shows BOTH kinds side by side (2026-12-02, checked in it): lines with their own price
+    # (Predictions-style) and standard Pick'em lines (all college, many NBA/NHL/NFL props) that still pay the old fixed
+    # multiples - Klavzar (standard) + Eberle (own price) made a flat x3.5 entry. Standard lines are kept and
+    # priced as a 2-pick paying 3.5x would pay them: their multiplier x 1.871 per pick (x1.87 for a standard pick).
     for r in out:
-        for k in ("mult_over", "mult_under"):
-            r[k] = r[k] * 3.5 ** 0.5 if r[k] else r[k]
+        r["ud_kind"] = "price" if (r["dec_over"] or r["dec_under"]) else "pickem"
+        if r["ud_kind"] == "pickem":
+            for k in ("mult_over", "mult_under"):
+                r[k] = r[k] * PICKEM_PICK if r[k] else r[k]
     return out
 
 
@@ -255,7 +256,7 @@ def match_rows(picks: list[dict], idx: dict, app: str, app_name: str, source: st
                     "book": app, "book_name": app_name, "line": pk["line"],
                     "has_over": pk["mult_over"] is not None, "has_under": pk["mult_under"] is not None,
                     "mult_over": pk["mult_over"], "mult_under": pk["mult_under"], "source": source,
-                    "dec_over": pk.get("dec_over"), "dec_under": pk.get("dec_under"),
+                    "dec_over": pk.get("dec_over"), "dec_under": pk.get("dec_under"), "ud_kind": pk.get("ud_kind"),
                     "apps": {app: pk["line"]}, "updated_ts": upd, "stale": False,
                     "deeplink": None, "event_link": None})
     return out
