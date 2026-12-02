@@ -378,8 +378,11 @@ class _Handler(BaseHTTPRequestHandler):
                 if line is None:
                     return self._send_json({"error": "that line is no longer on the board - refresh"}, status=404)
                 cents = float(body["price"])
-                self._send_json(screener_sim.record_manual(line, body.get("side", "a"), cents / 100,
-                                                           body.get("book") or "fanduelpredicts"))
+                from .ev_screener import MANUAL_BOOKS
+                book = body.get("book") or "fanduelpredicts"
+                if book not in MANUAL_BOOKS:
+                    raise ValueError(f"unknown book {book}")
+                self._send_json(screener_sim.record_manual(line, body.get("side", "a"), cents / 100, book))
             except (KeyError, ValueError, TypeError) as e:
                 self._send_json({"error": str(e)}, status=400)
             return

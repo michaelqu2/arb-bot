@@ -89,9 +89,9 @@ OFFSHORE = {"bovada", "betonline", "mybookie", "betus", "lowvig", "bookmakereu",
 # its event links go there and its prices sit 1.5-3 pts off Polymarket US's real asks (checked
 # 2026-11-29). Polymarket US is "polymarket_bot" (read directly). So "polymarket" is never
 # California and never simulated.
-CALIFORNIA = {"kalshi", "fanduelpredicts", "kalshi_bot", "polymarket_bot", "fliff", "underdogpredict", "cdna"}
+CALIFORNIA = {"kalshi", "fanduelpredicts", "dkpredictions", "kalshi_bot", "polymarket_bot", "fliff", "underdogpredict", "cdna"}
 NOT_USABLE = {"novig", "prophetexchange", "polymarket"}
-NO_BOOK_READER = {"novig", "prophetexchange", "sporttrade", "fanduelpredicts"}   # exchanges: depth not read      # label only (21+)
+NO_BOOK_READER = {"novig", "prophetexchange", "sporttrade", "fanduelpredicts", "dkpredictions"}   # exchanges: depth not read      # label only (21+)
 
 
 def region(book: str) -> str:

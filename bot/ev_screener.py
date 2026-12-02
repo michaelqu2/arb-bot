@@ -92,7 +92,19 @@ FEE_COEF = {"kalshi": 0.07, "polymarket": 0.06,
 # as ~2 cents (2026-11-27; FanDuel's own fee page couldn't be read - check the
 # order preview). Its prices aren't in any feed, so it's only ever priced by hand.
 FLAT_FEE = {"fanduelpredicts": float(os.getenv("FANDUEL_PREDICTS_FEE", "0.02"))}
-MANUAL_BOOKS = {"fanduelpredicts"}
+# DraftKings Predictions (2026-12-01, Michael): no odds feed carries it - prices are typed in like FanDuel Predicts'.
+# Fee per contract by price, from review sites (casino.org / gamblinginsider, tiered schedule since May 2026; not from
+# DraftKings itself): 1c under 20c, 2c from 20c to 96c, 1c from 97c.
+TIERED_FEE = {"dkpredictions": ((0.195, 0.01), (0.965, 0.02), (1.0, 0.01))}
+MANUAL_BOOKS = {"fanduelpredicts", "dkpredictions"}
+
+
+def flat_fee(book: str, price: float) -> float:
+    """Per-contract fee in dollars for a book that charges one (0 otherwise)."""
+    for top, f in TIERED_FEE.get(book, ()):
+        if price < top:
+            return f
+    return FLAT_FEE.get(book, 0.0)
 # books the Game page offers (Michael is in California, under 21): real Kalshi / Polymarket US
 # order books (the +EV bot's own prices), SportsGameOdds' copy of Kalshi, Fliff. SportsGameOdds'
 # "polymarket" is polymarket.com (international), NOT Polymarket US - left out (2026-11-29).
@@ -118,12 +130,12 @@ def price_fee_coef() -> dict:
 def eff_decimal(book: str, dec: float, raw: bool = False) -> float:
     """Decimal odds after the exchange's fee: you pay price + fee per $1 contract.
     raw=True: `dec` is a raw order-book price (always add the fee)."""
-    c, flat = FEE_COEF.get(book, 0.0), FLAT_FEE.get(book, 0.0)
+    p = 1 / dec
+    c, flat = FEE_COEF.get(book, 0.0), flat_fee(book, p)
     if book in PRICE_FEE_INCLUDED and not raw:
         c = 0.0
     if not c and not flat:
         return dec
-    p = 1 / dec
     return 1 / (p + c * p * (1 - p) + flat)
 
 
@@ -182,7 +194,7 @@ BOOK_NAMES = {
     "wynnbet": "WynnBET", "tipico": "Tipico", "betanysports": "BetAnySports", "everygame": "Everygame",
     "sugarhouse": "SugarHouse", "thescorebet": "theScore Bet", "gtbets": "GTbets", "1xbet": "1xBet", "leovegas": "LeoVegas",
     "matchbook": "Matchbook", "tab": "TAB", "tabtouch": "TABtouch", "sportsbet": "Sportsbet", "ladbrokes": "Ladbrokes",
-    "coral": "Coral", "casumo": "Casumo", "betfair": "Betfair", "fanduelpredicts": "FanDuel Predicts", "underdogpredict": "Underdog Predict", "cdna": "Crypto.com / Underdog Predict", "pick6": "DK Pick6",
+    "coral": "Coral", "casumo": "Casumo", "betfair": "Betfair", "fanduelpredicts": "FanDuel Predicts", "dkpredictions": "DraftKings Predictions", "underdogpredict": "Underdog Predict", "cdna": "Crypto.com / Underdog Predict", "pick6": "DK Pick6",
 }
 BET_TYPES = {"ml": "Moneyline", "sp": "Spread", "ou": "Total", "yn": "Yes/No", "eo": "Even/Odd"}
 PERIODS = {"game": "", "reg": "Regulation", "1h": "1st Half", "2h": "2nd Half", "1q": "1st Quarter",
@@ -997,7 +1009,7 @@ def fair_lines(events: list[dict], sharp_books=None, now: float | None = None) -
                 sel_b = describe(ev, opp, odds[opp], lb)[1]
                 ref = {bk: {"a": qa[bk][0] if bk in qa and qa[bk][2] == la else None,
                             "b": qb[bk][0] if bk in qb and qb[bk][2] == lb else None}
-                       for bk in ("kalshi", "polymarket")}
+                       for bk in ("kalshi_bot", "polymarket_bot", "cdna")}     # raw prices (before fees) from the exchanges themselves
                 out.append({
                     "key": f"{ev.get('eventID')}|{odd_id}|{la}", "event_id": ev.get("eventID"),
                     "league": ev.get("leagueID") or "", "event": title, "start_ts": _parse_ts(status.get("startsAt")),
@@ -1260,7 +1272,7 @@ class Screener:
                 log.exception("owls polymarket prices failed")
             try:
                 from . import cdna_map, sgo_sharp
-                if not sgo_sharp.ON:            # its order book comes through Owls (minutes old)
+                if True:                        # Underdog Predict / Crypto.com order books via Owls (pregame; minutes old at most)
                     cdna_map.add_prices(all_events, now)
             except Exception:  # noqa: BLE001
                 log.exception("crypto.com prices failed")
@@ -1449,7 +1461,7 @@ class Screener:
                 for w in words)]
         leagues = sorted({r["league"] for r in rows if r["league"]})
         return {"rows": rows[:limit], "total": len(rows), "leagues": leagues, "ts": ts, "now": time.time(),
-                "flat_fee": FLAT_FEE, "manual_books": sorted(MANUAL_BOOKS), "book_names": BOOK_NAMES}
+                "flat_fee": FLAT_FEE, "tiered_fee": TIERED_FEE, "manual_books": sorted(MANUAL_BOOKS), "book_names": BOOK_NAMES}
 
     def game_api(self, q: str = "", event_id: str = "", bankroll: float = 1000.0, kelly_frac: float = 0.25,
                  max_stake: float = 50.0, refresh: bool = True) -> dict:

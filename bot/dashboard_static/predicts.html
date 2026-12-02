@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>FanDuel Predicts Check</title>
+<title>Predictions Check</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
@@ -232,12 +232,13 @@
 <main style="max-width:1400px;margin:0 auto;padding:0 16px 60px">
   <div class="head">
     <div>
-      <h1>FanDuel <i>Predicts</i></h1>
+      <h1>Predictions <i>check</i></h1>
       <div class="line"><span class="meta" id="meta"></span></div>
     </div>
-    <div class="tagline">FanDuel Predicts isn't in any odds feed, so it can't be scanned automatically. This lists every game line with the sharp books' fair price and the most you can pay on FanDuel Predicts and still have an edge. Open the same market in the app, type its price, and record it in the simulation.</div>
+    <div class="tagline">FanDuel Predicts and DraftKings Predictions aren't in any odds feed, so they can't be scanned automatically. This lists every game line with the sharp books' fair price and the most you can pay there and still have an edge. Pick the app, open the same market in it, type its price, and record it in the simulation.</div>
   </div>
   <div class="pdctl">
+    <select class="field" id="app"><option value="fanduelpredicts">FanDuel Predicts</option><option value="dkpredictions">DraftKings Predictions</option></select>
     <input class="field" id="q" placeholder="Search a team, game or league (e.g. chiefs, lakers total)">
     <select class="field" id="league"><option value="">Every league</option></select>
     <label class="dim">Edge wanted <input class="field" id="target" type="number" step="0.5" min="0" style="width:70px"> %</label>
@@ -246,7 +247,7 @@
   <p class="sub" id="feeNote"></p>
   <div class="tbl"><table><thead><tr><th>Market</th><th>Side 1</th><th>Side 2</th><th class="r">Sharp</th><th>Kalshi / Polymarket now</th></tr></thead><tbody id="rows"></tbody></table></div>
   <p class="note" id="more"></p>
-  <p class="note">"Pay at most" = fair chance ÷ (1 + edge wanted) − FanDuel Predicts' fee, rounded down to a whole cent. A typed price shows its EV after the fee; "Record" saves a paper bet in the Simulation (book: FanDuel Predicts), where its closing line, live markouts and result are tracked like every other book's. The fee is the ~2¢ per contract reported by review sites; FanDuel's own fee page couldn't be read, so check the order preview in the app.</p>
+  <p class="note">"Pay at most" = fair chance ÷ (1 + edge wanted) − the app's fee, rounded down to a whole cent. A typed price shows its EV after the fee; "Record" saves a paper bet in the Simulation under the app picked above, where its closing line, live markouts and result are tracked like every other book's. Fees are what review sites report, not the apps' own pages: FanDuel Predicts ~2¢ a contract; DraftKings Predictions 1¢ under 20¢, 2¢ from 20¢ to 96¢, 1¢ above. Check the order preview in the app. The right-hand column is Kalshi, Polymarket US and Crypto.com / Underdog Predict's own price for the same line, before their fees.</p>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -258,13 +259,14 @@ const am = x => x == null ? '—' : (x > 0 ? '+' : '') + Math.round(x);
 const when = ts => { const d = new Date(ts * 1000); return d.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}) + ' ' + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
 const decOf = a => a > 0 ? 1 + a / 100 : 1 + 100 / -a;
 const cents = p => (100 * p).toFixed(0) + '¢';
-let D = null, FEE = 0.02, T = null;
+let D = null, FEE = 0.02, T = null, TIERS = null;
+const feeAt = price => { for (const [top, f] of (TIERS || [])) if (price < top) return f; return FEE; };
 const P = (() => { try { return JSON.parse(localStorage.getItem('predictsPage') || '{}'); } catch (e) { return {}; } })();
 const saveP = () => { try { localStorage.setItem('predictsPage', JSON.stringify(P)); } catch (e) { /* not saved */ } };
 P.target = P.target ?? 2; $('target').value = P.target; $('q').value = P.q || ''; $('showLive').checked = !!P.live;
 
-const maxPrice = p => Math.floor(100 * (p / (1 + P.target / 100) - FEE)) / 100;
-const evAt = (p, price) => p / (price + FEE) - 1;
+const maxPrice = p => { let c = Math.floor(100 * (p / (1 + P.target / 100) - FEE)) / 100; while (c > 0 && p / (c + feeAt(c)) - 1 < P.target / 100) c = Math.round(100 * c - 1) / 100; return c; };
+const evAt = (p, price) => p / (price + feeAt(price)) - 1;
 
 function sideCell(r, s) {
   const x = r[s], mp = maxPrice(x.fair_p), id = esc(r.key) + '|' + s;
@@ -275,7 +277,7 @@ function sideCell(r, s) {
 }
 function refCell(r) {
   const bits = [];
-  for (const [bk, nm] of [['kalshi', 'Kalshi'], ['polymarket', 'Polymarket']]) {
+  for (const [bk, nm] of [['kalshi_bot', 'Kalshi'], ['polymarket_bot', 'Polymarket US'], ['cdna', 'Underdog Predict']]) {
     const q = (r.ref || {})[bk] || {};
     if (q.a != null || q.b != null) bits.push(`${nm} ${q.a != null ? cents(1 / decOf(q.a)) : '—'} / ${q.b != null ? cents(1 / decOf(q.b)) : '—'}`);
   }
@@ -294,14 +296,14 @@ function render() {
   }
   $('rows').innerHTML = html || `<tr><td colspan="5" class="empty">${D.total ? 'Nothing matches.' : 'No lines yet — the screener fills this on its next poll (about a minute).'}</td></tr>`;
   $('more').textContent = D.total > D.rows.length ? `Showing the first ${D.rows.length} of ${D.total} lines — search to narrow it down.` : '';
-  $('feeNote').textContent = `FanDuel Predicts fee used: ${(FEE * 100).toFixed(1)}¢ per contract. Kalshi/Polymarket columns are their current price for side 1 / side 2 at the same line, for reference.`;
+  $('feeNote').textContent = TIERS ? `DraftKings Predictions fee used: 1¢ under 20¢, 2¢ from 20¢ to 96¢, 1¢ above (per contract).` : `FanDuel Predicts fee used: ${(FEE * 100).toFixed(1)}¢ per contract.`;
 }
 async function load() {
   try {
     const qs = new URLSearchParams({q: P.q || '', league: P.league || '', limit: 600});
     const j = await (await fetch('/api/screener/fair?' + qs)).json();
     if (j.error) throw new Error(j.error);
-    D = j; FEE = (j.flat_fee || {}).fanduelpredicts ?? 0.02;
+    D = j; const app = P.app || 'fanduelpredicts'; FEE = (j.flat_fee || {})[app] ?? 0.02; TIERS = (j.tiered_fee || {})[app] || null;
     const sel = $('league'), cur = P.league || '';
     sel.innerHTML = '<option value="">Every league</option>' + [...new Set([...j.leagues, cur].filter(Boolean))].sort().map(l => `<option>${esc(l)}</option>`).join('');
     sel.value = cur;
@@ -331,13 +333,15 @@ document.addEventListener('click', async e => {
   b.disabled = true; b.textContent = '…';
   try {
     const j = await (await fetch('/api/sim/manual', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({key: r.key, side: s, price: v, book: 'fanduelpredicts'})})).json();
+      body: JSON.stringify({key: r.key, side: s, price: v, book: P.app || 'fanduelpredicts'})})).json();
     if (j.error) throw new Error(j.error);
     b.textContent = j.recorded ? `Recorded (${spct(j.ev)})` : 'Already recorded';
   } catch (err) { b.textContent = 'Failed'; b.title = err.message; b.disabled = false; }
 });
 $('q').oninput = e => { P.q = e.target.value; saveP(); clearTimeout(T); T = setTimeout(load, 250); };
 $('league').onchange = e => { P.league = e.target.value; saveP(); load(); };
+$('app').value = P.app || 'fanduelpredicts';
+$('app').onchange = e => { P.app = e.target.value; saveP(); load(); };
 $('target').oninput = e => { P.target = Math.max(0, +e.target.value || 0); saveP(); render(); };
 $('showLive').onchange = e => { P.live = e.target.checked; saveP(); render(); };
 function trackerOpts() { try { return JSON.parse(localStorage.getItem('betTrackerOptions') || '{}'); } catch (e) { return {}; } }

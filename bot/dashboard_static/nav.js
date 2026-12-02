@@ -1,7 +1,7 @@
 // One navigation for every page (2026-12-01): three groups, the same order everywhere.
 (function () {
   const G = [
-    ['Find bets', [['/screener', '+EV', 'topEv'], ['/pickem', "Pick'em", 'topPk'], ['/arbs', 'Arbs', 'topArb'], ['/game', 'Game'], ['/predicts', 'FanDuel Predicts']]],
+    ['Find bets', [['/screener', '+EV', 'topEv'], ['/pickem', "Pick'em", 'topPk'], ['/arbs', 'Arbs', 'topArb'], ['/game', 'Game'], ['/predicts', 'FanDuel / DK Predictions']]],
     ['Test', [['/sim', 'Simulation'], ['/moves', 'Book moves'], ['/sim/archive', 'Past runs']]],
     ['Track', [['/', 'My bets'], ['/status', 'Feed status']]],
   ];

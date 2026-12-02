@@ -6208,3 +6208,9 @@ was briefly applied as a ~2%-per-pick cut, then REMOVED at Michael's request: on
 follow-ups at +10/30/60/300 s (books' chance, still offered at that payout) and a box-score grade. First snapshot (8pm): 1,355 live lines, 201 sides with a book at the number, median -12%, 7 at 2%+
 (mostly one book). Payout = the 3-pick 6x assumption. Also: Underdog's live lines exist only for logged-in accounts (not on its public board or Owls' copy); a logged-in-window reader was
 discussed and NOT built (account risk).
+
+**Prediction apps - 2026-12-01** (Michael: "involve all the underdog prediction draftking prediction as well as fanduel prediction"). Underdog Predict = the Crypto.com (CDNA) order book via Owls (`cdna`):
+switched back on (it had been off while SportsGameOdds supplies prices). DraftKings Predictions and FanDuel Predicts have no feed (no API found; FanDuel's answers 403): the /predicts page now does both
+- pick the app, type its price, record a paper bet - with DraftKings' tiered fee (1c / 2c / 1c, from review sites) via `ev_screener.flat_fee()`. The page's reference column now shows Kalshi,
+Polymarket US and Crypto.com/Underdog Predict (it had shown Kalshi's feed copy and the INTERNATIONAL Polymarket). Some reviews put DraftKings Predictions' sports contracts on CDNA too - not checked.
+Pregame Pick6 at the same time: 227 lines, best -4.9% (a standard pick needs 55%).

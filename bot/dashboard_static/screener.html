@@ -703,7 +703,7 @@ const OFFSHORE = new Set(['bovada', 'betonline', 'mybookie', 'betus', 'lowvig', 
 // also stand for Robinhood / Coinbase / Webull, which trade on Kalshi's book.
 // Fliff added 2026-11-28: Michael checked it works in California.
 // 'polymarket' = SportsGameOdds' copy of polymarket.com (international), not Polymarket US ('polymarket_bot') - 2026-11-29
-const CALIFORNIA = new Set(['kalshi', 'fanduelpredicts', 'kalshi_bot', 'polymarket_bot', 'fliff', 'underdogpredict', 'cdna']);
+const CALIFORNIA = new Set(['kalshi', 'fanduelpredicts', 'dkpredictions', 'kalshi_bot', 'polymarket_bot', 'fliff', 'underdogpredict', 'cdna']);
 const inRegion = b => ({ca: CALIFORNIA.has(b), ca_off: CALIFORNIA.has(b) || OFFSHORE.has(b),
   us: US_LEGAL.has(b), us_off: US_LEGAL.has(b) || OFFSHORE.has(b), all: true})[S.region] ?? true;
 const bookOk = b => inRegion(b) && (!S.books || S.books.includes(b));

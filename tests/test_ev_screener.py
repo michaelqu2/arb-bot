@@ -254,3 +254,10 @@ def test_two_exchanges_agreeing_flag_a_lone_sharp_book():
     bets, _ = es.scan_event(ev((147, -222), (100, -120)), sharp_books=["circa"], now=0)
     b = [x for x in bets if x["book"] == "polymarket_bot" and x["odd_id"] == "points-home-game-sp-home"][0]
     assert not any("probably stale" in f for f in b["check"]["flags"])
+
+
+def test_draftkings_predictions_tiered_fee():
+    from bot import ev_screener as es
+    assert es.flat_fee("dkpredictions", 0.10) == 0.01 and es.flat_fee("dkpredictions", 0.50) == 0.02 and es.flat_fee("dkpredictions", 0.98) == 0.01
+    assert abs(es.eff_decimal("dkpredictions", 2.0) - 1 / 0.52) < 1e-9          # 50c + 2c
+    assert abs(es.eff_decimal("fanduelpredicts", 2.0) - 1 / 0.52) < 1e-9
