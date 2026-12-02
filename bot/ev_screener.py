@@ -194,7 +194,7 @@ BOOK_NAMES = {
     "wynnbet": "WynnBET", "tipico": "Tipico", "betanysports": "BetAnySports", "everygame": "Everygame",
     "sugarhouse": "SugarHouse", "thescorebet": "theScore Bet", "gtbets": "GTbets", "1xbet": "1xBet", "leovegas": "LeoVegas",
     "matchbook": "Matchbook", "tab": "TAB", "tabtouch": "TABtouch", "sportsbet": "Sportsbet", "ladbrokes": "Ladbrokes",
-    "coral": "Coral", "casumo": "Casumo", "betfair": "Betfair", "fanduelpredicts": "FanDuel Predicts", "dkpredictions": "DraftKings Predictions", "underdogpredict": "Underdog Predict", "cdna": "Crypto.com / Underdog Predict", "pick6": "DK Pick6",
+    "coral": "Coral", "casumo": "Casumo", "betfair": "Betfair", "fanduelpredicts": "FanDuel Predicts", "dkpredictions": "DraftKings Predictions", "underdogpredict": "Underdog Predict", "cdna": "Crypto.com (Underdog Predict / DK Predictions)", "pick6": "DK Pick6",
 }
 BET_TYPES = {"ml": "Moneyline", "sp": "Spread", "ou": "Total", "yn": "Yes/No", "eo": "Even/Odd"}
 PERIODS = {"game": "", "reg": "Regulation", "1h": "1st Half", "2h": "2nd Half", "1q": "1st Quarter",
