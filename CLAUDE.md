@@ -6229,3 +6229,5 @@ FanDuel 103 in its examples; pricing by demo, trial keys offered. PredictionData
 **2026-12-02 follow-ups** (Michael). New fixed strategies in bet_test (applied to old bets too, each bet's stored per-book chances): `sh3` 3+ sharp books, `nov` Novig's own no-vig price beats the
 price paid, `pinnov` Pinnacle and Novig both do. First read: pregame 3+ sharps 69/107 won vs ~60 expected but sharp close moved -2 pts against; Novig "agrees" LIVE is worse, not better (ROI -16%).
 Live Pick6 now reads every 3 s (only sports with a game in play); live book props every 6 s (SportsGameOdds) / 5 s (Owls). No extra filters - book age is stored per pick for later analysis.
+Book-move rules widened (Michael: "widen it"): A, FD-O-A, DK-A, DK-O-A, NOV-B, PIN-A2 and the BACK control also graded on moves 10-60 min (`@LATE`) and 6-20 h (`@EARLY`) before the start;
+base rules = 10 min-6 h (MIN_TO_START_S..6 h; I had said 1-6 h - wrong). First read (1 night): no window better; the BACK control drifts our way +1-2c in every window too.

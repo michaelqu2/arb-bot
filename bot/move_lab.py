@@ -44,6 +44,7 @@ OWLS_GAP_S = 7.0
 FEE = {"kalshi": 0.07, "polymarket": 0.06}
 HORIZON_S = 20 * 3600           # games starting within this are watched (rules only use the last 6 h)
 MIN_TO_START_S = 600
+WINDOW = (MIN_TO_START_S, 6 * 3600)       # a rule's default: moves 10 min to 6 h before the start
 MIN_MOVE, MAX_WIDTH = 0.015, 0.06
 MAX_GAP_S = 900                 # a book unseen this long: its next price is not a "move"
 MAX_HOLD, MIN_HOLD = 0.15, -0.01
@@ -184,6 +185,12 @@ for _b in [b for b in NAMES if b != "fanduel"]:
     if _b in SHARP + EXCHANGES:           # sharp lines move in smaller steps
         RULES.append((CODE[_b] + "-A2", f"{NAMES[_b]} agreed, moved 2+", _b, _agreed(.02)))
 RULES.append(("BACK", "FanDuel only catching up, moved 3+ (control, should lose)", "fanduel", lambda r: r["g0"] <= -.02 and r["ad"] >= .03))
+# 2026-12-02 (Michael: "widen it"): the same main rules, judged on moves at other times before the start
+# (moves are recorded up to HORIZON_S out). Base rules keep 10 min - 6 h.
+for _k in ("A", "FD-O-A", "DK-A", "DK-O-A", "NOV-B", "PIN-A2", "BACK"):
+    _r = next(x for x in RULES if x[0] == _k)
+    RULES += [(_k + "@LATE", _r[1] + " - 10 to 60 min before the start", _r[2], _r[3], (MIN_TO_START_S, 3600)),
+              (_k + "@EARLY", _r[1] + " - 6 to 20 h before the start", _r[2], _r[3], (6 * 3600, HORIZON_S))]
 MAIN_RULES = {"A", "B", "FD-O-A", "FD-O-B", "PIN-A", "PIN-B", "CIR-A", "CIR-B", "SHARPS"}
 
 
@@ -204,12 +211,13 @@ def sharp_pairs(rows: list[dict], window: float = 600.0) -> list[dict]:
 
 def bets_for(rows: list[dict], rule, venue: str | None = None, delay: int = 1) -> list[dict]:
     """Paper bets of one rule: first signal per (proposition, side, venue), nearest-50c rung. Pure."""
-    key, _, book, test = rule
+    key, _, book, test = rule[:4]
+    lo, hi = rule[4] if len(rule) > 4 else WINDOW
     cand: dict = {}
     for r in (sharp_pairs(rows) if book == "sharps" else rows):
         if r["book"] != book or r["kind"] != "step" or r["k0"] is None or (venue and r["venue"] != venue):
             continue
-        if not 0.05 < r["mid"] < 0.95 or (r["width"] or 9) > 0.04 or not MIN_TO_START_S <= r["start"] - r["ts"] <= 6 * 3600:
+        if not 0.05 < r["mid"] < 0.95 or (r["width"] or 9) > 0.04 or not lo <= r["start"] - r["ts"] <= hi:
             continue
         s, ad = r["side"], abs(r["d"])
         if (r["mid"] - r["k0"]) * s >= ad / 3 or not test({"g0": (r["v0"] - r["k0"]) * s, "ad": ad}):
