@@ -6222,3 +6222,6 @@ Crypto.com). `cdna_map.add_prices` now also adds `dkpredictions` = Crypto.com as
 CORRECTION same night: Michael shared DKeX's CFTC filing (Railbird Exchange LLC d/b/a DKeX, NHLWIN certification 2026-10-05): DraftKings lists NHL contracts on its OWN exchange, not Crypto.com.
 Its prices track Crypto.com's closely (all six checks within 0-2c), so `dkpredictions` = Crypto.com + 2c + DraftKings' fee stays, labelled "rough est."; `cdna` is labelled Crypto.com / Underdog Predict only.
 No public DKeX market-data API found. DKeX NHL rules: full game includes OT/shootout; non-playoff game not finished within 2 days -> league's declared winner, else last fair market price.
+Data for DraftKings Predictions / FanDuel Predicts (researched 2026-12-02): neither app has a public API; Owls doesn't carry them; SportsGameOdds' page calls both "coming soon" and our Pro key
+rejects every bookmakerID tried for them. Betstamp (api.pro.betstamp.com) advertises both live, real-time (REST + SSE stream), moneyline/spread/total/player props - DraftKings book id 203,
+FanDuel 103 in its examples; pricing by demo, trial keys offered. PredictionData.io lists both, custom pricing. Not tested.
