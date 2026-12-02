@@ -75,7 +75,7 @@ def test_underdog_predictions_prices_are_used_and_lines_without_one_left_out():
     b["over_under_lines"].append(other)
     picks = pb.parse_board(b)
     assert [(p["line"], p["dec_over"], p["dec_under"]) for p in picks] == [(24.5, 1.9, 1.86)]
-    assert abs(picks[0]["mult_over"] - 1.9 * pb.UD_QUOTE_FACTOR) < 1e-9 and 0.97 < pb.UD_QUOTE_FACTOR < 0.99   # the entry quote is a bit under the product
+    assert (picks[0]["mult_over"], picks[0]["mult_under"]) == (1.9, 1.86)          # exactly the app's prices
 
 
 def test_underdog_board_never_guesses():
