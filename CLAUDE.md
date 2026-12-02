@@ -6239,3 +6239,7 @@ Polymarket book moves are now graded too (`move_lab.settle_polymarket`: market s
 Underdog standard Pick'em lines back on (Michael: "it uses both the fantasy market as well as the pick'em market"): his app shows own-price lines AND standard Pick'em lines (fixed payouts;
 all college, many pro props). `pickem_board` keeps both: `ud_kind` "price" (own decimal price) / "pickem" (payout_multiplier x 1.871 = per-pick price in a 2-pick 3.5x entry). Mixed entries:
 one test (Klavzar standard + Eberle x1.89) paid x3.5 flat; the product rule gives 3.53 - close.
+**How Underdog pays, settled 2026-12-02** (Michael: "1 leg play uses its own price (powered from prediction). after that like 2 leg it becomes x3.5 if no additional multiplier"). Checked against his test
+entries and the pick'em lab's saved standard board: Klavzar 1.00 + Eberle 1.00 = x3.5; Eberle 1.00 + Ace Bailey 1.05 = 3.675 (app x3.64; Bailey's multiplier likely 1.04 by then). So two Underdog apps:
+`underdog_std` = ENTRIES (standard public board, every line = payout_multiplier x 1.871 per pick, 2-pick 3.5x) - the default for entries, ready(), the tray; `underdog` = SINGLE picks (his account's
+own-price lines only, one pick, break-even 1/price). The 12-01 evening "fix" to own prices was wrong for entries; the earlier standard-board numbers (pick test before ~17:30 12-01) were right.

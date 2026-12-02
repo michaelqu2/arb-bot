@@ -58,10 +58,11 @@ def _board(stat="points", line=24.5, start=START, mult=("0.9", "1.1"), first="Jo
 
 def test_underdog_board_matches_same_prop_with_real_multipliers():
     picks = pb.parse_board(_board())
-    rows = pb.underdog_rows(picks, pb.index_events([_event()]), now=0)
+    rows = pb.underdog_rows(picks, pb.index_events([_event()]), now=0, app="underdog_std")
     assert len(rows) == 1
     r = rows[0]
-    assert r["book"] == "underdog" and r["source"] == "underdog_board"
+    assert r["book"] == "underdog_std" and r["source"] == "underdog_std_board"
+    assert pb.underdog_rows(picks, pb.index_events([_event()]), now=0) == []      # single picks: only lines with their own price
     assert abs(r["mult_over"] - 0.9 * 3.5 ** .5) < 1e-9 and abs(r["mult_under"] - 1.1 * 3.5 ** .5) < 1e-9   # old Pick'em: as a per-pick price
     assert r["n_sharp"] == 2 and 0.5 < r["p_over"] < 0.56
 
@@ -98,7 +99,7 @@ def test_board_thread_check_uses_etag_and_reports_changes(monkeypatch):
     calls = []
     boards = iter([({"x": 1}, "e1"), (None, "e1"), ({"x": 2}, "e2")])
 
-    def fake_fetch(etag=None):
+    def fake_fetch(etag=None, params=None):
         calls.append(etag)
         return next(boards)
     monkeypatch.setattr(pb, "fetch_board", fake_fetch)

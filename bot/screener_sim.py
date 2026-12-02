@@ -121,7 +121,7 @@ DEFAULTS = {
     "pk_sizes": [2, 3],
     "pk_stake": 10.0,
     # Underdog (since late Nov 2026, Michael's account): each pick pays its own price, an entry multiplies them
-    "pk_payouts": {"underdog": {"2": 1, "3": 1, "4": 1, "5": 1, "6": 1},
+    "pk_payouts": {"underdog": {"2": 1, "3": 1, "4": 1, "5": 1, "6": 1}, "underdog_std": {"2": 1, "3": 1, "4": 1, "5": 1, "6": 1},
                    "prizepicks": {"2": 3, "3": 5, "4": 10, "5": 20, "6": 37.5},
                    # Sleeper: an entry pays its picks' payouts multiplied (1.78 = the standard even pick)
                    "sleeper": {"2": 3.17, "3": 5.64, "4": 10.04, "5": 17.87, "6": 31.81},

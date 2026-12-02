@@ -1,12 +1,12 @@
 // Pick'em entry builder (2026-12-01): a tray that's always at the bottom of the Pick'em page, a "check a line" box that
 // prices anything an app shows (pregame or live), a live board, and the entries you placed. Prices refresh by themselves.
 const Entry = (function () {
-  const APPN = {underdog: 'Underdog', sleeper: 'Sleeper', pick6: 'Pick6', prizepicks: 'PrizePicks'};
+  const APPN = {underdog: 'Underdog single', underdog_std: 'Underdog', sleeper: 'Sleeper', pick6: 'Pick6', prizepicks: 'PrizePicks'};
   const OPENURL = {underdog: 'https://app.underdogfantasy.com/pick-em', sleeper: 'https://sleeper.com/picks', pick6: 'https://pick6.draftkings.com', prizepicks: 'https://app.prizepicks.com'};
-  const PAY = {underdog: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1},   // Underdog: each pick's own price, multiplied
+  const PAY = {underdog: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1}, underdog_std: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1},   // Underdog: each pick's price (standard = x1.871), multiplied
                prizepicks: {2: 3, 3: 5, 4: 10, 5: 20, 6: 37.5}, sleeper: {2: 3.17, 3: 5.64, 4: 10.04, 5: 17.87, 6: 31.81}, pick6: {2: 3, 3: 6, 4: 10, 5: 20, 6: 40}};
   const SURE = {underdog: [2, 5]};                                  // confirmed on your own entries
-  let T = {app: 'underdog', legs: [], stake: 10, pay: null, open: true, n: 2};
+  let T = {app: 'underdog_std', legs: [], stake: 10, pay: null, open: true, n: 2};
   try { T = {...T, ...JSON.parse(localStorage.getItem('entryTray') || '{}')}; } catch (e) { /* default */ }
   const save = () => { try { localStorage.setItem('entryTray', JSON.stringify(T)); } catch (e) { /* not saved */ } };
   let PR = [], PRTS = 0, SEQ = 0, CK = null, RES = [], LB = null, PL = null, LAPP = '';
@@ -69,7 +69,7 @@ const Entry = (function () {
       return `<div class="tr-leg${r.app && !r.app.same ? ' bad' : ''}"><div><b>${esc(l.player)}</b> <span class="pkside ${l.side === 'over' ? 'o' : 'u'}">${l.side === 'over' ? '▲' : '▼'} ${hl(l.side)} ${l.line}</span> ${esc(l.stat)}${l.live ? ' <span class="tag live">live</span>' : ''}<div class="dim">${esc(l.game)}${l.start && !l.live ? ', ' + when(l.start) : ''} · ${r.p == null ? '—' : `${P(r.p)} (${r.n} book${r.n === 1 ? '' : 's'}${r.age != null ? ', ' + sec(r.age) + ' old' : ''})`}</div>${r.app && !r.app.same ? `<div class="tr-up">${APPN[l.app]} now shows ${r.app.line}${r.app.mult != null ? ` paying x${(+r.app.mult).toFixed(2)}` : ''} <button class="btn sm" data-e="upd" data-i="${i}">Update</button></div>` : ''}</div>
         <label class="dim">pays x<input class="field" data-m="${i}" id="m${i}" type="number" step="0.01" min="0.1" value="${(+l.mult || 1).toFixed(2)}"></label><span class="mono ${C(e)}">${e == null ? '—' : SG(e)}</span><button class="x" data-e="rm" data-id="${esc(id(l))}" aria-label="Remove">×</button></div>`;
     }).join('');
-    el.innerHTML = head + (T.open ? `<div class="tr-body">${legs || `<p class="dim">Press <b>+ Add</b> on any pick, or let it build one: ${['underdog', 'sleeper', 'pick6'].map(a => `<button class="btn sm" data-e="app" data-a="${a}">${T.app === a ? '● ' : ''}${APPN[a]}</button>`).join(' ')}</p>`}
+    el.innerHTML = head + (T.open ? `<div class="tr-body">${legs || `<p class="dim">Press <b>+ Add</b> on any pick, or let it build one: ${['underdog_std', 'sleeper', 'pick6'].map(a => `<button class="btn sm" data-e="app" data-a="${a}">${T.app === a ? '● ' : ''}${APPN[a]}</button>`).join(' ')}</p>`}
       ${N.n ? `<div class="tr-sum"><label>Pays <input class="field" id="tPay" type="number" step="0.1" min="1" value="${basePay() || ''}">x</label>${Math.abs(N.mult - 1) > .004 ? `<span class="dim">x ${N.mult.toFixed(2)} for the picks = ${N.pay.toFixed(2)}x</span>` : ''}
         <label>Amount $<input class="field" id="tStake" type="number" step="1" min="1" value="${T.stake}"></label><span>Wins <b class="mono">$${(T.stake * N.pay).toFixed(2)}</b></span><span>Hits <b class="mono">${P(N.ch)}</b>${N.pay > 1 ? ` <span class="dim">needs ${P(1 / N.pay)}</span>` : ''}</span></div>` : ''}
       ${w.length ? `<ul class="tr-warn">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}

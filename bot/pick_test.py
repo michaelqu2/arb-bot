@@ -22,8 +22,8 @@ from . import bet_test as bt
 from . import ev_screener as es
 
 log = logging.getLogger("arb_bot.pick_test")
-APPS = {"underdog": "Underdog", "sleeper": "Sleeper", "pick6": "DraftKings Pick6", "prizepicks": "PrizePicks"}
-REAL = {"underdog_board", "sleeper_board", "pick6_board"}
+APPS = {"underdog_std": "Underdog entry (2+ picks)", "underdog": "Underdog single pick", "sleeper": "Sleeper", "pick6": "DraftKings Pick6", "prizepicks": "PrizePicks"}
+REAL = {"underdog_board", "underdog_std_board", "sleeper_board", "pick6_board"}
 EXCH = ("novig", "prophetexchange", "kalshi_bot", "polymarket_bot", "cdna", "matchbook", "sporttrade")
 MAX_EDGE = 0.15
 UNKNOWN_MAX_FAIR = 0.55
@@ -54,7 +54,8 @@ def conn():
 # (1.78 = the standard pick). Pick6: 3 picks pay at least 6x (DraftKings). PrizePicks: 5-pick flex, ~54.2% a pick, not used for entries.
 # Underdog since late Nov 2026 (Michael's account, California): each pick has its own price, an entry pays them
 # multiplied -> per pick break-even 1 (bot/pickem_board.py).
-ENTRY = {"underdog": (2, 1.0), "sleeper": (2, 1.78 ** 2), "pick6": (3, 6.0), "prizepicks": (5, 1 / 0.5425 ** 5)}
+# Underdog: an entry of 2+ picks pays 3.5x x the standard multipliers (each pick = x1.871 x multiplier), a single pick its own price.
+ENTRY = {"underdog": (1, 1.0), "underdog_std": (2, 1.0), "sleeper": (2, 1.78 ** 2), "pick6": (3, 6.0), "prizepicks": (5, 1 / 0.5425 ** 5)}
 
 
 def breakeven(app: str) -> float:

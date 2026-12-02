@@ -20,7 +20,7 @@ log = logging.getLogger("arb_bot.pickem_lab")
 LAST_WINDOW_S = 30 * 60          # the "last" reading is kept fresh from here to the start
 SETTLE_EVERY_S = 900
 GIVE_UP_S = 4 * 86400
-APPS = ("underdog_board", "sleeper_board", "pick6_board")      # boards with real payouts
+APPS = ("underdog_board", "underdog_std_board", "sleeper_board", "pick6_board")      # boards with real payouts
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pk_lab (

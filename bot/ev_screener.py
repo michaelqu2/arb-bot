@@ -191,7 +191,7 @@ BOOK_NAMES = {
     "mybookie": "MyBookie", "betus": "BetUS", "lowvig": "LowVig", "pinnacle": "Pinnacle", "circa": "Circa",
     "bookmakereu": "Bookmaker", "betfairexchange": "Betfair Ex", "kalshi": "Kalshi (feed copy)", "polymarket": "Polymarket intl (not US)", "kalshi_bot": "Kalshi", "polymarket_bot": "Polymarket US",
     "novig": "Novig", "prophetexchange": "ProphetX", "sporttrade": "Sporttrade", "prizepicks": "PrizePicks",
-    "underdog": "Underdog", "sleeper": "Sleeper", "betway": "Betway", "superbook": "SuperBook",
+    "underdog": "Underdog single pick", "underdog_std": "Underdog entry (2+ picks)", "sleeper": "Sleeper", "betway": "Betway", "superbook": "SuperBook",
     "wynnbet": "WynnBET", "tipico": "Tipico", "betanysports": "BetAnySports", "everygame": "Everygame",
     "sugarhouse": "SugarHouse", "thescorebet": "theScore Bet", "gtbets": "GTbets", "1xbet": "1xBet", "leovegas": "LeoVegas",
     "matchbook": "Matchbook", "tab": "TAB", "tabtouch": "TABtouch", "sportsbet": "Sportsbet", "ladbrokes": "Ladbrokes",
@@ -1287,6 +1287,8 @@ class Screener:
             ud_err = pickem_board.BOARD.error
             self._ud_idx = pickem_board.index_events(all_events)
             ud_rows = pickem_board.underdog_rows(picks, self._ud_idx, now) if picks else []
+            std = pickem_board.BOARD_STD.get(now)
+            ud_rows += pickem_board.underdog_rows(std, self._ud_idx, now, "underdog_std") if std else []
         except Exception as e:  # noqa: BLE001 - pick'em never stops the screener
             ud_err = str(e)[:200]
             log.exception("Underdog board match failed")
@@ -1379,7 +1381,7 @@ class Screener:
         if _t[-1][1] - _t[0][1] > 45:
             log.info("screener poll took %.0fs: %s", _t[-1][1] - _t[0][1], self.timing)
 
-    def on_underdog_board(self, picks: list[dict], now: float) -> None:
+    def on_underdog_board(self, picks: list[dict], now: float, app: str = "underdog") -> None:
         """Underdog's board changed (pickem_board thread, every ~10 s): rebuild
         just the Underdog pick'em rows against the last scan's sharp prices,
         without waiting for the next full scan."""
@@ -1387,7 +1389,7 @@ class Screener:
         if not idx:
             return
         from . import pickem_board
-        rows = pickem_board.underdog_rows(picks, idx, now)
+        rows = pickem_board.underdog_rows(picks, idx, now, app)
         with self.lock:
             st = self.state
             if not st.get("updated_ts") or now - st["updated_ts"] > SCAN_STALE_S:
@@ -1396,14 +1398,15 @@ class Screener:
                 x["first_seen_ts"] = self.first_seen.setdefault(x["key"], now)
             try:
                 from . import pick_test
-                pick_test.T.step(rows, now, {"underdog"})
+                pick_test.T.step(rows, now, {app})
             except Exception:  # noqa: BLE001
                 log.exception("pick test failed")
             for x in rows:
                 x.pop("quotes", None)
-            keep = [x for x in st.get("pickem", []) if x.get("book") != "underdog"]
-            src = {**(st.get("pickem_sources") or {}), "underdog_board": bool(rows), "underdog_rows": len(rows),
-                   "underdog_ts": now}
+            keep = [x for x in st.get("pickem", []) if x.get("book") != app]
+            src = dict(st.get("pickem_sources") or {})
+            if app == "underdog":
+                src.update(underdog_board=bool(rows), underdog_rows=len(rows), underdog_ts=now)
             self.state = {**st, "pickem": keep + rows, "pickem_sources": src}
 
     def on_owls_props(self, league: str) -> None:
@@ -1419,6 +1422,8 @@ class Screener:
         owls_props.on_update = self.on_owls_props
         pickem_board.BOARD.on_change = self.on_underdog_board
         pickem_board.BOARD.start()
+        pickem_board.BOARD_STD.on_change = lambda picks, t: self.on_underdog_board(picks, t, "underdog_std")
+        pickem_board.BOARD_STD.start()
         while True:
             t0 = time.time()
             try:

@@ -95,13 +95,13 @@ def update(events: list[dict], now: float | None = None) -> None:
 def pickem(rows: list[dict], sources: dict, now: float) -> list[dict]:
     """Same idea per pick'em app, from the board's rows. Pure."""
     out = []
-    for app, name in (("underdog", "Underdog"), ("prizepicks", "PrizePicks"), ("sleeper", "Sleeper"), ("pick6", "DraftKings Pick6")):
+    for app, name in (("underdog_std", "Underdog entry (2+ picks)"), ("underdog", "Underdog single pick"), ("prizepicks", "PrizePicks"), ("sleeper", "Sleeper"), ("pick6", "DraftKings Pick6")):
         v = [r for r in rows if r.get("book") == app]
         two = [r for r in v if (r.get("n_best") or 0) >= 2]
         fresh = [r for r in v if sum(1 for k in (r.get("best_books") or {}) if (r.get("best_upd") or {}).get(k) and now - r["best_upd"][k] <= 300) >= 2]
         sub = (sources.get("more") or {}).get(app) or {}
         err = sources.get("underdog_error") if app == "underdog" else sub.get("error")
-        pay = {"underdog": "Real payout per pick", "sleeper": "Real payout per pick", "pick6": "Real multiplier per pick", "prizepicks": "Payout not in any feed"}[app]
+        pay = {"underdog": "Real payout per pick", "underdog_std": "Real payout per pick", "sleeper": "Real payout per pick", "pick6": "Real multiplier per pick", "prizepicks": "Payout not in any feed"}[app]
         st = "bad" if err or not v else "warn" if app == "prizepicks" else "ok"
         out.append({"app": app, "name": name, "lines": len(v), "two": len(two), "sharp": sum((r.get("n_sharp") or 0) > 0 for r in v), "fresh": len(fresh),
                     "leagues": sorted({r["league"] for r in v}), "payout": pay, "status": st,

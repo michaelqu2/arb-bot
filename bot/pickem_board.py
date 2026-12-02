@@ -125,13 +125,18 @@ _SESSION = requests.Session()
 _HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Accept-Encoding": "gzip"}
 
 
-def fetch_board(etag: str | None = None):
+def std_params() -> dict:
+    """The standard Pick'em board most states get (no account): fixed payouts on every line."""
+    return {"product": "fantasy"}
+
+
+def fetch_board(etag: str | None = None, params=None):
     """The board JSON, or None when it hasn't changed since `etag` (HTTP 304).
     Returns (board_or_None, new_etag)."""
     h = dict(_HEADERS)
     if etag:
         h["If-None-Match"] = etag
-    r = _SESSION.get(UD_BOARD_URL, params=_params(), timeout=60, headers=h)
+    r = _SESSION.get(UD_BOARD_URL, params=(params or _params)(), timeout=60, headers=h)
     if r.status_code == 304:
         return None, etag
     r.raise_for_status()
@@ -178,10 +183,10 @@ def parse_board(board: dict) -> list[dict]:
                     "dec_over": dec.get("higher"), "dec_under": dec.get("lower"),
                     "start_ts": ev_screener._parse_ts(g.get("scheduled_at")), "game": g.get("full_team_names_title") or g.get("title"),
                     "updated_ts": max((ev_screener._parse_ts(o.get("updated_at")) or 0 for o in ln.get("options") or []), default=0) or None})
-    # Michael's app shows BOTH kinds side by side (2026-12-02, checked in it): lines with their own price
-    # (Predictions-style) and standard Pick'em lines (all college, many NBA/NHL/NFL props) that still pay the old fixed
-    # multiples - Klavzar (standard) + Eberle (own price) made a flat x3.5 entry. Standard lines are kept and
-    # priced as a 2-pick paying 3.5x would pay them: their multiplier x 1.871 per pick (x1.87 for a standard pick).
+    # How Underdog pays (2026-12-02, Michael, checked in his app): a SINGLE pick pays its own price (x1.90); any entry of
+    # 2+ picks pays the standard Pick'em payout (3.5x for 2) times each pick's standard multiplier - Klavzar + Eberle =
+    # x3.5, Eberle + Ace Bailey (standard x1.05) = x3.64. So: the standard board (no account) = entries, every line
+    # priced as one pick of a 2-pick 3.5x entry (multiplier x 1.871); his account's own prices = single picks.
     for r in out:
         r["ud_kind"] = "price" if (r["dec_over"] or r["dec_under"]) else "pickem"
         if r["ud_kind"] == "pickem":
@@ -204,10 +209,14 @@ def index_events(events: list[dict]) -> dict:
 
 
 # boards that publish each pick's own payout multiplier (everything else: payout unknown)
-REAL_SOURCES = {"underdog_board", "sleeper_board", "pick6_board"}
+REAL_SOURCES = {"underdog_board", "underdog_std_board", "sleeper_board", "pick6_board"}
+# Two Underdog boards (2026-12-02, Michael: "make sure it matches my underdog and also other people's"):
+#   underdog      = his account's board (California): own-price lines + standard Pick'em lines
+#   underdog_std  = the standard Pick'em board most states get (public, no account): fixed payouts only
+UD_APPS = {"underdog": ("Underdog single pick", "underdog_board"), "underdog_std": ("Underdog entry (2+ picks)", "underdog_std_board")}
 
 
-def underdog_rows(picks: list[dict], idx: dict, now: float | None = None) -> list[dict]:
+def underdog_rows(picks: list[dict], idx: dict, now: float | None = None, app: str = "underdog") -> list[dict]:
     """Underdog board lines that match a SportsGameOdds prop, with the fair
     chance at Underdog's line. Pure."""
     norm = []
@@ -216,7 +225,9 @@ def underdog_rows(picks: list[dict], idx: dict, now: float | None = None) -> lis
         target = UD_STAT_MAP.get(league, {}).get(pk["stat"])
         if target:     # line_shift uses Underdog's stat names
             norm.append({**pk, "league": league, "target": target, "ls_stat": pk["stat"]})
-    return match_rows(norm, idx, "underdog", "Underdog", "underdog_board")
+    if app == "underdog":                     # his account: only the lines with their own price (single picks)
+        norm = [pk for pk in norm if pk.get("ud_kind") == "price"]
+    return match_rows(norm, idx, app, *UD_APPS[app])
 
 
 def match_rows(picks: list[dict], idx: dict, app: str, app_name: str, source: str) -> list[dict]:
@@ -267,7 +278,8 @@ class Board:
     POLL_S seconds (cheap 304 when unchanged) and calls `on_change` with the
     new picks; without it, get() refreshes lazily as before."""
 
-    def __init__(self):
+    def __init__(self, params=None, app: str = "underdog"):
+        self.params, self.app = params, app
         self.picks: list[dict] = []
         self.ts = 0.0               # last check (changed or not)
         self.changed_ts = 0.0       # last time the board actually changed
@@ -280,7 +292,7 @@ class Board:
     def refresh(self, now: float) -> bool:
         """One check. True when the board changed."""
         try:
-            board, self._etag = fetch_board(self._etag)
+            board, self._etag = fetch_board(self._etag, self.params)
             self.error = None
             if board is not None:
                 self.picks = parse_board(board)
@@ -314,8 +326,9 @@ class Board:
                         log.exception("Underdog board update failed")
                 time.sleep(max(1.0, POLL_S - (time.time() - t0)))
 
-        self._thread = threading.Thread(target=loop, daemon=True, name="underdog-board")
+        self._thread = threading.Thread(target=loop, daemon=True, name=f"underdog-board-{self.app}")
         self._thread.start()
 
 
 BOARD = Board()
+BOARD_STD = Board(std_params, "underdog_std")

@@ -21,7 +21,7 @@ from . import line_shift
 from .pickem_board import norm_name
 
 log = logging.getLogger("arb_bot.entry")
-APPS = {"underdog": "Underdog", "sleeper": "Sleeper", "pick6": "DraftKings Pick6", "prizepicks": "PrizePicks"}
+APPS = {"underdog_std": "Underdog entry (2+ picks)", "underdog": "Underdog single pick", "sleeper": "Sleeper", "pick6": "DraftKings Pick6", "prizepicks": "PrizePicks"}
 LIVE_MAX_AGE_S = 60.0
 PRE_MAX_AGE_S = 1800.0
 OWLS_S, SGO_S = 5.0, 6.0        # live book props (2026-12-02: was 7 / 12 s, faster for live Pick6)

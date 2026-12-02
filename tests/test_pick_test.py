@@ -65,7 +65,7 @@ def test_step_follow_close_and_settle(monkeypatch):
 def test_ready_builds_two_pick_entries_from_different_games(monkeypatch):
     t = pt.PickTest()
     monkeypatch.setattr(pt, "T", t)
-    mk = lambda e, pl: {**pt.sides(row(event_id=e, player=pl, odd_id=f"points-{pl}_1_NBA-game-ou-over"), NOW, BE)[0], "seen_s": 100}  # noqa: E731
+    mk = lambda e, pl: {**pt.sides(row(event_id=e, player=pl, odd_id=f"points-{pl}_1_NBA-game-ou-over", book="underdog_std", source="underdog_std_board"), NOW, BE)[0], "seen_s": 100}  # noqa: E731
     t.now_picks = [mk("E1", "A"), mk("E1", "B"), mk("E2", "C")]
     r = pt.ready(NOW)
     assert len(r["entries"]) == 1 and {p["event_id"] for p in r["entries"][0]["picks"]} == {"E1", "E2"} and abs(r["entries"][0]["ev"] - (3.5 * .56 * .56 - 1)) < 1e-9
