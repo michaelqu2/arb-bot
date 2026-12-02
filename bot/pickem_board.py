@@ -102,6 +102,10 @@ def norm_name(n: str) -> str:
 # what his app shows. With it each pick has its own decimal price (Underdog Predictions: x1.90 / x1.86) and an
 # entry pays those prices multiplied together. Checked 2026-12-01 against his app (Scottie Barnes points 24.5).
 PRODUCT_EXPERIENCE_ID = "b34dfd93-d0e8-4da3-8bf4-45c15c548dec"
+# The entry's payout is a QUOTE from Underdog, not exactly the prices multiplied: checked in Michael's app 2026-12-01,
+# Eberle over 0.5 points x1.89 + Ace Bailey over 14.5 points x2.01 (different games) -> x3.64, not x3.80. One data point:
+# about 4% under per 2-pick entry, so each pick is counted at its price x UD_QUOTE_FACTOR (~2% less). Re-check with more entries.
+UD_QUOTE_FACTOR = (3.64 / (1.89 * 2.01)) ** 0.5
 # Each pick's "multiplier" is then its own price (x1.90) and an entry pays them multiplied: break-even per pick 1.0
 # (bot/pick_test.py ENTRY, entry.js PAY, screener.html PK_BE). See the end of parse_board for lines without one.
 
@@ -161,7 +165,7 @@ def parse_board(board: dict) -> list[dict]:
         for o in ln.get("options") or []:
             if o.get("status") in (None, "active") and o.get("choice") in ("higher", "lower"):
                 pred = _f(((o.get("odds") or {}).get("prediction") or {}).get("decimal"))
-                mult[o["choice"]] = pred or _f(o.get("payout_multiplier"))
+                mult[o["choice"]] = pred * UD_QUOTE_FACTOR if pred else _f(o.get("payout_multiplier"))
                 if pred:
                     dec[o["choice"]] = pred
         value = _f(ln.get("stat_value"))

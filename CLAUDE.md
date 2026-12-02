@@ -6199,3 +6199,5 @@ without it, it's the generic Pick'em board (x0.95 / x1.04 for a fixed 3.5x 2-pic
 multiplier IS its price and the break-even is 1 (pick_test ENTRY, entry.js PAY, screener.html PK_BE, screener_sim); lines with no Predictions price (all college, soccer, tennis, esports and about
 a third of NBA/NHL, most NFL right now) are left off - whether his app shows them, and how they'd pay, is not known yet. Prices carry ~11% margin on the two sides (old Pick'em ~7%).
 All Underdog pick'em results before this (pick test, lab, ready list) used the wrong payouts.
+Same evening, from test entries in his app: Eberle x1.89 + Ace Bailey x2.01 -> entry x3.64 (not 3.80: the entry payout is Underdog's quote, ~4% under the product, so each pick
+counts at price x `UD_QUOTE_FACTOR` ~0.979); a standard-price line (Klavzar, x1.87) + Eberle -> x3.5 flat. Standard-price lines stay off the page; Isaac Okoro's standard line wasn't in his app at all.
