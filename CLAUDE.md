@@ -6217,3 +6217,5 @@ Pregame Pick6 at the same time: 227 lines, best -4.9% (a standard pick needs 55%
 Same night: DraftKings Predictions' sports contracts are listed on Crypto.com's exchange (CDNA; DraftKings-Crypto.com deal Feb 2026, Railbird integration announced as later) - the SAME book as Underdog Predict,
 already read automatically as `cdna` (now labelled "Crypto.com (Underdog Predict / DK Predictions)"); still to confirm with one price from Michael's app. DraftKings charges its own tiered fee
 (about 2c at 50c) vs the 0.07*P*(1-P) used for cdna (1.75c at 50c) - close, not identical. FanDuel Predicts (CME) has no public feed; neither Owls nor SportsGameOdds carries either app.
+Checked in Michael's DraftKings Predictions app the same night: five prices 1-2c above Crypto.com's ask, and the buy screen adds a fee (Canadiens to win: 56c + 2c fee = $0.58 vs 55c on
+Crypto.com). `cdna_map.add_prices` now also adds `dkpredictions` = Crypto.com ask + 2c, with DraftKings' tiered fee - an estimate (no DraftKings feed). Underdog Predict's own markup/fee not checked yet.

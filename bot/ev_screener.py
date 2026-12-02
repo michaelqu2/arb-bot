@@ -109,6 +109,7 @@ def flat_fee(book: str, price: float) -> float:
 # order books (the +EV bot's own prices), SportsGameOdds' copy of Kalshi, Fliff. SportsGameOdds'
 # "polymarket" is polymarket.com (international), NOT Polymarket US - left out (2026-11-29).
 GAME_BOOKS = {"kalshi_bot", "polymarket_bot", "kalshi", "fliff", "underdogpredict", "cdna"}
+DERIVED_BOOKS = {"dkpredictions"}     # a price worked out from another book's (bot/cdna_map.py): never counted as a fair price
 EXCHANGE_BOOKS = {"kalshi", "polymarket", "kalshi_bot", "polymarket_bot", "cdna", "novig", "prophetexchange"}
 for _kv in filter(None, os.getenv("SCREENER_FEES", "").split(",")):
     _k, _, _v = _kv.partition(":")
@@ -194,7 +195,7 @@ BOOK_NAMES = {
     "wynnbet": "WynnBET", "tipico": "Tipico", "betanysports": "BetAnySports", "everygame": "Everygame",
     "sugarhouse": "SugarHouse", "thescorebet": "theScore Bet", "gtbets": "GTbets", "1xbet": "1xBet", "leovegas": "LeoVegas",
     "matchbook": "Matchbook", "tab": "TAB", "tabtouch": "TABtouch", "sportsbet": "Sportsbet", "ladbrokes": "Ladbrokes",
-    "coral": "Coral", "casumo": "Casumo", "betfair": "Betfair", "fanduelpredicts": "FanDuel Predicts", "dkpredictions": "DraftKings Predictions", "underdogpredict": "Underdog Predict", "cdna": "Crypto.com (Underdog Predict / DK Predictions)", "pick6": "DK Pick6",
+    "coral": "Coral", "casumo": "Casumo", "betfair": "Betfair", "fanduelpredicts": "FanDuel Predicts", "dkpredictions": "DraftKings Predictions (est.)", "underdogpredict": "Underdog Predict", "cdna": "Crypto.com (Underdog Predict / DK Predictions)", "pick6": "DK Pick6",
 }
 BET_TYPES = {"ml": "Moneyline", "sp": "Spread", "ou": "Total", "yn": "Yes/No", "eo": "Even/Odd"}
 PERIODS = {"game": "", "reg": "Regulation", "1h": "1st Half", "2h": "2nd Half", "1q": "1st Quarter",
@@ -367,7 +368,7 @@ def scan_event(event: dict, sharp_books=None, now: float | None = None, weights=
                 sharp_fair.setdefault((a[2], b[2]), {})[book] = pa
                 # a two-way price is only as fresh as its older side
                 sharp_upd[book] = min(a[3], b[3]) if a[3] and b[3] else None
-            elif book not in PICKEM_BOOKS and not bad_two_way(book, holds[book]):
+            elif book not in PICKEM_BOOKS and book not in DERIVED_BOOKS and not bad_two_way(book, holds[book]):
                 mkt_fair.setdefault((a[2], b[2]), {})[book] = pa
             if book in EXCHANGE_BOOKS and SHARP_MIN_HOLD <= holds[book] <= 0.15:
                 ex_fair.setdefault((a[2], b[2]), {})[book] = pa   # wider: only to ask whether exchanges agree
@@ -586,7 +587,7 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     weights = SHARP_WEIGHTS if weights is None else weights
     qa, qb = _quotes(entry, "ou"), _quotes(under, "ou")
     sharp_at = {k: v for k in sharp_books if (v := _two_way(qa, qb, k))}
-    others = {k: v for k in qa if k not in sharp_books and k not in PICKEM_BOOKS and (v := _two_way(qa, qb, k))}
+    others = {k: v for k in qa if k not in sharp_books and k not in PICKEM_BOOKS and k not in DERIVED_BOOKS and (v := _two_way(qa, qb, k))}
     mkt_dropped = {k: why for k in others if (why := bad_two_way(k, 1 / qa[k][1] + 1 / qb[k][1] - 1))}
     others = {k: v for k, v in others.items() if k not in mkt_dropped}
     upd = {k: min(qa[k][3] or 0, qb[k][3] or 0) for k in others if others[k][0] == ln}

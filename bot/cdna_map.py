@@ -34,6 +34,11 @@ EMPTY_EVERY_S = 1800
 MAX_BOOK_AGE_S = 240            # Owls' copy of the books may be at most this old
 META_BATCH, META_PER_PASS = 3, 3
 BOOK = "cdna"
+# DraftKings Predictions trades this same book but shows a higher price: checked 2026-12-01 in Michael's app on five
+# contracts (+1, +2, +1, +2, +2 cents over the best ask here), then charges its own fee on top (Canadiens to win:
+# 56c shown + 2c fee = 58c, against 55c here). So it is added as its own book at this book's ask + DK_MARKUP
+# (rounded up) with DraftKings' tiered fee (ev_screener.TIERED_FEE) - an estimate, labelled as one.
+DK_BOOK, DK_MARKUP = "dkpredictions", 0.02
 
 PROP_STATS = {
     "NBA": {"Total Points": "points", "Total Rebounds": "rebounds", "Total Assists": "assists",
@@ -226,6 +231,9 @@ def add_prices(events: list[dict], now: float | None = None) -> int:
         bb[BOOK] = {"odds": f"{price_to_american(pick[1]):+.2f}", "available": True, "feedCopy": True,
                     "lastUpdatedAt": _iso(CDNA.as_of(pick[2])), "cdnaSymbol": pick[2], "cdnaSide": pick[3],
                     **({fld: pick[0]} if fld else {})}
+        dk = min(0.99, pick[1] + DK_MARKUP)
+        bb[DK_BOOK] = {"odds": f"{price_to_american(dk):+.2f}", "available": True, "feedCopy": True, "estimated": True,
+                       "lastUpdatedAt": _iso(CDNA.as_of(pick[2])), **({fld: pick[0]} if fld else {})}
         up = bb.get("underdogpredict")
         if up and (not fld or up.get(fld) == pick[0]):
             del bb["underdogpredict"]
