@@ -1218,6 +1218,7 @@ class Screener:
         if not self.key.get("ok"):
             return
         by_league, leagues = {}, {}
+        _t = [("start", time.time())]
         all_events = []
         owls = source() == "owls"
         if owls:
@@ -1233,21 +1234,25 @@ class Screener:
                 leagues[lg] = {"events": len(evs), "error": None}
             except Exception as e:  # noqa: BLE001 - one league never stops the rest
                 leagues[lg] = {"events": 0, "error": str(e)[:200]}
+        _t.append(("league fetch", time.time()))
         if owls:                            # FanDuel / DraftKings player props, ~2 min fresher from Owls
             from . import owls_props
             for lg, evs in by_league.items():
                 owls_props.overlay(lg, evs, now)
+        _t.append(("owls props", time.time()))
         if owls:                            # Kalshi prices straight from Kalshi (no Owls requests)
             try:
                 owls_feed.add_kalshi(all_events, now)
             except Exception:  # noqa: BLE001
                 log.exception("owls kalshi prices failed")
+        _t.append(("kalshi", time.time()))
         # the +EV bot's own Kalshi/Polymarket prices as two extra books (bot/ev_bridge.py)
         try:
             from . import ev_bridge
             self.bot_quotes = ev_bridge.overlay(all_events, ev_bridge.load(now))
         except Exception:  # noqa: BLE001 - the bot's prices never stop the screener
             log.exception("ev_bridge overlay failed")
+        _t.append(("bot quotes", time.time()))
         if owls:                            # Polymarket US live prices (after the bots' older copies)
             try:
                 owls_feed.add_polymarket(all_events, now)
@@ -1259,6 +1264,7 @@ class Screener:
                     cdna_map.add_prices(all_events, now)
             except Exception:  # noqa: BLE001
                 log.exception("crypto.com prices failed")
+        _t.append(("polymarket", time.time()))
         # Underdog's own board (real per-pick payouts) replaces SportsGameOdds'
         # copy of Underdog's lines whenever it loads.
         from . import pickem_board
@@ -1281,7 +1287,9 @@ class Screener:
         except Exception:  # noqa: BLE001
             log.exception("Sleeper / Pick6 match failed")
         n_ud = sum(1 for x in ud_rows if x["book"] == "underdog")
+        _t.append(("pickem match", time.time()))
         out = self.scan(by_league, now, skip_apps=tuple({x["book"] for x in ud_rows}), extra_pickem=ud_rows)
+        _t.append(("scan", time.time()))
         try:
             from . import pickem_lab
             pickem_lab.LAB.record(out["pickem"], now)
@@ -1299,6 +1307,7 @@ class Screener:
             x.pop("quotes", None)
         out["pickem_sources"] = {"underdog_board": bool(n_ud), "underdog_rows": n_ud, "underdog_error": ud_err, "more": more_status,
                                  "underdog_ts": pickem_board.BOARD.changed_ts or None}
+        _t.append(("tests", time.time()))
         # order-book depth for the exchange bets (bot/exchange_depth.py) - best-effort
         try:
             from . import ev_bridge, exchange_depth
@@ -1315,9 +1324,11 @@ class Screener:
             out["sgo_sharp"] = sgo_sharp.status(now)
             from . import owls_props
             out["owls_props"] = owls_props.status(now)
+            out["timing"] = getattr(self, "timing", None)
             exchange_depth.attach_arbs(out["arbs"], quotes, fee_of, now)
         except Exception:  # noqa: BLE001
             log.exception("exchange depth failed")
+        _t.append(("depth", time.time()))
         try:
             fl = fair_lines(all_events, now=now)
         except Exception:  # noqa: BLE001
@@ -1377,6 +1388,10 @@ class Screener:
             src = {**(st.get("pickem_sources") or {}), "underdog_board": bool(rows), "underdog_rows": len(rows),
                    "underdog_ts": now}
             self.state = {**st, "pickem": keep + rows, "pickem_sources": src}
+        _t.append(("after", time.time()))
+        self.timing = {n: round(t - p, 2) for (_, p), (n, t) in zip(_t, _t[1:])}
+        if _t[-1][1] - _t[0][1] > 45:
+            log.info("screener poll took %.0fs: %s", _t[-1][1] - _t[0][1], self.timing)
 
     def on_owls_props(self, league: str) -> None:
         """New FanDuel / DraftKings props (bot/owls_props.py, every ~12 s): onto the board's events, then
@@ -1392,11 +1407,12 @@ class Screener:
         pickem_board.BOARD.on_change = self.on_underdog_board
         pickem_board.BOARD.start()
         while True:
+            t0 = time.time()
             try:
                 self.poll_once()
             except Exception:  # noqa: BLE001
                 log.exception("screener poll failed")
-            time.sleep(POLL_S)
+            time.sleep(max(5.0, POLL_S - (time.time() - t0)))     # one scan a minute, counting the scan itself
 
     def demo_state(self) -> dict:
         now = time.time()
