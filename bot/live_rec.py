@@ -311,8 +311,9 @@ class Recorder:
             c.row_factory = sqlite3.Row
             if last_id < 0:                      # start from now: moves already in the file are history
                 return (c.execute("SELECT COALESCE(MAX(id), 0) FROM moves").fetchone()[0], [])
-            rows = [dict(r) for r in c.execute("SELECT id, ref, d, v0, v1, others FROM moves WHERE id > ? AND venue = 'kalshi' "
-                                                "AND book LIKE 'pinnacle%' AND ABS(d) >= ? ORDER BY id", (last_id, SHARP_MOVE))]
+            rows = [dict(r) for r in c.execute("SELECT id, ref, book, kind, d, v0, v1, k0, mid, width, others FROM moves WHERE id > ? "
+                                                "AND venue = 'kalshi' AND (book LIKE 'pinnacle%' OR book IN ('fanduel', 'fanduel_owls')) "
+                                                "AND ABS(d) >= ? ORDER BY id", (last_id, SHARP_MOVE))]
             top = c.execute("SELECT COALESCE(MAX(id), ?) FROM moves", (last_id,)).fetchone()[0]
         except Exception:  # noqa: BLE001 - the move recorder may be busy; try again next time
             return last_id, []
@@ -329,9 +330,11 @@ class Recorder:
             try:
                 last_move, moves = await asyncio.to_thread(self.sharp_moves, last_move)
                 for mv in moves:
-                    what = {k: v for k, v in self.sim.sharp_move(mv).items() if v not in ("skip", "outside the window")}
+                    fd = mv.get("book") in ("fanduel", "fanduel_owls")
+                    res = self.sim.follow_move(mv) if fd else self.sim.sharp_move(mv)
+                    what = {k: v for k, v in res.items() if v not in ("skip", "outside the window") and k != "all"}
                     if what:
-                        log.info("sharp move %s %+.1f pts: %s", mv["ref"], 100 * mv["d"], what)
+                        log.info("%s move %s %+.1f pts: %s", "FanDuel" if fd else "sharp", mv["ref"], 100 * mv["d"], what)
                 self.sim.tick()
                 if time.time() - last_settle > 600:
                     last_settle = time.time()

@@ -99,6 +99,17 @@ SHARP_STRATS = (
     {"name": "sharp_both", "window": 3600, "sides": "both", "price": "soft"},
     {"name": "sharp_fair", "window": 3600, "sides": "both", "price": "fair"},
 )
+# Book-move following, resting instead of taking (2026-12-03, Michael: "yes do that too"). Trigger = move_lab's rule A,
+# the one that looked best: FanDuel and Kalshi agreed (within 1.5 pts), FanDuel moved 3+ pts, Kalshi hasn't followed
+# (moved under a third of it), 10 min - 6 h before the start, Kalshi's gap <= 4c. Rest a bid on the side FanDuel moved
+# toward instead of paying the ask + fee (props: no maker fee). bid = join the best bid; front = 1c above it when the
+# gap allows. Never above FanDuel's new price - 1c. One try per market, side and variant; cancelled after FOLLOW_TTL_S,
+# when Kalshi's best bid moves FOLLOW_BEHIND_C+ past ours (it followed without us), or at the start.
+FOLLOW_BOOKS = ("fanduel", "fanduel_owls")
+FOLLOW_STRATS = ({"name": "follow_bid", "improve": 0}, {"name": "follow_front", "improve": 1})
+FOLLOW_MOVE, FOLLOW_AGREE, FOLLOW_WIDTH = 0.03, 0.015, 0.04
+FOLLOW_WINDOW = (600, 6 * 3600)
+FOLLOW_TTL_S, FOLLOW_BEHIND_C = 1800, 2
 BREAK_WORDS = ("halftime", "end of", "end ", "intermission", "break", "timeout")
 
 
@@ -119,10 +130,13 @@ class RestSim:
         for col, typ in (("strat", "TEXT DEFAULT 'fav'"), ("fair", "REAL"), ("soft", "REAL"), ("move_id", "INTEGER"), ("note", "TEXT")):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE orders ADD COLUMN {col} {typ}")
+        # orders resting when the process stopped can't be followed any more: closed as they stood (a restart)
+        self.db.execute("UPDATE orders SET status = CASE WHEN filled >= ? THEN 'filled' WHEN filled > 0 THEN 'partial' ELSE 'cancelled' END, "
+                        "closed = ?, reason = 'recorder restarted' WHERE status = 'resting'", (SIZE - 1e-9, clock()))
         self.db.commit()
         for t, sd, st, n in self.db.execute("SELECT ticker, side, COALESCE(strat,'fav'), COUNT(*) FROM orders WHERE filled > 0 GROUP BY 1, 2, 3"):
             self.fills[(t, sd, st)] = n
-        self.sharp_done = {tuple(r) for r in self.db.execute("SELECT strat, ticker, side FROM orders WHERE strat LIKE 'sharp%'")}
+        self.sharp_done = {tuple(r) for r in self.db.execute("SELECT strat, ticker, side FROM orders WHERE strat LIKE 'sharp%' OR strat LIKE 'follow%'")}
 
     def set_meta(self, ticker, game, start, lg, kind):
         self.meta[ticker] = {"game": game, "start": start, "lg": lg, "kind": kind}
@@ -175,6 +189,12 @@ class RestSim:
                 o["ahead"] = min(o["ahead"], bids.get(o["price"], 0.0))     # cancels assumed behind us
                 if o["phase"] == "pre-game" and m["start"] and now >= m["start"]:
                     self._close(key, now, "game started")
+                    continue
+                if key[2].startswith("follow"):
+                    if now - o["placed"] >= FOLLOW_TTL_S:
+                        self._close(key, now, "timed out")
+                    elif bid is not None and bid - o["price"] >= FOLLOW_BEHIND_C:
+                        self._close(key, now, "Kalshi moved without us")
                     continue
                 c = cfg.get(key[2])
                 if not c:                                                     # sharp variants: queue + start only
@@ -289,6 +309,48 @@ class RestSim:
                 continue
             self._place(t, side, price, ask, bids.get(price, 0.0), "pre-game", now, name, extra)
             out[name] = f"rested at {price}c (slow book {'-' if soft is None else round(100 * soft, 1)}, Pinnacle {100 * fair:.1f}, ask {ask})"
+        return out
+
+    def follow_move(self, mv: dict, now: float | None = None) -> dict:
+        """FanDuel moved (move_lab rule A) and Kalshi hasn't followed -> rest a bid on Kalshi on the side FanDuel moved
+        toward (FOLLOW_STRATS). mv: a move_lab.moves row - v0/v1 = FanDuel's YES chance before/after, k0 = Kalshi's YES
+        mid before, mid = Kalshi's YES mid at the move, width = its gap, d > 0 = toward YES. Returns {variant: what}."""
+        now = self.clock() if now is None else now
+        t = mv.get("ref")
+        m = self.meta.get(t)
+        if not m or not m["start"] or mv.get("kind", "step") != "step" or mv.get("k0") is None or mv.get("mid") is None:
+            return {"all": "skip"}
+        s, ad = (1 if mv["d"] > 0 else -1), abs(mv["d"])
+        if ad < FOLLOW_MOVE - 1e-9 or abs(mv["v0"] - mv["k0"]) > FOLLOW_AGREE + 1e-9:
+            return {"all": "not rule A"}
+        if (mv["mid"] - mv["k0"]) * s >= ad / 3 or not 0.05 < mv["mid"] < 0.95 or (mv.get("width") or 9) > FOLLOW_WIDTH + 1e-9:
+            return {"all": "Kalshi already moved / thin"}
+        if not FOLLOW_WINDOW[0] <= m["start"] - now <= FOLLOW_WINDOW[1]:
+            return {"all": "outside the window"}
+        book = self.books.get(t)
+        if book is None:
+            return {"all": "no live book"}
+        side = "yes" if s > 0 else "no"
+        fair = mv["v1"] if side == "yes" else 1 - mv["v1"]
+        cap = math.floor(100 * fair) - 1
+        bids, bid, ask = _side_book(book, side)
+        out = {}
+        for c in FOLLOW_STRATS:
+            name = c["name"]
+            if (name, t, side) in self.sharp_done:
+                out[name] = "skip"
+                continue
+            if bid is None or ask is None:
+                out[name] = "no two-sided book"
+                continue
+            price = min(bid + c["improve"] if ask - bid > c["improve"] else bid, cap)
+            if price < 2:
+                out[name] = "no room"
+                continue
+            self.sharp_done.add((name, t, side))
+            self._place(t, side, price, ask, 0.0 if price > bid else bids.get(price, 0.0), "pre-game", now, name,
+                        {"fair": fair, "move_id": mv.get("id")})
+            out[name] = f"rested at {price}c (bid {bid}, ask {ask}, FanDuel now {100 * fair:.1f})"
         return out
 
     def drop_missing(self, tickers: set, now: float | None = None):

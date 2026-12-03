@@ -114,3 +114,27 @@ def test_every_book_variant_rests_its_own_order(tmp_path):
     assert s.open[("KXNBAPTS-X-Y", "yes", "fav_front")]["price"] == 94 and s.open[("KXNBAPTS-X-Y", "yes", "fav_front")]["ahead"] == 0
     s.on_book(Book({50: 10, 93: 0}, {48: 10}), now=1001)   # a coin flip now: favourites cancelled, coin rests on both sides
     assert {k[2] for k in s.open} == {"coin"}
+
+
+def test_follow_rests_after_a_fanduel_move_kalshi_hasnt_followed(tmp_path):
+    s = sim(tmp_path, start=5000)
+    s.on_book(Book({46: 20}, {51: 30}), now=1000)          # YES bid 46, ask 49 (gap 3)
+    mv = {"id": 3, "ref": "KXNBAPTS-X-Y", "book": "fanduel", "kind": "step", "d": .04, "v0": .48, "v1": .52, "k0": .475, "mid": .475, "width": .03}
+    w = s.follow_move(mv, now=2000)
+    assert w["follow_bid"].startswith("rested at 46c") and w["follow_front"].startswith("rested at 47c")
+    assert s.open[("KXNBAPTS-X-Y", "yes", "follow_front")]["ahead"] == 0
+    assert s.follow_move({**mv, "id": 4, "book": "fanduel_owls"}, now=2001)["follow_bid"] == "skip"    # one try (both feeds)
+    s.on_book(Book({49: 5}, {50: 30}), now=2010)           # Kalshi's bid jumped 3c past ours: it followed without us
+    assert ("KXNBAPTS-X-Y", "yes", "follow_bid") not in s.open
+    assert s.db.execute("SELECT reason FROM orders WHERE strat='follow_bid'").fetchone() == ("Kalshi moved without us",)
+
+
+def test_follow_needs_rule_a(tmp_path):
+    s = sim(tmp_path, start=5000)
+    s.on_book(Book({46: 20}, {51: 30}), now=1000)
+    base = {"id": 1, "ref": "KXNBAPTS-X-Y", "book": "fanduel", "kind": "step", "d": .04, "v0": .48, "v1": .52, "k0": .475, "mid": .475, "width": .03}
+    assert s.follow_move({**base, "v0": .52, "v1": .56}, now=2000) == {"all": "not rule A"}              # FanDuel already ahead
+    assert s.follow_move({**base, "mid": .49}, now=2000) == {"all": "Kalshi already moved / thin"}      # Kalshi followed
+    assert s.follow_move(base, now=4700) == {"all": "outside the window"}                               # 5 min to the start
+    w = s.follow_move({**base, "d": -.04, "v1": .44}, now=2000)                                        # toward the under: NO
+    assert w["follow_bid"].startswith("rested at 51c")
