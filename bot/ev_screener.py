@@ -576,6 +576,23 @@ def exchanges_disagree(book: str, fairs: dict, mkt: dict, qa: dict, qb: dict, fl
 
 PICKEM_NEED_EDGE = {"3+": 0.02, "1-2": 0.04, "nearby": 0.05}   # edge to demand per pick, by how it was priced
 PICKEM_NEARBY_SHRINK = 0.88
+
+
+def nearby_trust(jump: float, line: float):
+    """(how much of the converted move away from 50% to keep, edge to demand) for a price moved
+    from a nearby number, or None to not use it. Measured 2026-12-02 on 464 graded props priced
+    only from a nearby number (Michael: "it should be adjusted depend on the line"): small jumps were
+    right (moved 5-20 pts: said 58-65%, hit 58-70%); big jumps ran high (20-35 pts: said 73%, hit 66%);
+    lines under 2 ran very high (said 74%, hit 61% - a count of 0-2 depends on playing time more than
+    any shape captures). Pure."""
+    if jump >= 0.35:
+        return None
+    keep, bar = (PICKEM_NEARBY_SHRINK, 0.05) if jump < 0.10 else (0.80, 0.05) if jump < 0.20 else (0.60, 0.08)
+    if line < 2:
+        keep, bar = min(keep, 0.60), 0.08
+    elif line < 6:
+        keep = min(keep, 0.75)
+    return keep, bar
 SINGLE_BOOK_CAP = 0.60      # one book alone: a side from 60% up is pulled in ...
 SINGLE_BOOK_KEEP = 0.25     # ... keeping a quarter of the part above 60% (max 3.75 pts, at 65%) ...
 SINGLE_BOOK_TOP = 0.75      # ... tapering back to no change at 75%: only where it was measured
@@ -632,13 +649,14 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     holds = {k: 1 / qa[k][1] + 1 / qb[k][1] - 1 for k in fairs}
     fairs, dropped, chk = sharp_check(fairs, holds, mkt) if fairs else ({}, {}, {"flags": []})
     # every book quoting ANOTHER number, its price moved to `ln` (small moves only)
-    moved = {}
+    moved, jumps = {}, {}
     if ls_stat and is_player:
         for k, (l2, p2) in {**sharp_at, **others}.items():
             if l2 != ln and abs(l2 - ln) <= max(1.0, 0.2 * ln):
                 q = line_shift.prob_at_line(p2, l2, ln, "higher", ls_stat)
                 if q is not None and 0.05 <= q <= 0.95:
                     moved[k] = q
+                    jumps[k] = abs(q - p2)          # how far the conversion moved this book's chance
     estimated = False
     if not fairs and ls_stat and is_player:
         for k, (l2, p2) in sharp_at.items():
@@ -672,11 +690,17 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
         if len(at) == 1:
             best = single_book_adjust(best)
         basis = "3+" if len(at) >= 3 else "1-2"
-    elif moved and is_player:
-        best = 0.5 + PICKEM_NEARBY_SHRINK * (sum(moved.values()) / len(moved) - 0.5)
-        basis = "nearby"
+    nearby = None
+    if not at and moved and is_player:
+        nearby = nearby_trust(sum(jumps.values()) / len(jumps), ln)
+        if nearby:
+            k, bar = nearby
+            best = 0.5 + k * (sum(moved.values()) / len(moved) - 0.5)
+            basis = "nearby"
     return {"p_over_best": best, "n_best": len(at), "best_books": at,
-            "fair_basis": basis, "need_edge": PICKEM_NEED_EDGE.get(basis),
+            "fair_basis": basis, "need_edge": nearby[1] if basis == "nearby" else PICKEM_NEED_EDGE.get(basis),
+            "nearby_jump": sum(jumps.values()) / len(jumps) if basis == "nearby" else None,
+            "nearby_keep": nearby[0] if basis == "nearby" else None,
             "spread_best": max(at.values()) - min(at.values()) if len(at) >= 2 else None,
             "best_upd": {k: round(min(qa[k][3] or 0, qb[k][3] or 0)) for k in at if k in qa and k in qb},
             "p_over": p_over, "n_sharp": len(fairs), "estimated": estimated, "sharp_books": fairs,

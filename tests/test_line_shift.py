@@ -48,8 +48,14 @@ def test_lumpy_yards_move_less_than_a_tight_stat():
     # The same 10-yard move shifts a running back's (lumpy) yards less than
     # a QB's (steadier) passing yards at a similar distance in sd terms.
     rb = line_shift.prob_at_line(0.5, 60.5, 70.5, "higher", "rushing_yds")
-    flat = line_shift.prob_at_line(0.5, 60.5, 70.5, "higher", "unknown_stat")   # normal, CV .35
+    flat = line_shift.prob_at_line(0.5, 60.5, 70.5, "higher", "passing_yds")    # normal, CV .30
     assert 0.5 - rb < 0.5 - flat
+
+
+def test_unknown_stat_gets_no_estimate_and_receptions_use_the_count_model():
+    # 2026-12-02: unknown stats fell back to a narrow normal curve (Woody Marks over 1.5 receptions: 83%)
+    assert line_shift.prob_at_line(0.5, 60.5, 70.5, "higher", "unknown_stat") is None
+    assert abs(line_shift.prob_at_line(0.388, 2.5, 1.5, "higher", "receiving_rec") - 0.649) < 0.01
 
 
 def test_huge_moves_and_bad_inputs_are_left_out():

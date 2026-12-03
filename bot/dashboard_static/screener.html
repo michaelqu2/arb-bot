@@ -525,11 +525,11 @@
 
     <details class="grp" open data-only="pickem"><summary>Fair price</summary>
       <div class="ctl"><div class="lab">Compare the app's line with</div><div class="seg" id="sPkFair"><button data-v="best">Everyone</button><button data-v="sharp">Sharp only</button><button data-v="mkt">Sharp, else books</button></div>
-        <div class="help"><b>Everyone</b> = every book at the app's exact number, averaged (sharp, regular and exchanges). Tested Dec 2 on ~4,800 graded props: on player props the sharp books were no more accurate than the regular books, and the average of everyone was slightly the best. One book alone saying 60%+ is pulled in (it overstated: said 65%, hit 61%). With no book at the number, books at a nearby number are moved to it and pulled 12% toward 50%.</div></div>
+        <div class="help"><b>Everyone</b> = every book at the app's exact number, averaged (sharp, regular and exchanges). Tested Dec 2 on ~4,800 graded props: on player props the sharp books were no more accurate than the regular books, and the average of everyone was slightly the best. One book alone saying 60-75% is pulled in a little (it overstated: said 65%, hit 61%). With no book at the number, books at a nearby number are converted to it - trusted less the bigger the jump and the smaller the line (lines under 2 and jumps of 20+ pts ran high: those need 8%+), and not used at all for jumps over 35 pts or stats without a known shape.</div></div>
       <div class="ctl"><div class="lab">Books at that number, at least</div><div class="seg" id="sPkMin"><button data-v="0">Any</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div>
         <div class="help"><b>Any</b> includes picks priced from a nearby number (no book at the app's number).</div></div>
       <label class="chk"><input type="checkbox" id="fPkBar"> Safety bar: each pick must clear the edge its price deserves</label>
-      <div class="help">3+ books at the number: 2%+ · 1-2 books: 4%+ · nearby number only: 5%+. Covers the measured error of each kind of price.</div>
+      <div class="help">3+ books at the number: 2%+ · 1-2 books: 4%+ · nearby number only: 5%+ (8%+ for lines under 2 or big jumps). Covers the measured error of each kind of price.</div>
       <label class="chk"><input type="checkbox" id="fPkEst"> Also use sharp books at a nearby line (estimated)</label>
       <div class="help">Not recommended: in the same test, a price moved from another number was worse than a coin flip. Marked "est.".</div>
       <div id="sharpBoxPk" style="margin-top:8px"></div>
@@ -1043,7 +1043,7 @@ function pkDetail(x) {
   if (x.fsrc === 'best' && x.basis) {
     const how = {'3+': `average of the ${x.fnm} books at ${x.line} · needs 2%+`,
                  '1-2': x.fnm === 1 ? `only 1 book at ${x.line}${Math.max(x.p, 1 - x.p) > 0.6 ? ' - pulled in, since one book saying 60%+ ran high' : ''} · needs 4%+` : `average of the 2 books at ${x.line} · needs 4%+`,
-                 nearby: `no book at ${x.line}: books at nearby numbers moved here, then pulled 12% toward 50% · needs 5%+`}[x.basis];
+                 nearby: `no book at ${x.line}: books at nearby numbers converted to it (moved their chance ${Math.round(100 * (x.nearby_jump || 0))} pts), keeping ${Math.round(100 * (x.nearby_keep || 0))}% of the move away from 50%${x.line < 2 ? ' - small lines run high' : (x.nearby_jump || 0) >= 0.2 ? ' - big jumps run high' : ''} · needs ${Math.round(100 * (x.bar || 0))}%+`}[x.basis];
     rel.push([`Fair price: ${how}`, x.basis === '3+' ? 'ok' : 'warn']);
   }
   if (x.fsrc === 'best') {

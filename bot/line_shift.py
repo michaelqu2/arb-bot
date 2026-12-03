@@ -62,6 +62,14 @@ MODELS = {
     "hits_runs_rbis": ("negbin", 2.0, "assumed"), "pitch_outs": ("normal", 0.20, "assumed"),
     "fantasy_points": ("normal", 0.45, "assumed"), "significant_strikes": ("normal", 0.50, "assumed"),
     "games_played": ("normal", 0.15, "assumed"),
+    # 2026-12-02: names the pick'em boards actually send that fell through to the generic normal
+    # curve - far too narrow for small counts (Woody Marks over 1.5 receptions came out 83% from
+    # books' 38% at 2.5; the count model says ~65%). Same shapes as their siblings above.
+    "receiving_rec": ("negbin", 40.0, "fitted"), "passing_ints": ("poisson", None, "assumed"),
+    "field_goals_made": ("poisson", None, "assumed"), "extra_points_made": ("poisson", None, "assumed"),
+    "kicking_points": ("negbin", 15.0, "assumed"), "power_play_points": ("poisson", None, "assumed"),
+    "blks_stls": ("poisson", None, "assumed"), "tackles_and_assists": ("negbin", 15.0, "assumed"),
+    "sacks": ("poisson", None, "assumed"), "passing_and_rushing_yds": ("normal", 0.28, "assumed"),
 }
 _FALLBACK = [("kills", ("normal", 0.30, "assumed")), ("headshots", ("normal", 0.40, "assumed")),
              ("yds", ("negbin", 2.5, "assumed")), ("yards", ("negbin", 2.5, "assumed")),
@@ -89,6 +97,12 @@ def model_for(stat: str | None, *lines: float) -> tuple[str, float | None, str]:
     if m[0] != "normal" and not all(_half_step(x) for x in lines if x is not None):
         return "normal", DEFAULT_MODEL[1], "assumed"
     return m
+
+
+def known_shape(stat: str | None) -> bool:
+    """True when the stat has its own model (or a family fallback such as '..._yds'). Pure."""
+    s = (stat or "").lower().replace(" ", "_")
+    return bool(s) and (s in MODELS or any(k in s for k, _ in _FALLBACK))
 
 
 def _ncdf(x: float) -> float:
@@ -138,6 +152,8 @@ def prob_at_line(p_side: float, known_line: float, target_line: float, choice: s
     if choice not in ("higher", "lower") or known_line < 0 or target_line < 0:
         return None
     p_over = p_side if choice == "higher" else 1 - p_side
+    if not known_shape(stat):       # no shape for this stat: no estimate, never the generic curve (2026-12-02)
+        return None
     kind, par, _ = model_for(stat, known_line, target_line)
     if kind == "normal" and known_line <= 0:
         return None

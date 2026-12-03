@@ -6282,3 +6282,9 @@ regular-only slightly). One book alone: a side 60-65% keeps a quarter of the par
 Each line carries `fair_basis` (3+ / 1-2 / nearby) and `need_edge` (2% / 4% / 5%). Page: "Books at that number" now Any/1/2/3/4
 (default Any), "Safety bar" (default on) hides picks under their bar, max edge 25% by default. Pick test: one-book and nearby
 picks recorded too; new strategies `bar` / `one` / `near` (older strategies still need 2+ books).
+Same night, nearby-number prices made line-aware (Michael: "it should be adjusted depend on the line", flagging Woody Marks over
+1.5 receptions at +17%): (1) REAL BUG - `receiving_rec` and 9 other board stat names weren't in `line_shift.MODELS` and fell back
+to a narrow normal curve (2.5 at 38% -> 1.5 at 83%; count model says 65%); added them, and a stat with no known shape now gets no
+estimate (`line_shift.known_shape`). (2) `ev_screener.nearby_trust(jump, line)`: on 464 graded nearby-only props, jumps under 20
+pts were right, 20-35 pts ran high (said 73%, hit 66%), lines under 2 ran very high (said 74%, hit 61%) -> keep 88% / 80% / 60% of
+the move away from 50% (jump <10 / 10-20 / 20-35 pts), lines <2 at most 60% and bar 8%, lines 2-6 at most 75%, jumps 35+ unused.
