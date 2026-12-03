@@ -93,7 +93,10 @@ def sides(r: dict, now: float, be: float) -> list[dict]:
         mvd = [p for k, p in mv.items() if k in ql and (ql[k] > r["line"]) == (side == "over")]
         p_moved = mean(mvd) if len(mvd) >= 4 and len(mvd) == len([k for k in ql if ql[k] != r["line"]]) else None
         e = lambda p: None if p is None else p * mult / be - 1  # noqa: E731,B023
-        cands = [x for x in (e(f(best)) if best is not None and r.get("n_best", 0) >= 2 else None, e(sharp), e(p_moved)) if x is not None]
+        # 2026-12-02: one-book and nearby-number prices (bot/ev_screener.pickem_fair's new rules) are
+        # recorded too, so the "one" / "near" / "bar" strategies can be judged; the older strategies
+        # still ask for 2+ books themselves.
+        cands = [x for x in (e(f(best)) if best is not None else None, e(sharp), e(p_moved)) if x is not None]
         if not cands or not 0 <= max(cands) <= MAX_EDGE:
             continue
         if app == "prizepicks" and max(x for x in (f(best) if best is not None else 0, sharp or 0)) > UNKNOWN_MAX_FAIR:
@@ -104,9 +107,11 @@ def sides(r: dict, now: float, be: float) -> list[dict]:
                     "line": r["line"], "side": side, "mult": mult, "be": be, "p_best": f(best) if best is not None else None, "p_sharp": sharp, "p_books": books,
                     "p_exch": ex, "p_moved": p_moved, "n_best": r.get("n_best") or 0, "n_sharp": r["n_sharp"] if sharp is not None else 0, "n_moved": len(mvd), "n_agree": agree,
                     "n_fresh": sum(1 for k in at if ages.get(k) and now - ages[k] <= 300), "spread": r.get("spread_best"),
-                    "edge": e(f(best)) if best is not None and r.get("n_best", 0) >= 2 else e(sharp) if sharp is not None else e(p_moved),
+                    "edge": e(f(best)) if best is not None and r.get("n_best", 0) >= 2 else e(sharp) if sharp is not None
+                    else e(p_moved) if p_moved is not None else e(f(best)),
                     "held": now - r["first_seen_ts"] if r.get("first_seen_ts") else 0.0, "flags": len(r.get("check_flags") or []),
-                    "detail": {"books": {k: round(f(p), 4) for k, p in at.items()}, "numbers": ql, "flags": r.get("check_flags") or []}})
+                    "detail": {"books": {k: round(f(p), 4) for k, p in at.items()}, "numbers": ql, "flags": r.get("check_flags") or [],
+                               "basis": r.get("fair_basis")}})
     return out
 
 
@@ -346,6 +351,11 @@ STRATEGIES = [
     ("pin", "Pinnacle 2%+", "Pinnacle's own price at the app's number says 2%+", lambda p: _book_ge(p, "pinnacle", .02)),
     ("std", "Standard payout, 2%+", "2%+ on picks paying the app's standard amount (no reduced or boosted multiplier)",
      lambda p: p["n_best"] >= 2 and _ge(p, "p_best", .02) and _pay(p) == "Standard payout"),
+    # 2026-12-02 (tools/pickem_accuracy.py): the new pricing's edge bars, and its two new kinds of price
+    ("bar", "Clears its safety bar", "Every book at the number averaged; needs 2%+ with 3+ books, 4%+ with 1-2, 5%+ from a nearby number",
+     lambda p: _ge(p, "p_best", .02 if p["n_best"] >= 3 else .04 if p["n_best"] >= 1 else .05)),
+    ("one", "One book only, 4%+", "Only one book at the app's number (pulled in when it says 60%+), 4%+", lambda p: p["n_best"] == 1 and _ge(p, "p_best", .04)),
+    ("near", "Nearby number only, 5%+", "No book at the app's number; books at a nearby number moved to it, 5%+", lambda p: p["n_best"] == 0 and _ge(p, "p_best", .05)),
     ("ready", "Passes every ready check", "What the Pick'em page calls ready to place",
      lambda p: p["app"] != "prizepicks" and p["n_best"] >= READY["books"] and _ge(p, "p_best", READY["edge"]) and p["n_fresh"] >= READY["fresh"]
      and (p["spread"] or 0) <= READY["spread"] and p["n_agree"] >= .6 * p["n_best"] and not p["flags"]),

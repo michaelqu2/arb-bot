@@ -574,6 +574,28 @@ def exchanges_disagree(book: str, fairs: dict, mkt: dict, qa: dict, qb: dict, fl
             f"{', '.join(book_name(k) for k in agree)} both say about {f(own):.1%} - its price is probably stale")
 
 
+PICKEM_NEED_EDGE = {"3+": 0.02, "1-2": 0.04, "nearby": 0.05}   # edge to demand per pick, by how it was priced
+PICKEM_NEARBY_SHRINK = 0.88
+SINGLE_BOOK_CAP = 0.60      # one book alone: a side from 60% up is pulled in ...
+SINGLE_BOOK_KEEP = 0.25     # ... keeping a quarter of the part above 60% (max 3.75 pts, at 65%) ...
+SINGLE_BOOK_TOP = 0.75      # ... tapering back to no change at 75%: only where it was measured
+
+
+def single_book_adjust(p_over: float) -> float:
+    """One book alone at the number. Measured 2026-12-02 on near-50/50 props: one book saying a side
+    was ~65% (60-70%) hit ~61%. So a side from 60% to 65% keeps a quarter of the part above 60%
+    (65% -> 61.25%), and the pull tapers back to zero at 75%. Long shots (a side at 75%+, e.g. a
+    player to score at 19%) are left alone: the test had none, and pulling them toward 50% invented
+    huge fake edges (found the same day: every NHL goalscorer showed ~32%). Pure."""
+    side = max(p_over, 1 - p_over)
+    if side <= SINGLE_BOOK_CAP or side >= SINGLE_BOOK_TOP:
+        return p_over
+    peak = (1 - SINGLE_BOOK_KEEP) * 0.05                      # 3.75 pts at 65%
+    cut = (1 - SINGLE_BOOK_KEEP) * (side - SINGLE_BOOK_CAP) if side <= 0.65 else peak * (SINGLE_BOOK_TOP - side) / (SINGLE_BOOK_TOP - 0.65)
+    side -= cut
+    return side if p_over >= 0.5 else 1 - side
+
+
 def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_player: bool,
                 sharp_books=None, weights=None) -> dict:
     """Fair chance of OVER `ln` for one SportsGameOdds over/under pair:
@@ -632,17 +654,29 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     if fairs:
         w = {k: weights.get(k, 1.0) for k in fairs}
         p_over = sum(fairs[k] * w[k] for k in fairs) / sum(w.values())
-    # The best-supported price (backtest 2026-11-30, 456 NBA/NFL games, tools/prop_backtest.py): books
-    # at the app's OWN number only - the sharp books and the regular books half each (neither beat the
-    # other at the same number; the blend was level with the best). A price moved from another number
-    # carried no information (worse than calling it 50%), so it is never used here.
+    # The fair price (2026-12-02, tools/pickem_accuracy.py on ~4,800 graded props from the pick'em lab,
+    # mostly NBA): every book at the app's exact number, plain average - sharp, regular and exchanges.
+    # On props the sharp books were no more accurate than the regular books (same 944 props), and
+    # "everyone" beat the regular books alone slightly. Two measured corrections:
+    #   - ONE book alone saying a side is 60%+ overstated it (said 65% avg, hit 61%): above 60% only a
+    #     quarter of the extra counts (single_book_adjust);
+    #   - no book at the number, only nearby numbers moved to it (bot/line_shift.py): well calibrated
+    #     in the lab but a little too confident (slope ~0.88), so pulled 12% toward 50% - and it gets
+    #     the highest edge bar. (The 2026-11-30 backtest found Pinnacle-at-another-number poor when it
+    #     disagreed with the books at the number; here it's only used when NO book is at the number.)
+    # Each line also carries the edge to demand for how it was priced (PICKEM_NEED_EDGE).
     at = {**(fairs if not estimated else {}), **mkt}
-    best = None
-    if not estimated and fairs and mkt:
-        best = 0.5 * p_over + 0.5 * sum(mkt.values()) / len(mkt)
-    elif at:
+    best, basis = None, None
+    if at:
         best = sum(at.values()) / len(at)
+        if len(at) == 1:
+            best = single_book_adjust(best)
+        basis = "3+" if len(at) >= 3 else "1-2"
+    elif moved and is_player:
+        best = 0.5 + PICKEM_NEARBY_SHRINK * (sum(moved.values()) / len(moved) - 0.5)
+        basis = "nearby"
     return {"p_over_best": best, "n_best": len(at), "best_books": at,
+            "fair_basis": basis, "need_edge": PICKEM_NEED_EDGE.get(basis),
             "spread_best": max(at.values()) - min(at.values()) if len(at) >= 2 else None,
             "best_upd": {k: round(min(qa[k][3] or 0, qb[k][3] or 0)) for k in at if k in qa and k in qb},
             "p_over": p_over, "n_sharp": len(fairs), "estimated": estimated, "sharp_books": fairs,

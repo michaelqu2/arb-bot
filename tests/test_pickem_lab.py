@@ -55,11 +55,36 @@ def test_lab_voids_a_player_with_no_stat_only_once_stats_are_in():
     assert db._acct_select("SELECT result FROM pk_lab")[0]["result"] == "void"
 
 
-def test_best_price_blends_books_at_the_number_and_never_moves_one():
+def test_best_price_averages_every_book_at_the_number():
+    # 2026-12-02 (tools/pickem_accuracy.py): every book at the number, plain average; a book at another
+    # number is used only when NO book is at the number
     o = _side({"pinnacle": ("-110", 21.5), "fanduel": ("-113", 19.5), "draftkings": ("-120", 19.5)})
     u = _side({"pinnacle": ("-110", 21.5), "fanduel": ("-113", 19.5), "draftkings": ("-105", 19.5)})
     r = es.pickem_fair(o, u, 19.5, "points", True)
     assert r["n_best"] == 2 and "pinnacle" not in r["best_books"] and .50 < r["p_over_best"] < .53
+    assert r["fair_basis"] == "1-2" and r["need_edge"] == .04
     o["byBookmaker"]["pinnacle"]["overUnder"] = u["byBookmaker"]["pinnacle"]["overUnder"] = 19.5
     r = es.pickem_fair(o, u, 19.5, "points", True)
-    assert r["n_best"] == 3 and abs(r["p_over_best"] - (.5 * .5 + .5 * r["p_over_mkt"])) < 1e-9
+    assert r["n_best"] == 3 and abs(r["p_over_best"] - sum(r["best_books"].values()) / 3) < 1e-9
+    assert r["fair_basis"] == "3+" and r["need_edge"] == .02
+
+
+def test_single_book_above_60_is_pulled_in():
+    assert es.single_book_adjust(.58) == .58
+    assert abs(es.single_book_adjust(.65) - .6125) < 1e-9
+    assert abs(es.single_book_adjust(.35) - .3875) < 1e-9
+    assert abs(es.single_book_adjust(.70) - (.70 - .01875)) < 1e-9          # tapering
+    assert es.single_book_adjust(.19) == .19 and es.single_book_adjust(.85) == .85   # long shots untouched
+    o = _side({"fanduel": ("-200", 19.5)})
+    u = _side({"fanduel": ("+165", 19.5)})
+    r = es.pickem_fair(o, u, 19.5, "points", True)
+    assert r["n_best"] == 1 and r["p_over_best"] < r["p_over_mkt"] and r["p_over_best"] > .6
+
+
+def test_nearby_number_only_when_no_book_at_it():
+    o = _side({"fanduel": ("-110", 20.5), "draftkings": ("-110", 20.5)})
+    u = _side({"fanduel": ("-110", 20.5), "draftkings": ("-110", 20.5)})
+    r = es.pickem_fair(o, u, 19.5, "points", True)
+    assert r["n_best"] == 0 and r["fair_basis"] == "nearby" and r["need_edge"] == .05
+    raw = sum(r["moved"].values()) / len(r["moved"])
+    assert raw > .5 and abs(r["p_over_best"] - (.5 + es.PICKEM_NEARBY_SHRINK * (raw - .5))) < 1e-9

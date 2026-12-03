@@ -6272,3 +6272,13 @@ page's copy (`bet_from_snapshot`). Fair-price page (/predicts): "Log real bet" o
 "Count from" (default "My fresh start" = 2026-12-02 20:28 PT, saved in the browser; "Restart from now"; "The beginning" shows all)
 -> `/api/accounts?since=`. Kalshi/Polymarket sync every 15 min automatically; Underdog still needs "Sync Underdog.command" after
 placing (10-min login). Player props from other books can't be logged yet (only game lines).
+
+**Pick'em pricing from the accuracy test — 2026-12-02** (`tools/pickem_accuracy.py`, ~4,800 graded props / 26 games, mostly
+NBA; Michael: "implement this to the dashboard"). `ev_screener.pickem_fair` -> `p_over_best` = plain average of every book at the
+app's exact number (sharp, regular, exchanges: on props sharp books were no more accurate than regular books; "everyone" beat
+regular-only slightly). One book alone: a side 60-65% keeps a quarter of the part above 60%, tapering to no change at 75%
+(`single_book_adjust`; measured only on near-even props - applying it to long shots first invented ~+100-250% NHL goalscorer
+"edges", fixed the same evening). No book at the number: books at nearby numbers moved there (line_shift), pulled 12% toward 50%.
+Each line carries `fair_basis` (3+ / 1-2 / nearby) and `need_edge` (2% / 4% / 5%). Page: "Books at that number" now Any/1/2/3/4
+(default Any), "Safety bar" (default on) hides picks under their bar, max edge 25% by default. Pick test: one-book and nearby
+picks recorded too; new strategies `bar` / `one` / `near` (older strategies still need 2+ books).
