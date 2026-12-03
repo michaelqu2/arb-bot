@@ -32,12 +32,17 @@ OWLS_BOOKS = ("fanduel", "draftkings", "caesars", "betmgm", "novig", "pinnacle")
 SCHEMA = """CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY, ts REAL, app TEXT, stake REAL, payout REAL, chance REAL, live INTEGER, legs TEXT,
  result TEXT, won REAL, settled REAL);"""
 _have_schema: set = set()
+# Underdog entries Michael checked in the app: (picks multiplied, what Underdog paid). 2026-12-01 Eberle +
+# Bailey (different games); 2026-12-02 Jarrett Allen + Isaac Okoro (same team).
+KNOWN_UD_GAPS = ((3.80, 3.64), (4.04, 3.97))
 
 
 def conn():
     c = bt.conn()
     if bt.DB not in _have_schema:
         c.executescript(SCHEMA)
+        if "product" not in {r[1] for r in c.execute("PRAGMA table_info(entries)")}:
+            c.execute("ALTER TABLE entries ADD COLUMN product REAL")      # the picks' prices multiplied (Underdog)
         c.commit()
         _have_schema.add(bt.DB)
     return c
@@ -397,8 +402,9 @@ def save(b: dict) -> dict:
         ch *= float(lg["p"] or 0)
     with bt._lock:
         c = conn()
-        i = c.execute("INSERT INTO entries (ts, app, stake, payout, chance, live, legs) VALUES (?,?,?,?,?,?,?)",
-                      (time.time(), b["app"], stake, payout, ch or None, int(any(lg["live"] for lg in legs)), json.dumps(legs))).lastrowid
+        prod = float(b["product"]) if b.get("product") not in (None, "") else None
+        i = c.execute("INSERT INTO entries (ts, app, stake, payout, chance, live, legs, product) VALUES (?,?,?,?,?,?,?,?)",
+                      (time.time(), b["app"], stake, payout, ch or None, int(any(lg["live"] for lg in legs)), json.dumps(legs), prod)).lastrowid
         c.commit()
     return {"id": i}
 
@@ -490,5 +496,10 @@ def placed() -> dict:
             for x in cl:
                 r["close_chance"] *= x
     done = [r for r in rows if r["result"] in ("won", "lost")]
-    return {"now": time.time(), "entries": rows, "staked": sum(r["stake"] for r in done), "returned": sum(r["won"] or 0 for r in done), "won": sum(r["result"] == "won" for r in done),
+    # Underdog's entry payout vs the picks' prices multiplied (2026-12-02): the two seen by hand plus every
+    # placed entry where the app's number was typed in (payout != product)
+    gaps = list(KNOWN_UD_GAPS) + [(r["product"], r["payout"]) for r in rows
+                                  if r["app"] in ("underdog", "underdog_std") and r.get("product") and abs(r["payout"] - r["product"]) > 1e-6]
+    ud_gap = {"n": len(gaps), "avg": sum(p / q - 1 for q, p in gaps) / len(gaps)} if gaps else None
+    return {"now": time.time(), "entries": rows, "ud_gap": ud_gap, "staked": sum(r["stake"] for r in done), "returned": sum(r["won"] or 0 for r in done), "won": sum(r["result"] == "won" for r in done),
             "done": len(done), "apps": APPS}

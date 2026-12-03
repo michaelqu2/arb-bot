@@ -6,9 +6,11 @@ const Entry = (function () {
   const PAY = {underdog: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1}, underdog_std: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1},   // Underdog: each pick's price (standard = x1.871), multiplied
                prizepicks: {2: 3, 3: 5, 4: 10, 5: 20, 6: 37.5}, sleeper: {2: 3.17, 3: 5.64, 4: 10.04, 5: 17.87, 6: 31.81}, pick6: {2: 3, 3: 6, 4: 10, 5: 20, 6: 40}};
   const SURE = {underdog: [2, 5]};                                  // confirmed on your own entries
-  let T = {app: 'underdog_std', legs: [], stake: 10, pay: null, open: true, n: 2};
+  let T = {app: 'underdog_std', legs: [], stake: 10, pay: null, appPay: null, open: true, n: 2};
+  const MULTIPLY = new Set(['underdog', 'underdog_std']);   // the entry pays the picks' prices multiplied ... nominally
   try { T = {...T, ...JSON.parse(localStorage.getItem('entryTray') || '{}')}; } catch (e) { /* default */ }
   const save = () => { try { localStorage.setItem('entryTray', JSON.stringify(T)); } catch (e) { /* not saved */ } };
+  let GAP = null;                                                  // Underdog's payout vs the product, from your placed entries
   let PR = [], PRTS = 0, SEQ = 0, CK = null, RES = [], LB = null, PL = null, LAPP = '';
   const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const P = (x, d = 1) => x == null ? '—' : (100 * x).toFixed(d) + '%', SG = x => x == null ? '—' : (x >= 0 ? '+' : '') + (100 * x).toFixed(1) + '%', C = x => x == null ? '' : x >= 0 ? 'pos' : 'neg';
@@ -28,9 +30,9 @@ const Entry = (function () {
     const same = T.legs.findIndex(x => x.key === l.key);          // the same player and stat: replace it
     if (same >= 0) { T.legs.splice(same, 1); PR.splice(same, 1); }
     if (T.legs.length >= 6) return toast('An entry holds 6 picks');
-    T.app = l.app; T.pay = null; T.legs.push(l); T.open = true; save(); tray(); reprice();
+    T.app = l.app; T.pay = null; T.appPay = null; T.legs.push(l); T.open = true; save(); tray(); reprice();
   }
-  function remove(i) { const k = T.legs.findIndex(x => id(x) === i); if (k >= 0) { T.legs.splice(k, 1); PR.splice(k, 1); T.pay = null; save(); tray(); renderTab(); if (typeof renderList === 'function') renderList(); } }
+  function remove(i) { const k = T.legs.findIndex(x => id(x) === i); if (k >= 0) { T.legs.splice(k, 1); PR.splice(k, 1); T.pay = null; T.appPay = null; save(); tray(); renderTab(); if (typeof renderList === 'function') renderList(); } }
   async function reprice() {
     if (!T.legs.length) return;
     const seq = ++SEQ; let r;
@@ -41,9 +43,11 @@ const Entry = (function () {
     save(); tray();
   }
   function numbers() {
-    const n = T.legs.length, ps = T.legs.map((l, i) => PR[i] && PR[i].p != null ? PR[i].p : null), mult = T.legs.reduce((a, l) => a * (+l.mult || 1), 1), pay = basePay() * mult;
+    const n = T.legs.length, ps = T.legs.map((l, i) => PR[i] && PR[i].p != null ? PR[i].p : null), mult = T.legs.reduce((a, l) => a * (+l.mult || 1), 1), product = basePay() * mult;
+    // 2026-12-02: Underdog adjusts an entry's payout (3.80x -> 3.64x, 4.04x -> 3.97x seen): what the app shows wins
+    const pay = T.appPay && MULTIPLY.has(T.app) ? T.appPay : product;
     const ok = n >= 2 && ps.every(x => x != null), ch = ok ? ps.reduce((a, x) => a * x, 1) : null;
-    return {n, ps, mult, pay, ch, ev: ok && pay > 1 ? pay * ch - 1 : null};
+    return {n, ps, mult, pay, product, ch, ev: ok && pay > 1 ? pay * ch - 1 : null};
   }
   function warns(N) {
     const w = [], games = T.legs.map(l => l.game), pls = T.legs.map(l => l.player);
@@ -56,6 +60,7 @@ const Entry = (function () {
       if (r.est) w.push(`${l.player}: estimated from nearby numbers, less reliable.`);
       if (r.start && !r.live && r.start * 1000 < Date.now()) w.push(`${l.player}: the game has started.`);
     });
+    if (MULTIPLY.has(T.app) && N.n >= 2 && !T.appPay) w.push(`Underdog adjusts the entry's payout${GAP ? ` (so far ${GAP.n} entr${GAP.n === 1 ? 'y' : 'ies'} paid ${Math.abs(100 * GAP.avg).toFixed(1)}% ${GAP.avg < 0 ? 'less' : 'more'} than the product)` : ''}. Type what the app shows in "Underdog shows" for the real EV.`);
     if (T.pay == null && N.n >= 2 && !(SURE[T.app] || []).includes(N.n)) w.push(`${APPN[T.app]} ${N.n}-pick payout isn't confirmed. Check it in the app and edit it here.`);
     return w;
   }
@@ -70,7 +75,7 @@ const Entry = (function () {
         <label class="dim">pays x<input class="field" data-m="${i}" id="m${i}" type="number" step="0.01" min="0.1" value="${(+l.mult || 1).toFixed(2)}"></label><span class="mono ${C(e)}">${e == null ? '—' : SG(e)}</span><button class="x" data-e="rm" data-id="${esc(id(l))}" aria-label="Remove">×</button></div>`;
     }).join('');
     el.innerHTML = head + (T.open ? `<div class="tr-body">${legs || `<p class="dim">Press <b>+ Add</b> on any pick, or let it build one: ${['underdog_std', 'sleeper', 'pick6'].map(a => `<button class="btn sm" data-e="app" data-a="${a}">${T.app === a ? '● ' : ''}${APPN[a]}</button>`).join(' ')}</p>`}
-      ${N.n ? `<div class="tr-sum"><label>Pays <input class="field" id="tPay" type="number" step="0.1" min="1" value="${basePay() || ''}">x</label>${Math.abs(N.mult - 1) > .004 ? `<span class="dim">x ${N.mult.toFixed(2)} for the picks = ${N.pay.toFixed(2)}x</span>` : ''}
+      ${N.n ? `<div class="tr-sum">${MULTIPLY.has(T.app) ? `<span class="dim">picks multiplied = ${N.product.toFixed(2)}x</span><label>Underdog shows <input class="field" id="tApp" type="number" step="0.01" min="1" placeholder="${N.product.toFixed(2)}" value="${T.appPay || ''}">x</label>${T.appPay ? `<span class="dim">${SG(T.appPay / N.product - 1)} vs the product</span>` : ''}` : `<label>Pays <input class="field" id="tPay" type="number" step="0.1" min="1" value="${basePay() || ''}">x</label>${Math.abs(N.mult - 1) > .004 ? `<span class="dim">x ${N.mult.toFixed(2)} for the picks = ${N.pay.toFixed(2)}x</span>` : ''}`}
         <label>Amount $<input class="field" id="tStake" type="number" step="1" min="1" value="${T.stake}"></label><span>Wins <b class="mono">$${(T.stake * N.pay).toFixed(2)}</b></span><span>Hits <b class="mono">${P(N.ch)}</b>${N.pay > 1 ? ` <span class="dim">needs ${P(1 / N.pay)}</span>` : ''}</span></div>` : ''}
       ${w.length ? `<ul class="tr-warn">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <div class="tr-act"><button class="btn sm" data-e="auto">Fill with the best picks</button><span class="seg">${[2, 3, 4, 5].map(k => `<button data-e="n" data-n="${k}" class="${T.n === k ? 'on' : ''}">${k}</button>`).join('')}</span><span class="sp"></span>
@@ -148,7 +153,7 @@ const Entry = (function () {
       ${R.length ? `<div class="tbl"><table><thead><tr><th class="nosort">Edge</th><th class="nosort">Pick</th><th class="nosort">App</th><th class="nosort r">Books say</th><th class="nosort r">Books</th><th class="nosort r">Book age</th><th class="nosort"></th></tr></thead><tbody>${R.slice(0, 80).map(r => { const l = lr(r), i = LB.rows.indexOf(r); return `<tr><td class="mono ${C(r.edge)}">${SG(r.edge)}</td><td><b>${esc(r.player)}</b> <span class="pkside ${r.side === 'over' ? 'o' : 'u'}">${hl(r.side)} ${r.line}</span> ${esc(r.stat)}${r.period ? ' ' + esc(r.period) : ''}${r.now_stat != null ? ` <span class="dim">has ${r.now_stat}</span>` : ''}<div class="dim">${esc(r.game)}</div></td><td>${esc(r.app_name)}<div class="dim">${r.app === 'pick6' && Math.abs((r.mult || 1) - 1) > .004 ? `pays x${(+r.mult).toFixed(2)} · ` : ''}set ${sec(r.app_age)} ago</div></td><td class="r mono">${P(r.p)}</td><td class="r mono${r.n < 2 ? ' neg' : ''}">${r.n}</td><td class="r mono">${sec(r.age)}</td><td><button class="btn sm ${has(l) ? 'on' : ''}" data-e="ladd" data-i="${i}">${has(l) ? '✓' : '+ Add'}</button></td></tr>`; }).join('')}</tbody></table></div>` : ''}`;
   }
   // --- placed ----------------------------------------------------------------------------
-  async function loadPlaced() { try { PL = await (await fetch('/api/entry/placed')).json(); } catch (e) { return; } placedTab(); }
+  async function loadPlaced() { try { PL = await (await fetch('/api/entry/placed')).json(); } catch (e) { return; } GAP = PL.ud_gap || null; placedTab(); tray(); }
   function placedTab() {
     const el = $('pkPlaced'); if (!el || !PL) return;
     const d = PL.returned - PL.staked;
@@ -184,12 +189,12 @@ const Entry = (function () {
       case 'app': T.app = d.a; T.legs = []; save(); tray(); break;
       case 'n': T.n = +d.n; save(); auto(T.n); break;
       case 'auto': auto(T.n); break;
-      case 'clear': T.legs = []; PR = []; T.pay = null; save(); tray(); if (typeof renderList === 'function') renderList(); break;
+      case 'clear': T.legs = []; PR = []; T.pay = null; T.appPay = null; save(); tray(); if (typeof renderList === 'function') renderList(); break;
       case 'copy': copyText(T.legs.map(l => `${l.player} ${hl(l.side)} ${l.line} ${l.stat}`).join('\n'), 'Picks copied'); break;
       case 'placed': {
-        const N = numbers(), r = await post('/api/entry/placed', {app: T.app, stake: T.stake, payout: N.pay, legs: T.legs.map((l, i) => ({...l, p: PR[i] && PR[i].p}))});
+        const N = numbers(), r = await post('/api/entry/placed', {app: T.app, stake: T.stake, payout: N.pay, product: N.product, legs: T.legs.map((l, i) => ({...l, p: PR[i] && PR[i].p}))});
         if (r.error) return toast(r.error);
-        T.legs = []; PR = []; T.pay = null; save(); tray(); toast('Saved. It\'s under Placed'); loadPlaced(); if (typeof renderList === 'function') renderList(); break;
+        T.legs = []; PR = []; T.pay = null; T.appPay = null; save(); tray(); toast('Saved. It\'s under Placed'); loadPlaced(); if (typeof renderList === 'function') renderList(); break;
       }
       case 'pick': openCheck(RES[+d.i]); break;
       case 'ckapp': CK.app = d.a; CK.own = {}; CK.mult = {over: 1, under: 1}; if (CK.apps[d.a] != null) CK.line = CK.apps[d.a]; ckDraw(); ckPrice(); break;
@@ -206,6 +211,7 @@ const Entry = (function () {
   document.addEventListener('input', ev => {
     const t = ev.target;
     if (t.id === 'tPay') { T.pay = +t.value || null; save(); sum(); }
+    else if (t.id === 'tApp') { T.appPay = +t.value > 1 ? +t.value : null; save(); sum(); }
     else if (t.id === 'tStake') { T.stake = +t.value || 0; save(); sum(); }
     else if (t.dataset && t.dataset.m != null) { T.legs[+t.dataset.m].mult = +t.value || 1; save(); sum(); }
     else if (t.id === 'ckLine') { const v = +t.value; if (v > 0) { CK.line = v; clearTimeout(ckT); ckT = setTimeout(ckPrice, 350); } }
@@ -214,7 +220,7 @@ const Entry = (function () {
   let ckT, sumT;
   const sum = () => { clearTimeout(sumT); sumT = setTimeout(tray, 600); };
   function start() {
-    tray(); reprice(); renderTab();
+    tray(); reprice(); renderTab(); loadPlaced();
     setInterval(() => { if (!document.hidden) reprice(); }, 6000);
     setInterval(() => { if (document.hidden || typeof S === 'undefined') return; if (S.pkTab === 'live') loadLive(); if (S.pkTab === 'check' && CK) ckPrice(); }, 5000);
   }
