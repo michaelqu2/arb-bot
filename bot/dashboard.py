@@ -115,7 +115,8 @@ def _account_filters(query: str) -> dict:
     dates = {d for d in (q.get("dates") or "").split(",") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)}
     return {"days": int(days) if days and days.isdigit() else None,
             "origin": q.get("origin"), "venue": q.get("venue"), "sport": q.get("sport"),
-            "dates": dates or None, "bonus": q.get("bonus") == "1"}
+            "dates": dates or None, "bonus": q.get("bonus") == "1",
+            "since": float(q["since"]) if re.fullmatch(r"\d+(\.\d+)?", q.get("since") or "") else None}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -346,7 +347,13 @@ class _Handler(BaseHTTPRequestHandler):
                 if self.path == "/api/screener/bet":
                     bet = ev_screener.SCREENER.find(body.get("key", ""), demo=bool(body.get("demo")))
                     if bet is None:
+                        # the price left the board since the page loaded (2026-12-02): log from the
+                        # page's own copy of the bet, so a bet you placed is never lost
+                        bet = ev_screener.bet_from_snapshot(body.get("bet") or {})
+                    if bet is None:
                         return self._send_json({"error": "that price is no longer on the board"}, status=404)
+                    if body.get("book"):
+                        bet = {**bet, "book": str(body["book"]).strip().lower().replace(" ", "")[:40]}
                     stake = float(body["stake"]) if body.get("stake") not in (None, "") else None
                     odds = float(body["odds"]) if body.get("odds") not in (None, "") else None
                     self._send_json({"id": ev_screener.log_bet(bet, stake, odds, demo=bool(body.get("demo")))})

@@ -6261,3 +6261,14 @@ returns OWLS_FULL_PER_MIN (380) until only OWLS_RESERVE (20,000) requests are le
 and before the reset -> banner on the screener pages (`owls_plan` in /api/screener), a log warning and one Mac notification per
 process. First minute Owls-only: ~69 requests/min, so MVP's 300k/month lasts ~3 days -> Hall of Fame ($200, unlimited) expected
 needed around 2026-12-05/06.
+
+**Bet Tracker: your sportsbook bets + "count from" — 2026-12-02** (Michael: "fix the bet tracker so it correctly tracks my bets
+from this point. ima start placing some bets"). Bets logged from the screener (`screener_bets`) are now Bet Tracker rows
+(`ev_screener.ledger_rows()`, venue = the book, origin manual) with CLV vs the sharp kickoff price and your own book's last price
+before the start (`close_odds`, stored by `update_closes`). They grade themselves from the final score every 10 min
+(`settle_logged`, the simulation's `screener_sim.grade`; a W/L/P set by hand is never overwritten; void = push). Log dialog: pick
+the book you used (every book quoting that exact line, or type another); a bet whose price left the board is logged from the
+page's copy (`bet_from_snapshot`). Fair-price page (/predicts): "Log real bet" on any game line at any book. Tracker filter
+"Count from" (default "My fresh start" = 2026-12-02 20:28 PT, saved in the browser; "Restart from now"; "The beginning" shows all)
+-> `/api/accounts?since=`. Kalshi/Polymarket sync every 15 min automatically; Underdog still needs "Sync Underdog.command" after
+placing (10-min login). Player props from other books can't be logged yet (only game lines).

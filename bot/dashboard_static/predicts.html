@@ -211,6 +211,7 @@
   .sidecell { min-width: 230px; }
   .sidecell .sel { font-weight: 600; white-space: normal; }
   .sidecell .row2 { display: flex; gap: 8px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+  .logreal { margin-top: 6px; }
   .sidecell input.field { width: 74px; padding: 4px 8px; border-radius: 8px; }
   .maxp { font: 12px var(--mono); color: var(--muted); }
   .maxp b { color: var(--text); }
@@ -222,6 +223,23 @@
 </style>
 </head>
 <body>
+<dialog id="rlDlg" style="border:1px solid var(--border);border-radius:14px;background:var(--panel);color:var(--text);padding:18px;max-width:420px;width:92%">
+  <form method="dialog">
+    <h3 style="margin:0 0 6px">Log a real bet</h3>
+    <div id="rlWhat" style="font-weight:600"></div>
+    <div id="rlFair" class="dim" style="margin:2px 0 10px"></div>
+    <label class="dim">Book <select class="field" id="rlBook"></select></label>
+    <input class="field" id="rlOther" placeholder="Book name" hidden style="margin-top:6px">
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <label class="dim" style="flex:1">Odds you got (American)<input class="field" id="rlOdds" type="number" step="1" placeholder="-110"></label>
+      <label class="dim" style="flex:1">Stake ($)<input class="field" id="rlStake" type="number" step="0.01" placeholder="25"></label>
+    </div>
+    <div id="rlEv" class="evout" style="margin-top:6px"></div>
+    <p class="dim" style="font-size:12px">Goes into your Bet Tracker. It grades itself from the final score; CLV uses the sharp books' last price before the start.</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="rlCancel">Cancel</button><button class="btn primary" id="rlSave">Log bet</button></div>
+  </form>
+</dialog>
+
 <header class="topnav">
   <a class="brand" href="/">Bet<i>·</i>Tracker</a>
   <nav class="pages" id="nav" aria-label="Pages"></nav><script src="/nav.js"></script>
@@ -273,7 +291,8 @@ function sideCell(r, s) {
   return `<td class="sidecell"><div class="sel">${esc(x.selection)}</div>
     <div class="maxp">fair <b>${cents(x.fair_p)}</b> · pay at most <b class="${mp > 0 ? '' : 'neg'}">${mp > 0 ? cents(mp) : '—'}</b></div>
     <div class="row2"><input class="field" data-in="${id}" type="number" min="1" max="99" step="1" placeholder="price ¢" inputmode="numeric">
-      <span class="evout" data-out="${id}"></span><button class="btn sm" data-rec="${id}">Record</button></div></td>`;
+      <span class="evout" data-out="${id}"></span><button class="btn sm" data-rec="${id}">Record</button></div>
+    <button class="btn sm logreal" data-real="${id}" title="Placed this at a sportsbook? Log it in your Bet Tracker">Log real bet</button></td>`;
 }
 function refCell(r) {
   const bits = [];
@@ -338,6 +357,45 @@ document.addEventListener('click', async e => {
     b.textContent = j.recorded ? `Recorded (${spct(j.ev)})` : 'Already recorded';
   } catch (err) { b.textContent = 'Failed'; b.title = err.message; b.disabled = false; }
 });
+// "Log real bet" (2026-12-02, Michael: "has multiple option to select"): any line here, at any
+// book, goes into your Bet Tracker - graded from the final score, CLV against the sharp kickoff price.
+const BOOKS = ['fanduel', 'draftkings', 'betmgm', 'caesars', 'espnbet', 'fanatics', 'hardrockbet', 'betrivers', 'bet365',
+               'pinnacle', 'circa', 'betonline', 'bovada', 'novig', 'prophetx', 'kalshi', 'polymarket'];
+let REAL = null;
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-real]');
+  if (!b) return;
+  const [r, s] = findRow(b.dataset.real);
+  if (!r) return;
+  REAL = {r, s};
+  const x = r[s], fairAm = x.fair_p >= 0.5 ? -100 * x.fair_p / (1 - x.fair_p) : 100 * (1 - x.fair_p) / x.fair_p;
+  $('rlWhat').textContent = `${x.selection} · ${r.market} · ${r.event}`;
+  $('rlFair').textContent = `fair ${am(fairAm)} (${pct(x.fair_p)})`;
+  $('rlBook').innerHTML = BOOKS.map(k => `<option value="${k}" ${k === (P.lastBook || 'fanduel') ? 'selected' : ''}>${esc((D.book_names || {})[k] || k)}</option>`).join('') + '<option value="__other">Another book…</option>';
+  $('rlOther').hidden = true; $('rlOdds').value = ''; $('rlStake').value = P.lastStake || ''; $('rlEv').textContent = '';
+  $('rlDlg').showModal(); $('rlOdds').focus();
+});
+$('rlBook') && ($('rlBook').onchange = () => { $('rlOther').hidden = $('rlBook').value !== '__other'; });
+const rlEv = () => { const o = +$('rlOdds').value; if (!REAL || !o || Math.abs(o) < 100) { $('rlEv').textContent = ''; return; }
+  const ev = REAL.r[REAL.s].fair_p * decOf(o) - 1; $('rlEv').textContent = 'EV ' + spct(ev); $('rlEv').className = 'evout ' + cls(ev); };
+$('rlOdds').oninput = rlEv;
+$('rlSave').onclick = async ev => {
+  ev.preventDefault();
+  const o = +$('rlOdds').value, book = $('rlBook').value === '__other' ? $('rlOther').value.trim() : $('rlBook').value;
+  if (!o || Math.abs(o) < 100) { $('rlOdds').focus(); return; }
+  if (!book) { $('rlOther').focus(); return; }
+  const {r, s} = REAL, x = r[s];
+  const snap = {bet_key: x.bet_key, league: r.league, event: r.event, start_ts: r.start_ts, market: r.market,
+                selection: x.selection, book, fair_p: x.fair_p, odds: o};
+  const j = await (await fetch('/api/screener/bet', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key: '', bet: snap, book, odds: o, stake: $('rlStake').value})})).json();
+  if (j.error) { $('rlEv').textContent = j.error; return; }
+  P.lastBook = $('rlBook').value === '__other' ? P.lastBook : book; P.lastStake = $('rlStake').value; saveP();
+  $('rlDlg').close();
+  const btn = document.querySelector(`[data-real="${CSS.escape(r.key + '|' + s)}"]`);
+  if (btn) { btn.textContent = 'Logged ✓'; btn.disabled = true; }
+};
+$('rlCancel').onclick = e => { e.preventDefault(); $('rlDlg').close(); };
 $('q').oninput = e => { P.q = e.target.value; saveP(); clearTimeout(T); T = setTimeout(load, 250); };
 $('league').onchange = e => { P.league = e.target.value; saveP(); load(); };
 $('app').value = P.app || 'fanduelpredicts';

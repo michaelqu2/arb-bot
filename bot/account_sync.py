@@ -797,7 +797,8 @@ def _all_ledger_rows() -> list[dict]:
     from . import cross_venue_clv, pinnacle_props
     cross_venue_clv.attach(rows)
     pinnacle_props.attach_games(rows)
-    return rows + underdog_ledger_rows()
+    from . import ev_screener
+    return rows + underdog_ledger_rows() + ev_screener.ledger_rows()   # + your logged sportsbook bets
 
 
 def underdog_ledger_rows() -> list[dict]:
@@ -840,14 +841,21 @@ def bonus_as_free(r: dict) -> dict:
     return {**r, "cost": 0.0, "pnl": payout, "bonus_free": True}
 
 
+def _venue_names(rows: list[dict]) -> dict:
+    from . import ev_screener
+    return {v: ev_screener.book_name(v) for v in {r["venue"] for r in rows}}
+
+
 def api_data(days: int | None = None, origin: str | None = None,
              venue: str | None = None, sport: str | None = None,
-             dates: set[str] | None = None, bonus: bool = False) -> dict:
+             dates: set[str] | None = None, bonus: bool = False, since: float | None = None) -> dict:
     """Everything the dashboard's accounts page and the CLI report show.
     bonus=True counts bonus money as free: Underdog bonus entries cost
     nothing (bonus_as_free) and Polymarket's bonuses count as profit."""
     from . import account_clv as clv, arb_sync, underdog_clv, underdog_sync as ud
     raw_rows = all_ledger_rows()
+    if since:   # "Count from" (Michael 2026-12-02: track my bets from this point): only bets placed since
+        raw_rows = [r for r in raw_rows if (r.get("first_ts") or 0) >= since]
     all_rows = [bonus_as_free(r) for r in raw_rows] if bonus else raw_rows
     rows = filter_rows(all_rows, days, origin, venue, sport, dates)
     clv_rows = filter_rows(raw_rows, days, origin, venue, sport, dates)     # CLV judges prices, not funding
@@ -872,7 +880,7 @@ def api_data(days: int | None = None, origin: str | None = None,
         # Bumped whenever the page needs new fields; the page checks it so an
         # already-running dashboard on old code says "restart" instead of breaking.
         "api_version": API_VERSION,
-        "filters": {"days": days, "origin": origin, "venue": venue, "sport": sport,
+        "filters": {"days": days, "origin": origin, "venue": venue, "sport": sport, "since": since,
                     "dates": sorted(dates) if dates else None},
         "sync": state,
         "summary": summarize(rows),
@@ -901,12 +909,14 @@ def api_data(days: int | None = None, origin: str | None = None,
         "open": open_rows,
         "open_at_risk": sum(r["at_risk"] for r in open_rows),
         "cash": cash_summary([c for c in cash if c["venue"] == POLY]),
-        "credits": credits_in_view(cash, days, origin, venue, sport, dates, bonus),
+        "credits": credits_in_view([c for c in cash if not since or (c.get("ts") or 0) >= since],
+                                   days, origin, venue, sport, dates, bonus),
         "bonus_free": bonus,
         "kalshi_account": _kalshi_account(state.get(KALSHI)),
         "reconcile_polymarket": {**(reconcile_polymarket(all_rows, cash, pm_bal, pm_margin) or {}),
                                  "positions_value": pm_note.get("positions_value")} if pm_bal is not None else None,
         "sports": sorted({r["sport"] for r in all_rows}),
+        "venue_names": _venue_names(all_rows),
         # every filtered bet, so the page can drill into a day/sport/bucket
         # without another request (Pikkit-style click-through)
         "bets": rows,

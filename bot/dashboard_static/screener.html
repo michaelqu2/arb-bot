@@ -1406,20 +1406,35 @@ function openLog(key) {
   if (!b) return;
   $('modal').innerHTML = `<h2>Log this bet</h2>
     <div class="sub" style="margin-bottom:4px">${esc(b.event)} · ${esc(b.market)}</div>
-    <div style="font-weight:600;font-size:15px">${esc(b.selection)} <span class="muted">at ${esc(b.book_name)}</span></div>
+    <div style="font-weight:600;font-size:15px">${esc(b.selection)}</div>
+    <div><label for="mBook">Book you placed it at</label><select class="field" id="mBook">${
+      [[b.book, b.odds], ...Object.entries(b.others || {}).filter(([k]) => k !== b.book)]
+        .map(([k, o]) => `<option value="${esc(k)}" data-odds="${Math.round(o)}">${esc(nameOf(k))} · ${o > 0 ? '+' : ''}${Math.round(o)}</option>`).join('')
+    }<option value="__other">Another book…</option></select>
+      <input class="field" id="mBookOther" placeholder="Book name, e.g. BetRivers" hidden></div>
     <div class="grid2">
       <div><label for="mOdds">Odds you got</label><input class="field" id="mOdds" type="number" step="1" value="${Math.round(b.odds)}"></div>
       <div><label for="mStake">Stake ($)</label><input class="field" id="mStake" type="number" step="0.01" value="${stakeFor(b)}"></div>
     </div>
     <div class="kv"><span>EV at these odds</span><span class="mono" id="mEv"></span></div>
     <div class="kv"><span>Fair price</span><span class="mono">${am(b.fair_odds)} · ${pct(b.fair_p)}</span></div>
-    <div class="help">The closing sharp price is recorded until the game starts, for your CLV.${D.demo ? ' <b>Demo data:</b> kept apart from real bets.' : ''}</div>
+    <div class="help">Pick the book you actually used - its odds fill in, or type your own. The bet then shows in the Bet Tracker, grades itself from the final score, and records the sharp kickoff price and your book's own last price for CLV.${D.demo ? ' <b>Demo data:</b> kept apart from real bets.' : ''}</div>
     <div class="actions"><button class="btn" data-close="1">Cancel</button><button class="btn primary" id="mSave">Log bet</button></div>`;
-  const upd = () => { const o = +$('mOdds').value, e = o && Math.abs(o) >= 100 ? b.fair_p * effDec(b.book, o) - 1 : null; $('mEv').innerHTML = `<span class="${cls(e)}">${e == null ? '—' : sgn(e, 2) + '%'}</span>`; };
+  const book = () => $('mBook').value === '__other' ? $('mBookOther').value.trim() : $('mBook').value;
+  const upd = () => { const o = +$('mOdds').value, e = o && Math.abs(o) >= 100 ? b.fair_p * effDec(book() || b.book, o) - 1 : null; $('mEv').innerHTML = `<span class="${cls(e)}">${e == null ? '—' : sgn(e, 2) + '%'}</span>`; };
   $('mOdds').oninput = upd; upd();
+  $('mBook').onchange = () => {
+    const opt = $('mBook').selectedOptions[0];
+    $('mBookOther').hidden = $('mBook').value !== '__other';
+    if (opt.dataset.odds) $('mOdds').value = opt.dataset.odds;
+    upd();
+  };
   $('mSave').onclick = async () => {
+    if (!book()) { toast('Type the book name'); return; }
+    const snap = {bet_key: b.bet_key, league: b.league, event: b.event, start_ts: b.start_ts, market: b.market,
+                  selection: b.selection, book: b.book, fair_p: b.fair_p, odds: b.odds};
     const j = await (await fetch('/api/screener/bet', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({key: b.key, odds: $('mOdds').value, stake: $('mStake').value, demo: !!D.demo})})).json();
+      body: JSON.stringify({key: b.key, bet: snap, book: book(), odds: $('mOdds').value, stake: $('mStake').value, demo: !!D.demo})})).json();
     if (j.error) { toast(j.error); return; }
     closeModal(); toast('Bet logged'); load();
   };

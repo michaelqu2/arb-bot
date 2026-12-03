@@ -559,6 +559,9 @@
 <div id="tab-all">
   <div id="accErrors"></div>
   <div class="filters">
+    <label title="Only bets placed on or after this moment. 'My fresh start' is saved in this browser; 'Restart from now' moves it to this minute.">Count from
+      <select id="fSince"><option value="fresh">My fresh start</option><option value="">The beginning</option><option value="custom">A date…</option></select>
+      <input type="date" id="fSinceDate" hidden> <button class="btn sm" id="fSinceNow" type="button">Restart from now</button></label>
     <label>Period <select id="fDays">
       <option value="">All time</option><option value="7">Last 7 days</option>
       <option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
@@ -1374,7 +1377,8 @@ async function resolveNow() {
 // existing pieces (heroCard, the Pikkit-style calendar look, bucket bars).
 
 const VENUES = {kalshi: 'Kalshi', polymarket_us: 'Polymarket', underdog: 'Underdog'};
-const venueName = v => VENUES[v] || v;
+let VNAMES = {};
+const venueName = v => VENUES[v] || VNAMES[v] || v;
 const groupName = g => g === 'manual' ? 'Me' : g === 'bot' ? 'Bot' : VENUES[g] || (g == null ? '—' : g);
 const pill = o => `<span class="pill ${esc(o)}">${o === 'manual' ? 'me' : esc(o)}</span>`;
 const bonusPill = r => r.funding === 'bonus' ? ' <span class="pill bonus">bonus</span>' : '';
@@ -1399,6 +1403,8 @@ function accQuery() {
   }
   if (SEL.dates.size) p.set('dates', [...SEL.dates].sort().join(','));
   if (OPTS.bonus) p.set('bonus', '1');
+  const since = sinceTs();
+  if (since) p.set('since', String(Math.floor(since)));
   return p.toString();
 }
 
@@ -2118,6 +2124,11 @@ function renderAccounts(d) {
   const errs = Object.entries((d.last_sync_result || {}).result || {}).filter(([, r]) => r && r.error);
   $('accErrors').innerHTML = errs.map(([v, r]) => `<div class="err">${esc(venueName(v))} sync failed: ${esc(r.error)}</div>`).join('');
 
+  VNAMES = d.venue_names || {};
+  const vsel = $('fVenue'), vcur = vsel.value;
+  vsel.innerHTML = '<option value="">All</option>' + [...new Set([...Object.keys(VENUES), ...Object.keys(VNAMES)])].sort((a, b) => venueName(a).localeCompare(venueName(b)))
+    .map(v => `<option value="${esc(v)}">${esc(venueName(v))}</option>`).join('');
+  vsel.value = vcur;
   const sel = $('fSport'), cur = sel.value;
   sel.innerHTML = '<option value="">All</option>' + (d.sports || []).map(x => `<option>${esc(x)}</option>`).join('');
   sel.value = cur;
@@ -2291,7 +2302,10 @@ const SECTIONS = [['overview', 'Overview'], ['calendar', 'Calendar'], ['bankroll
   ['breakdown', 'Breakdown'], ['underdog', 'Underdog'], ['open', 'Open positions'], ['extremes', 'Biggest wins & losses'],
   ['recent', 'Recent bets'], ['accounts', 'Accounts check']];
 const OPT_KEY = 'betTrackerOptions';
-let OPTS = {style: 'studio', theme: 'auto', accent: 'default', density: 'comfortable', bonus: false, hidden: []};
+// "Count from" (2026-12-02, Michael: "correctly tracks my bets from this point"): fresh start
+// defaults to the moment it was added; 'Restart from now' moves it.
+let OPTS = {style: 'studio', theme: 'auto', accent: 'default', density: 'comfortable', bonus: false, hidden: [],
+            since: 'fresh', freshTs: 1796272088, sinceDate: ''};
 try { OPTS = {...OPTS, ...JSON.parse(localStorage.getItem(OPT_KEY) || '{}')}; } catch (e) { /* private window: defaults */ }
 function saveOpts() { try { localStorage.setItem(OPT_KEY, JSON.stringify(OPTS)); } catch (e) { /* not saved */ } }
 function applyOpts() {
@@ -2404,6 +2418,25 @@ function showTab(t) {
   tabRefresh()();
 }
 for (const id of ['fOrigin', 'fVenue', 'fSport']) document.getElementById(id).addEventListener('change', refreshAccounts);
+function sinceTs() {
+  if (OPTS.since === 'fresh') return OPTS.freshTs || null;
+  if (OPTS.since === 'custom' && OPTS.sinceDate) return new Date(OPTS.sinceDate + 'T00:00:00').getTime() / 1000;
+  return null;
+}
+function showSince() {
+  const s = document.getElementById('fSince'), d = document.getElementById('fSinceDate');
+  s.value = OPTS.since || '';
+  d.hidden = OPTS.since !== 'custom';
+  d.value = OPTS.sinceDate || '';
+  s.options[0].textContent = 'My fresh start (' + new Date((OPTS.freshTs || 0) * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ')';
+}
+document.getElementById('fSince').addEventListener('change', e => { OPTS.since = e.target.value; saveOpts(); showSince(); refreshAccounts(); });
+document.getElementById('fSinceDate').addEventListener('change', e => { OPTS.sinceDate = e.target.value; saveOpts(); refreshAccounts(); });
+document.getElementById('fSinceNow').addEventListener('click', () => {
+  if (!confirm('Start counting from this minute? Older bets stay saved - pick "The beginning" to see them again.')) return;
+  OPTS.freshTs = Date.now() / 1000; OPTS.since = 'fresh'; saveOpts(); showSince(); refreshAccounts();
+});
+showSince();
 document.getElementById('fBonus').addEventListener('change', e => { OPTS.bonus = e.target.value === '1'; saveOpts(); applyOpts(); refreshAccounts(); });
 document.getElementById('fDays').addEventListener('change', () => { SEL.dates.clear(); refreshAccounts(); });
 

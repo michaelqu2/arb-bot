@@ -903,8 +903,13 @@ def _ensure() -> None:
     with db.get_conn() as conn:
         conn.executescript(_SCHEMA)
         cols = {r[1] for r in conn.execute("PRAGMA table_info(screener_bets)")}
-        if "arb_key" not in cols:
-            conn.execute("ALTER TABLE screener_bets ADD COLUMN arb_key TEXT")
+        # settled_ts / final_score / graded ('auto' from the final score, 'manual' from the W/L/P
+        # buttons) and close_odds (your book's own price at the same line, last before the
+        # start) added 2026-12-02 so logged bets grade themselves and show in the Bet Tracker.
+        for col, typ in (("arb_key", "TEXT"), ("settled_ts", "REAL"), ("final_score", "TEXT"),
+                         ("graded", "TEXT"), ("close_odds", "REAL")):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE screener_bets ADD COLUMN {col} {typ}")
 
 
 def log_bet(bet: dict, stake: float | None, odds: float | None = None, demo: bool = False) -> int:
@@ -921,6 +926,26 @@ def log_bet(bet: dict, stake: float | None, odds: float | None = None, demo: boo
              bet.get("start_ts"), bet.get("market"), bet.get("selection"), bet.get("book"), am, stake,
              bet.get("fair_p"), bet["fair_p"] * dec - 1 if bet.get("fair_p") else None, int(demo)))
         return cur.lastrowid
+
+
+def bet_from_snapshot(b: dict) -> dict | None:
+    """A bet the page sent itself (its price left the board, or it was picked from the fair-price
+    list): only the fields log_bet needs, checked. None if it isn't usable."""
+    key = str(b.get("bet_key") or "")
+    ev_id, odd, _, bt = _parse_key(key)
+    if not ev_id or bt not in ("ml", "sp", "ou", "yn", "eo") or not b.get("book"):
+        return None
+    try:
+        fair = float(b["fair_p"]) if b.get("fair_p") not in (None, "") else None
+        start = float(b["start_ts"]) if b.get("start_ts") not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+    if fair is not None and not 0 < fair < 1:
+        fair = None
+    s = lambda k: str(b.get(k) or "")[:200]  # noqa: E731
+    return {"bet_key": key, "event_id": ev_id, "league": s("league"), "event": s("event"), "start_ts": start,
+            "market": s("market"), "selection": s("selection"), "book": s("book"), "fair_p": fair,
+            "odds": b.get("odds")}
 
 
 def log_arb(arb: dict, legs: list[dict], demo: bool = False) -> list[int]:
@@ -952,11 +977,116 @@ def list_bets() -> list[dict]:
 
 
 def set_result(bet_id: int, result: str | None) -> None:
+    """Your own W/L/P (overrides the automatic grade; clearing it lets the automatic grade
+    run again)."""
     if result not in ("win", "loss", "push", None):
         raise ValueError("result must be win, loss, push or empty")
     _ensure()
     with db.get_conn() as conn:
-        conn.execute("UPDATE screener_bets SET result = ? WHERE id = ?", (result, bet_id))
+        conn.execute("UPDATE screener_bets SET result = ?, graded = ?, settled_ts = ? WHERE id = ?",
+                     (result, "manual" if result else None, time.time() if result else None, bet_id))
+
+
+def _parse_key(bet_key: str):
+    """'event|oddID|line' -> (event_id, odd_id, line, bet_type)."""
+    ev, odd, line = (bet_key.split("|") + ["", "", ""])[:3]
+    try:
+        ln = float(line) if line not in ("", "None") else None
+    except ValueError:
+        ln = None
+    parts = odd.split("-")
+    return ev, odd, ln, (parts[3] if len(parts) == 5 else "")
+
+
+def settle_logged(now: float | None = None, fetch=None) -> int:
+    """Grade your logged bets from the final score (the simulation's own grader,
+    bot/screener_sim.grade) once their game should be over. A result you set by hand is
+    never overwritten. Push/void both count as push (stake back)."""
+    from . import screener_sim
+    _ensure()
+    now = time.time() if now is None else now
+    rows = db._acct_select("SELECT * FROM screener_bets WHERE result IS NULL AND demo = 0 "
+                           "AND COALESCE(start_ts, logged_ts) < ?", (now - 2 * 3600,))
+    if not rows:
+        return 0
+    fetch = fetch or screener_sim.fetch_results
+    ids = sorted({_parse_key(r["bet_key"])[0] for r in rows} - {""})
+    events = {}
+    for i in range(0, len(ids), 25):
+        try:
+            for e in fetch(ids[i:i + 25]):
+                events[e.get("eventID")] = e
+        except Exception:  # noqa: BLE001 - try again next round
+            log.exception("logged-bet settle fetch failed")
+    n = 0
+    with db.get_conn() as conn:
+        for r in rows:
+            ev_id, odd, line, bt = _parse_key(r["bet_key"])
+            ev = events.get(ev_id)
+            if not ev or not bt:
+                continue
+            res, txt = screener_sim.grade({"odd_id": odd, "line": line, "bet_type": bt}, ev)
+            if res in ("void", "unresolvable"):
+                res = "push" if res == "void" else None
+            if res:
+                conn.execute("UPDATE screener_bets SET result = ?, graded = 'auto', settled_ts = ?, final_score = ? "
+                             "WHERE id = ? AND result IS NULL", (res, now, txt, r["id"]))
+                n += 1
+    return n
+
+
+def ledger_rows() -> list[dict]:
+    """Your logged sportsbook bets as Bet Tracker rows (bot/account_sync.py's row shape):
+    venue = the book, origin 'manual', CLV against the sharp kickoff price ('No-vig') and your
+    own book's last price before the start ('Same book', when it was quoted). Demo bets left out."""
+    try:
+        _ensure()
+        bets = db._acct_select("SELECT * FROM screener_bets WHERE demo = 0")
+    except Exception:  # noqa: BLE001
+        log.exception("logged bets unreadable")
+        return []
+    sport = {"NCAAF": "CFB", "NCAAB": "NCAAB", "ATP": "Tennis", "WTA": "Tennis"}
+    kind = {"ml": "moneyline", "sp": "spread", "ou": "total", "yn": "game prop", "eo": "game prop"}
+    out = []
+    for b in bets:
+        dec = american_to_decimal(b["odds"])
+        if not dec:
+            continue
+        stake = b["stake"] or 0.0
+        _, odd, line, bt = _parse_key(b["bet_key"])
+        res = b["result"]
+        status = "open" if not res else "settled"
+        payout = stake * dec if res == "win" else stake if res == "push" else 0.0
+        pnl = None if not res else payout - stake
+        entry = 1 / dec
+        pre = b["start_ts"] is None or b["logged_ts"] < b["start_ts"]
+        close_dec = american_to_decimal(b["close_odds"]) if b.get("close_odds") else None
+        close_book = 1 / close_dec if close_dec else None
+        fair = b["close_fair_p"]
+        row = {
+            "venue": b["book"], "market": f"sb{b['id']}", "event": b["event"],
+            "label": f"{b['selection']} · {b['market']}" + (f" · {b['event']}" if b.get("event") else ""),
+            "sport": sport.get(b["league"] or "", b["league"] or "Other"),
+            "type": "player prop" if odd.split("-")[1:2] and odd.split("-")[1] not in GAME_ENTITIES else kind.get(bt, "other"),
+            "origin": "manual", "status": status, "first_ts": b["logged_ts"],
+            "close_ts": b["settled_ts"] or (b["logged_ts"] if res else None), "n_fills": 1, "side": "yes",
+            "qty": stake * dec, "avg_price": entry, "single_side": True, "cost": stake, "proceeds": 0.0,
+            "payout": payout, "fees": 0.0, "pnl": pnl, "open_qty": stake * dec if not res else 0.0,
+            "at_risk": stake if not res else 0.0, "result": res, "american_odds": b["odds"],
+            "logged_bet_id": b["id"], "graded": b.get("graded"), "final_score": b.get("final_score"),
+            "kickoff_ts": b["start_ts"], "line": line,
+            "clv_kind": None, "clv_entry": None, "close_ask": None, "close_fair": None, "clv_pts": None,
+            "clv_pct": None, "clv_ev": None, "clv_stake": None, "clv_gross": None, "clv_fees": None,
+            "clv_status": "not_checked" if fair is None else "ok",
+        }
+        if fair is not None and stake > 0:
+            row.update({"clv_kind": "pregame" if pre else "live", "clv_entry": entry,
+                        "close_ask": close_book if close_book is not None else fair, "close_fair": fair,
+                        "clv_pts": fair - entry, "clv_pct": fair / entry - 1, "clv_gross": stake * dec * fair - stake,
+                        "clv_fees": 0.0, "clv_ev": stake * dec * fair - stake, "clv_stake": stake,
+                        "refs": {"pinnacle": fair}})
+        out.append(row)
+    return out
 
 
 def delete_bet(bet_id: int) -> None:
@@ -1096,18 +1226,27 @@ def fair_lines(events: list[dict], sharp_books=None, now: float | None = None) -
     return out
 
 
-def update_closes(fair: dict, now: float | None = None) -> int:
-    """Logged bets whose game hasn't started: store the latest sharp chance -
-    the last one before the start is the closing line (CLV)."""
+def update_closes(fair: dict, now: float | None = None, events_by_id: dict | None = None) -> int:
+    """Logged bets whose game hasn't started: store the latest sharp chance - the last one
+    before the start is the closing line (CLV) - and, when the events are given, your own
+    book's latest price at the same line (the "Same book" CLV)."""
     _ensure()
     now = time.time() if now is None else now
     n = 0
     with db.get_conn() as conn:
-        rows = conn.execute("SELECT id, bet_key, start_ts FROM screener_bets WHERE demo = 0").fetchall()
-        for bid, key, start in rows:
-            if key in fair and (start is None or now < start):
+        rows = conn.execute("SELECT id, bet_key, start_ts, book FROM screener_bets WHERE demo = 0").fetchall()
+        for bid, key, start, book in rows:
+            if start is not None and now >= start:
+                continue
+            if key in fair:
                 conn.execute("UPDATE screener_bets SET close_fair_p = ?, close_ts = ? WHERE id = ?", (fair[key], now, bid))
                 n += 1
+            if events_by_id:
+                ev_id, odd, line, bt = _parse_key(key)
+                entry = ((events_by_id.get(ev_id) or {}).get("odds") or {}).get(odd)
+                q = _quotes(entry, bt).get(book) if entry else None
+                if q and ((q[2] is None and line is None) or (q[2] is not None and line is not None and abs(q[2] - line) < 1e-6)):
+                    conn.execute("UPDATE screener_bets SET close_odds = ? WHERE id = ?", (q[0], bid))
     return n
 
 
@@ -1429,9 +1568,15 @@ class Screener:
             self.state = {**out, "updated_ts": now, "leagues": leagues}
             self.fair = {"rows": fl, "by_key": {r["key"]: r for r in fl}, "ts": now}
         try:
-            update_closes(fair_by_bet_key(all_events), now)
+            update_closes(fair_by_bet_key(all_events), now, {e.get("eventID"): e for e in all_events})
         except Exception:  # noqa: BLE001
             log.exception("screener close update failed")
+        if now - getattr(self, "_settled_ts", 0) > 600:          # grade your logged bets (every 10 min)
+            self._settled_ts = now
+            try:
+                settle_logged(now)
+            except Exception:  # noqa: BLE001
+                log.exception("logged-bet settle failed")
         try:
             from . import ev_wide           # the +EV bot on every line with a Kalshi order book (paper)
             ev_wide.step(out["bets"], now)
