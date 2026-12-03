@@ -463,11 +463,21 @@ def stats(bets: list[dict]) -> dict:
          "closed": len(cl), "graded": len(wn), "won": sum(r["result"] == "win" for r in wn),
          "staked": sum(r["stake"] for r in b), "avail": sorted(r["avail"] or r["stake"] for r in b)[len(b) // 2] if b else None,
          "beat": sum(x > r["cost"] for r, x in cl) / len(cl) if cl else None,
-         "clv": cluster([(r["event_id"], x / r["cost"] - 1, 1.0) for r, x in cl]),
+         "own": cluster([(r["event_id"], x / r["cost"] - 1, 1.0) for r, x in cl]),
+         "moved": cluster([(r["event_id"], x - r.get("mid"), 1.0) for r, x in cl if r.get("mid") is not None]),
          "sharp": cluster([(r["event_id"], x / r["cost"] - 1, 1.0) for r, x in fair]),
          "result": cluster([(r["event_id"], (1 / r["cost"] - 1 if r["result"] == "win" else -1.0), 1.0) for r in wn]),
          "profit": sum(r["stake"] * (1 / r["cost"] - 1 if r["result"] == "win" else -1) for r in wn),
          "cgames": len({r["event_id"] for r, _ in cl})}
+    # The judge (2026-12-03, Michael: "live sportsbook bets are definitely not luck ... your clv might have some problem"):
+    # a sportsbook bet is judged by the SHARP price later - its own book's later no-vig price is a soft book's opinion, and
+    # starts ~7% below the price paid (half the margin) even when nothing moves. Exchange bets keep their own price later
+    # (Kalshi's own price was the best predictor in past tests), which starts below the cost by the fee + half the spread.
+    books = bool(b) and all(r["book"] not in EXCHANGES for r in b)
+    s["clv"] = s["sharp"] if books else s["own"]
+    s["closed"] = len(fair) if books else s["closed"]
+    s["cgames"] = len({r["event_id"] for r, _ in fair}) if books else s["cgames"]
+    s["judge"] = "sharp" if books else "own"
     s["verdict"] = verdict(s)
     return s
 
