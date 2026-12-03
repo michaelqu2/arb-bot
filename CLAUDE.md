@@ -6297,3 +6297,10 @@ pre-game (until 1 min before) or in-game (from 2 min in); back of the queue; fil
 level shrinking without trades = cancels assumed BEHIND us); cancels: under 85c, 2c+ behind the best bid for 60 s (re-joins),
 pre-game orders at the start. Marks +10/60/300 s and at the start (picked off?), Kalshi's result; maker fee 0 on props, 0.0175
 P(1-P) on game lines. Report: `python -m bot.rest_paper`. NOTHING is sent to Kalshi.
+Same day, second strategy (`RestSim.sharp_move`, tagged `sharp` / `sharp_take`): OddsJam's "Momentum" method from the video
+Michael sent ("Limited by the Sportsbooks? Here's How I Still Made $37,000"): Pinnacle moves 3+ pts toward the OVER on a player
+prop listed on Kalshi (YES = "N+"), within 60 min of the start, while a slow book (FanDuel/DraftKings/Caesars/BetMGM/BetRivers/
+Fanatics/Hard Rock) is still within 1.5 pts of Pinnacle's old price -> rest a YES bid at that slow book's old price minus 1c, only
+if 3+ pts under Pinnacle's new price; one try per market; if Kalshi's ask is already that cheap it's logged as a take. Moves come
+from the book-move recorder (`live_rec.sharp_moves` reads data/move_lab.db read-only). Novig/ProphetX (the video's venues) are
+21+, so Kalshi only. 16 triggers in the 2 days of past moves (most big Pinnacle moves are >60 min before the start).

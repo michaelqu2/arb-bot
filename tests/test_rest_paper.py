@@ -68,3 +68,28 @@ def test_pregame_order_cancelled_at_start_and_marks(tmp_path):
 def test_maker_fee():
     assert rp.maker_fee(95, "prop") == 0
     assert abs(rp.maker_fee(95, "ml") - 0.0175 * .95 * .05) < 1e-12
+
+
+def test_sharp_move_rests_at_the_slow_books_old_price(tmp_path):
+    s = sim(tmp_path, start=5000)
+    s.on_book(Book({30: 20}, {62: 50}), now=1000)          # YES bid 30, ask 38 (gap 8: no favourite order)
+    assert not s.open
+    mv = {"id": 7, "ref": "KXNBAPTS-X-Y", "d": .05, "v0": .36, "v1": .41,
+          "others": {"fanduel": [.358, 30], "draftkings_owls": [.40, 20], "pinnacle": [.41, 5]}}
+    assert s.sharp_move(mv, now=1000) == "outside the window"     # 4000 s before the start: too early
+    what = s.sharp_move(mv, now=2000)                              # 50 min before
+    assert what.startswith("rested at 34c")                        # FanDuel's old 35.8% -> 35c - 1c cushion
+    o = s.open[("KXNBAPTS-X-Y", "yes", "sharp")]
+    assert o["price"] == 34 and o["ahead"] == 0
+    assert s.sharp_move(mv, now=2001) == "skip"                    # one try per market
+    s.on_trade({"market_ticker": "KXNBAPTS-X-Y", "yes_price_dollars": "0.34", "count_fp": "12", "taker_side": "no"}, now=2100)
+    assert s.db.execute("SELECT strat, status, filled, price, fair, soft FROM orders").fetchone() == ("sharp", "filled", 10, 34, .41, .358)
+
+
+def test_sharp_move_needs_a_slow_book_and_edge(tmp_path):
+    s = sim(tmp_path, start=5000)
+    s.on_book(Book({30: 20}, {62: 50}), now=2000)
+    moved = {"id": 1, "ref": "KXNBAPTS-X-Y", "d": .05, "v0": .36, "v1": .41, "others": {"fanduel": [.40, 3]}}
+    assert s.sharp_move(moved, now=2000) == "no slow book left"
+    thin = {"id": 2, "ref": "KXNBAPTS-X-Y", "d": .03, "v0": .37, "v1": .385, "others": {"fanduel": [.37, 30]}}
+    assert s.sharp_move(thin, now=2000) == "not enough edge"

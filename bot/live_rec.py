@@ -40,7 +40,8 @@ import requests
 
 from . import kalshi_map
 from .kalshi_ws import KalshiOrderBookStream
-from .rest_paper import RestSim, settle as rest_settle
+from .rest_paper import SHARP_MOVE, RestSim, settle as rest_settle
+MOVE_LAB_DB = os.getenv("MOVE_LAB_DB", os.path.join(os.path.dirname(__file__), "..", "data", "move_lab.db"))
 
 log = logging.getLogger("arb_bot.live_rec")
 B = "https://api.elections.kalshi.com/trade-api/v2"
@@ -291,10 +292,36 @@ class Recorder:
                 log.exception("espn poll failed")
             await asyncio.sleep(ESPN_POLL_S)
 
+    def sharp_moves(self, last_id: int) -> tuple[int, list]:
+        """New Pinnacle moves toward the over on Kalshi markets, from the book-move recorder (data/move_lab.db,
+        read-only) - the trigger for bot/rest_paper.RestSim.sharp_move."""
+        import sqlite3
+        try:
+            c = sqlite3.connect(f"file:{MOVE_LAB_DB}?mode=ro", uri=True, timeout=5)
+            c.row_factory = sqlite3.Row
+            if last_id < 0:                      # start from now: moves already in the file are history
+                return (c.execute("SELECT COALESCE(MAX(id), 0) FROM moves").fetchone()[0], [])
+            rows = [dict(r) for r in c.execute("SELECT id, ref, d, v0, v1, others FROM moves WHERE id > ? AND venue = 'kalshi' "
+                                                "AND book LIKE 'pinnacle%' AND d >= ? ORDER BY id", (last_id, SHARP_MOVE))]
+            top = c.execute("SELECT COALESCE(MAX(id), ?) FROM moves", (last_id,)).fetchone()[0]
+        except Exception:  # noqa: BLE001 - the move recorder may be busy; try again next time
+            return last_id, []
+        for r in rows:
+            try:
+                r["others"] = json.loads(r["others"] or "{}")
+            except ValueError:
+                r["others"] = {}
+        return top, rows
+
     async def sim_loop(self):
-        last_settle = 0.0
+        last_settle, last_move = 0.0, -1
         while self.sim:
             try:
+                last_move, moves = await asyncio.to_thread(self.sharp_moves, last_move)
+                for mv in moves:
+                    what = self.sim.sharp_move(mv)
+                    if what not in ("skip", "outside the window"):
+                        log.info("sharp move %s %+.1f pts: %s", mv["ref"], 100 * mv["d"], what)
                 self.sim.tick()
                 if time.time() - last_settle > 600:
                     last_settle = time.time()
