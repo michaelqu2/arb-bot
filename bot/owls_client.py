@@ -64,7 +64,7 @@ def _note_headers(h) -> None:
 # status()["switch_plan"] turns on (banner on the screener pages: time to move to Hall of Fame).
 PACE = os.getenv("OWLS_PACE", "month").strip().lower()
 FULL_PER_MIN = float(os.getenv("OWLS_FULL_PER_MIN", "380"))     # MVP allows 400 a minute
-RESERVE = int(os.getenv("OWLS_RESERVE", "20000"))
+RESERVE = int(os.getenv("OWLS_RESERVE", "5000"))   # 20,000 until 2026-12-02 ("dont slow it down"): ~12 h of trickle left
 WARN_DAYS = float(os.getenv("OWLS_WARN_DAYS", "1.5"))         # warn when the plan runs out sooner than this
 
 

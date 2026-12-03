@@ -45,6 +45,17 @@ STATS = {"NBA": _BB, "NCAAB": _BB, "WNBA": _BB, "NFL": _FB, "NCAAF": _FB,
                  "Home Runs": "batting_homeRuns", "Hits": "batting_hits"}}
 MATCH_WINDOW_S = 6 * 3600
 MIN_REFETCH_S = 115     # Pinnacle every ~2 min: keeps all processes near the 300k/month pace
+FULL_REFETCH_S = 60     # ...every ~1 min while Owls runs at full pace with room left (2026-12-02, Michael:
+                        # "dont slow it down ... keep going"); Pinnacle's own feed updates about once a minute
+
+
+def refetch_s() -> float:
+    try:
+        if owls_client.PACE == "full" and owls_client.allowed_per_minute() >= owls_client.FULL_PER_MIN:
+            return FULL_REFETCH_S
+    except Exception:  # noqa: BLE001
+        pass
+    return MIN_REFETCH_S
 _cache: dict = {}
 _lock = threading.Lock()
 _SUFFIX = {"jr", "sr", "ii", "iii", "iv", "v"}
@@ -169,10 +180,10 @@ def fetch(league: str, now: float | None = None) -> tuple[dict, str | None]:
         return {}, None
     with _lock:
         ts, cached = _cache.get(league, (0.0, None))
-        if cached is not None and now - ts < MIN_REFETCH_S:
+        if cached is not None and now - ts < refetch_s():
             return cached
     try:
-        body = owls_client.get(f"/api/v2/pinnacle/{sport}", cache_s=MIN_REFETCH_S, league=sport, marketIds="*")
+        body = owls_client.get(f"/api/v2/pinnacle/{sport}", cache_s=refetch_s(), league=sport, marketIds="*")
     except RuntimeError as e:
         if cached is not None:
             return cached
