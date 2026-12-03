@@ -143,7 +143,7 @@ def quotes(series, ticker, start, close):
     return out
 
 
-def fetch(days, per_series, seed):
+def fetch(days, per_series, seed, only=None):
     os.makedirs(OUT, exist_ok=True)
     done = set()
     if os.path.exists(ROWS):
@@ -156,6 +156,8 @@ def fetch(days, per_series, seed):
     f = open(ROWS, "a")
     pool = ThreadPoolExecutor(6)
     for ser, label in series_list().items():
+        if only and ser not in only:
+            continue
         ms, cur = [], None
         while True:
             j = get("/markets", series_ticker=ser, status="settled", limit=1000, cursor=cur,
@@ -253,7 +255,8 @@ if __name__ == "__main__":
     ap.add_argument("--days", type=float, default=60)
     ap.add_argument("--per-series", type=int, default=500)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--series", help="comma-separated series tickers (default: every series)")
     a = ap.parse_args()
     if a.cmd == "fetch":
-        fetch(a.days, a.per_series, a.seed)
+        fetch(a.days, a.per_series, a.seed, set(a.series.split(",")) if a.series else None)
     report()
