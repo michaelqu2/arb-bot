@@ -23,7 +23,9 @@ import math
 import os
 import random
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 
 import requests
@@ -33,14 +35,17 @@ OUT = os.path.join(os.path.dirname(__file__), "..", "data", "combo_study")
 FILLS = os.path.join(OUT, "fills.jsonl")
 S = requests.Session()
 _last = [0.0]
+_lock = threading.Lock()
+POOL = ThreadPoolExecutor(8)
 
 
 def get(path, **params):
     for attempt in range(5):
-        wait = 0.07 - (time.time() - _last[0])
-        if wait > 0:
-            time.sleep(wait)
-        _last[0] = time.time()
+        with _lock:   # at most ~14 requests a second across all threads
+            wait = 0.07 - (time.time() - _last[0])
+            if wait > 0:
+                time.sleep(wait)
+            _last[0] = time.time()
         try:
             r = S.get(B + path, params={k: v for k, v in params.items() if v is not None}, timeout=30)
         except requests.RequestException:
@@ -135,13 +140,13 @@ def collect(days_ago: float, hours: float, windows: int, win_s: int, max_fills: 
             if not m or not m.get("mve_selected_legs"):
                 continue
             ts = time.mktime(time.strptime(x["created_time"][:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
-            legs = []
-            for lg in m["mve_selected_legs"]:
+            def one(lg):
                 mid, bid, ask = leg_quote(lg["market_ticker"], ts)
                 lm = market(lg["market_ticker"]) or {}
-                legs.append({"ticker": lg["market_ticker"], "event": lg["event_ticker"], "side": lg["side"],
+                return ({"ticker": lg["market_ticker"], "event": lg["event_ticker"], "side": lg["side"],
                              "yes_mid": mid, "yes_bid": bid, "yes_ask": ask, "result": lm.get("result"),
                              "status": lm.get("status")})
+            legs = list(POOL.map(one, m["mve_selected_legs"]))   # a leg's requests run side by side
             row = {"trade_id": x["trade_id"], "ticker": x["ticker"], "ts": ts, "created": x["created_time"],
                    "price": float(x["yes_price_dollars"]), "count": float(x.get("count_fp") or 0),
                    "taker_side": x.get("taker_side"), "result": m.get("result"), "status": m.get("status"),
