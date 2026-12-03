@@ -6310,3 +6310,10 @@ video), `sharp_3h` (3 h window), `sharp_both` (unders too), `sharp_fair` (Pinnac
 logged as `<name>_take`. In-game orders carry ESPN's status text (`note`) so the report splits "during a break" vs "in play".
 Orders keyed (ticker, side, strategy). Combos (same day): history 3,655 settled / 1,009 games - buyers won 433 vs 487 expected
 (z -2.0): buyers overpay ~11%, sellers (market makers) profit; our paper quoting at multiplied leg prices still -1.3%; not pursued.
+
+**Combo patterns tested live — 2026-12-03** (Michael: "yes lets test these ideas"). `bot/combo_watch.py --report` now
+splits traded combos by the patterns found in `tools/combo_patterns.py` (chalk = every leg 80c+, 60c+, long-shot leg,
+every leg a winner/total/spread/prop, paid under 0.9x the product). First live read (1,008 settled, 78 games): chalk
+-7.8% (n=41) vs +12.1% in history (n=96) - not confirmed; every leg a winner -17.6% (history -14%) - the one pattern
+seen in both. Sending our own RFQs was NOT done: Kalshi's docs say unaccepted RFQs make RFQ creation cost more of the
+account's write rate budget (the same budget real orders use), and each needs a combo market created (5,000/week cap).

@@ -299,6 +299,23 @@ def _clustered(rows, label):
           f"expected {exp:7.1f}  won {won:5d}  buyer {(won - exp) / max(1e-9, exp):+6.1%}  z {(won - exp) / se:+.2f}")
 
 
+def _kind(ticker: str) -> str:
+    """winner / spread / total / team total / player prop / other, from the leg's series (tools/combo_patterns.kind)."""
+    s = ticker.split("-")[0].upper()
+    if "SPREAD" in s:
+        return "spread"
+    if "TEAMTOTAL" in s:
+        return "team total"
+    if "TOTAL" in s:
+        return "total"
+    if s.endswith("GAME") or s.endswith("MATCH"):
+        return "winner"
+    if any(x in s for x in ("PTS", "REB", "AST", "3PT", "PRA", "STL", "BLK", "2D", "3D", "REC", "YDS", "TD",
+                            "PASS", "RSH", "LONG", "SOG", "GOAL")):
+        return "player prop"
+    return "other"
+
+
 def report():
     c = conn()
     c.row_factory = sqlite3.Row
@@ -329,6 +346,15 @@ def report():
                "edge > 0, every game pre-game")
     _clustered([r for r in sh if r["indep_sharp"] > r["fill_price"] and not r["same_game"]],
                "edge > 0, legs different games")
+    print("PATTERNS (2026-12-03, from tools/combo_patterns.py on past fills; leg chance = its mid at the request)")
+    for r in rows:
+        r["L"] = [{"p": leg_p(lg), "kind": _kind(lg["ticker"]), "side": lg["side"]} for lg in json.loads(r["legs"])]
+    _clustered([r for r in rows if all(x["p"] >= .80 for x in r["L"])], "every leg 80c+ (chalk)")
+    _clustered([r for r in rows if all(x["p"] >= .60 for x in r["L"])], "every leg 60c+")
+    _clustered([r for r in rows if any(x["p"] < .30 for x in r["L"])], "a leg under 30c")
+    for k in ("winner", "total", "spread", "player prop"):
+        _clustered([r for r in rows if all(x["kind"] == k for x in r["L"])], f"every leg a {k}")
+    _clustered([r for r in rows if r["fill_price"] / max(1e-9, r["indep_mid"]) < .9], "paid under 0.9x the product")
     print("SELLER (paper): quote = independent fair x M; sale made when at/under the traded price")
     for m in MARGINS:
         sold = [r for r in rows if min(0.99, r["indep_mid"] * m) <= r["fill_price"]]
