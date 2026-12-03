@@ -896,11 +896,17 @@ function pkFairOf(r) {
     bar: r.need_edge, basis: r.fair_basis};
   const w = D.sharp_weights || {};
   const kept = (S.pkEst || !r.estimated) ? Object.entries(r.sharp_books || {}).filter(([k]) => !S.sharpOff.includes(k)) : [];
+  // Same safety bar and book minimum in every mode (2026-12-02: "Sharp, else books" showed one-book
+  // lines at +1-3% that "Everyone" correctly hides): 3+ books 2%, 1-2 books 4%, estimated 5%.
+  const barFor = (n, est) => est ? 0.05 : n >= 3 ? 0.02 : 0.04;
   if (kept.length) {
     const tot = kept.reduce((a, [k]) => a + (w[k] || 1), 0);
-    return {p: kept.reduce((a, [k, v]) => a + v * (w[k] || 1), 0) / tot, n: kept.length, src: r.estimated ? 'est' : 'sharp', books: Object.fromEntries(kept)};
+    if (!r.estimated && kept.length < +S.pkMin) return null;
+    return {p: kept.reduce((a, [k, v]) => a + v * (w[k] || 1), 0) / tot, n: kept.length, src: r.estimated ? 'est' : 'sharp', books: Object.fromEntries(kept),
+            bar: barFor(kept.length, r.estimated)};
   }
-  if (S.pkFair === 'mkt' && r.p_over_mkt != null) return {p: r.p_over_mkt, n: 0, nm: r.n_mkt, src: 'mkt', books: r.mkt_books || {}};
+  if (S.pkFair === 'mkt' && r.p_over_mkt != null && r.n_mkt >= Math.max(1, +S.pkMin))
+    return {p: r.p_over_mkt, n: 0, nm: r.n_mkt, src: 'mkt', books: r.mkt_books || {}, bar: barFor(r.n_mkt, false)};
   return null;
 }
 const pkSel = x => `${x.player} ${x.side === 'over' ? 'Over' : 'Under'} ${x.line} ${x.stat}${x.period ? ' (' + x.period + ')' : ''}`;
