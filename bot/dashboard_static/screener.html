@@ -611,6 +611,7 @@
     <div class="seg pktabs" id="pkTabs"><button data-v="picks">Picks <span class="cnt" id="pkTabN"></span></button><button data-v="live">Live</button><button data-v="check">Check a line</button><button data-v="placed">Placed</button></div>
     <div class="seg" id="pkSortSeg"><button data-v="edge">Best edge first</button><button data-v="start">Starting soonest</button></div>
     <label class="chk"><input type="checkbox" id="fPkGroup"> Group by game</label>
+    <label class="chk" title="The same player and stat on several apps (often at different numbers) all lean on one fair price - if it's off, they're all off. One row shows the best; the others are listed under it."><input type="checkbox" id="fPkOne"> One row per player &amp; stat</label>
   </div>
   <details class="pkhow" data-only="pickem"><summary>How to read a row</summary><div>
     A pick'em app doesn't show odds, but its payout works out to a price per pick.
@@ -677,7 +678,7 @@ const DEF = {bank: 1000, kelly: 0.25, max: 100, round: 1, alert: 3, alertArb: 1,
              leagues: [], market: '', minOdds: '', maxOdds: '', hideStale: false, hideLive: true, best: false, hideCheck: true, pkTab: 'picks', pkGroup: true,
              sort: 'ev', dir: -1, demo: true, v: 2, minArb: 0.5, maxArb: 10, arbStake: 100, arbMode: 'total', asort: 'profit', adir: -1,
              window: 0, region: 'ca', noEx: false, diffBook: true, sharpOff: [], copy: true, both: true, density: 'comfortable', limit: 150,
-             pkEdge: 1, pkMaxEdge: 25, pkFair: 'best', pkMin: 0, pkBar: true, pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
+             pkEdge: 1, pkMaxEdge: 25, pkFair: 'best', pkMin: 0, pkBar: true, pkOne: true, pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
              psort: 'edge', pdir: -1, slip: [], slipM: 3.5, bApp: 'underdog_std', bN: 2, slipAuto: true};
 const KEEP = ['region', 'bank', 'kelly', 'max', 'round', 'alert', 'alertArb', 'arbStake', 'arbMode', 'books', 'copy', 'both', 'density', 'limit', 'demo',
               'udN', 'udM', 'ppBe', 'slBe', 'otBe', 'pkApps', 'slip', 'slipM', 'bApp', 'bN', 'slipAuto'];
@@ -940,8 +941,22 @@ function pkPasses(x) {
   const q = query();
   return !q || `${x.event} ${x.selection} ${x.book_name} ${x.league}`.toLowerCase().includes(q);
 }
+// 2026-12-02 (Michael: "if a line is wrong for a player it shows up multiple time"): one row per
+// game + player + stat + part + side, keeping the best edge; the rest ride along as `alts`.
+function pkOneRow(rows) {
+  if (!S.pkOne) return rows;
+  const best = new Map();
+  for (const x of rows) {
+    const k = [x.event_id, x.player, (x.stat || '').toLowerCase().replace(/[^a-z]/g, ''), x.period || '', x.side].join('|');
+    const cur = best.get(k);
+    if (!cur) best.set(k, {...x, alts: []});
+    else if (x.edge > cur.edge) best.set(k, {...x, alts: [...cur.alts, cur].map(a => ({...a, alts: undefined}))});
+    else cur.alts.push(x);
+  }
+  return [...best.values()];
+}
 function pkRows() {
-  const rows = pkAll().filter(pkPasses);
+  const rows = pkOneRow(pkAll().filter(pkPasses));
   const key = {edge: x => x.edge, start: x => x.start_ts || 0, pick: x => x.selection, app: x => x.book_name, fair: x => x.p,
                be: x => x.need, sharp: x => x.fsrc === 'best' ? x.fnm : x.fn, age: x => -(x.first_seen_ts || 0)}[S.psort] || (x => x.edge);
   return rows.sort((a, b) => { const u = key(a), v = key(b); return (u < v ? -1 : u > v ? 1 : 0) * S.pdir || b.edge - a.edge; });
@@ -979,7 +994,7 @@ function renderPickem() {
     const evt = S.pkGroup ? '' : `<div class="sub">${esc(x.event)} · ${startText(x.start_ts, x.live)}</div>`;
     return `<tr class="bet ${open ? 'open' : ''}" data-key="${esc(x.pkey)}">
       <td class="c-ev"><span class="evp ${x.edge >= 0.05 ? 'hi' : ''}" style="${x.edge < 0 ? 'background:transparent;color:var(--muted)' : ''}">${sgn(x.edge)}%</span>${x.bar != null ? `<div class="sub" title="Edge this kind of price should clear">bar ${Math.round(100 * x.bar)}%${x.edge >= x.bar ? ' ✓' : ''}</div>` : ''}</td>
-      <td class="c-bet"><div class="sel">${esc(x.player)} <span class="pkside ${x.side === 'over' ? 'o' : 'u'}">${x.side === 'over' ? '▲ Over' : '▼ Under'} ${x.line}</span></div><div class="sub">${esc(x.stat)}${x.period ? ' · ' + esc(x.period) : ''}${x.warn ? '<span class="tag warn">check payout</span>' : ''}</div>${evt}</td>
+      <td class="c-bet"><div class="sel">${esc(x.player)} <span class="pkside ${x.side === 'over' ? 'o' : 'u'}">${x.side === 'over' ? '▲ Over' : '▼ Under'} ${x.line}</span></div><div class="sub">${esc(x.stat)}${x.period ? ' · ' + esc(x.period) : ''}${x.warn ? '<span class="tag warn">check payout</span>' : ''}</div>${(x.alts || []).length ? `<div class="sub" title="Same player, stat and side on other apps - all based on the same fair price, so treat them as ONE pick">also: ${x.alts.sort((a, b) => b.edge - a.edge).map(a => `${esc(a.book_name)} ${a.line} ${sgn(a.edge)}%`).join(' · ')}</div>` : ''}${evt}</td>
       <td class="c-book"><div class="book">${logo(x.book, x.book_name)}<div><div style="font-size:13px;font-weight:600">${esc(x.book_name)}</div><div class="sub">${mult}</div></div></div></td>
       <td class="r"><div class="mono pkodds">${am(toAm(x.need))}</div><div class="sub">needs ${pct(x.need)}</div></td>
       <td class="c-fair r"><div class="mono pkodds pos">${am(toAm(x.p))}${src}</div><div class="sub">${pct(x.p)} real</div></td>
@@ -1536,7 +1551,7 @@ const SEGS = {sPkFair: 'pkFair', sPkMin: 'pkMin', sRegion: 'region', fWindow: 'w
 const NUMS = [['fMinEv', 'minEv', 0], ['fMaxEv', 'maxEv', ''], ['fMinArb', 'minArb', 0], ['fMaxArb', 'maxArb', ''], ['fMinOdds', 'minOdds', ''],
               ['fMaxOdds', 'maxOdds', ''], ['sBank', 'bank', 0], ['sMax', 'max', 0], ['sArb', 'arbStake', 0], ['sAlert', 'alert', 0], ['sAlertArb', 'alertArb', 0],
               ['fPkEdge', 'pkEdge', ''], ['fPkMaxEdge', 'pkMaxEdge', ''], ['sUdN', 'udN', 2], ['sUdM', 'udM', 3.5], ['sPpBe', 'ppBe', 54.2], ['sSlBe', 'slBe', 54.2], ['sOtBe', 'otBe', 54.2]];
-const FLAGS = {fCheck: 'hideCheck', fPkGroup: 'pkGroup', fPkEst: 'pkEst', fPkBar: 'pkBar', fPkWarn: 'pkWarn', fStale: 'hideStale', fLive: 'hideLive', fBest: 'best', fNoEx: 'noEx', fSameBook: 'diffBook', sCopy: 'copy', sBoth: 'both', sDemo: 'demo'};
+const FLAGS = {fCheck: 'hideCheck', fPkGroup: 'pkGroup', fPkEst: 'pkEst', fPkBar: 'pkBar', fPkOne: 'pkOne', fPkWarn: 'pkWarn', fStale: 'hideStale', fLive: 'hideLive', fBest: 'best', fNoEx: 'noEx', fSameBook: 'diffBook', sCopy: 'copy', sBoth: 'both', sDemo: 'demo'};
 function syncSide() {
   for (const [id, key] of Object.entries(SEGS))
     for (const b of $(id).children) b.classList.toggle('on', String(b.dataset.v) === String(S[key]));
