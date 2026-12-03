@@ -20,5 +20,6 @@ while true; do
   pgrep -f 'ython -m bot[.]dashboard( |$)' > /dev/null || start bot.dashboard "--port 8765"
   pgrep -f 'ython -m bot[.]move_lab( |$)' > /dev/null || start bot.move_lab
   pgrep -f 'ython -m bot[.]combo_watch( |$)' > /dev/null || start bot.combo_watch
+  pgrep -f 'ython -m bot[.]live_rec( |$)' > /dev/null || start bot.live_rec
   sleep 60
 done

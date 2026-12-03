@@ -114,10 +114,17 @@ def _num(x):
         return None
 
 
-def quotes(series, ticker, start):
-    """{'m60': (bid, ask), 'm1': (bid, ask)} from 1-minute candles before the start."""
+IN_GAME = (20, 45, 70, 95, 120, 150)     # minutes after the start ('g20' ...)
+END_GUARD_S = 15 * 60                     # in-game prices only while >= 15 min before the market closed
+
+
+def quotes(series, ticker, start, close):
+    """{'m60', 'm1', 'g20' ... 'g150': (bid, ask)} from 1-minute candles: before the start, and
+    in-game at fixed minutes after it - only while the market was still at least END_GUARD_S from
+    closing (after a game ends Kalshi sits at ~1c/99c with the result known; those minutes would
+    fake a favorite edge)."""
     j = get(f"/series/{series}/markets/{ticker}/candlesticks",
-            start_ts=int(start - 70 * 60), end_ts=int(start), period_interval=1) or {}
+            start_ts=int(start - 70 * 60), end_ts=int(start + 160 * 60), period_interval=1) or {}
     out = {}
     for c in j.get("candlesticks") or []:
         end = int(c["end_period_ts"])
@@ -129,6 +136,10 @@ def quotes(series, ticker, start):
             out["m60"] = (bid, ask)          # last candle ending >= 55 min before the start
         if end <= start:
             out["m1"] = (bid, ask)
+        for g in IN_GAME:
+            t = start + g * 60
+            if t - 60 < end <= t and close and end < close - END_GUARD_S:
+                out[f"g{g}"] = (bid, ask)
     return out
 
 
@@ -162,11 +173,11 @@ def fetch(days, per_series, seed):
             st = start_of(m["event_ticker"])
             if not st:
                 return None
-            q = quotes(ser, m["ticker"], st)
+            q = quotes(ser, m["ticker"], st, iso(m.get("close_time")))
             if not q:
                 return None
             return {"ticker": m["ticker"], "event": m["event_ticker"], "series": ser, "label": label,
-                    "start": st, "result": m["result"], **{k: list(v) for k, v in q.items()}}
+                    "start": st, "close": iso(m.get("close_time")), "result": m["result"], **{k: list(v) for k, v in q.items()}}
 
         n = 0
         for row in pool.map(one, ms):
@@ -222,6 +233,12 @@ def report():
     print(f"{len(rows)} finished markets, {len({r['event'] for r in rows})} games")
     for when, name in (("m60", "~60 min before the start"), ("m1", "last minute before the start")):
         table(buys(rows, when), f"\nBUY AT THE ASK (taker, after fee) - {name}")
+    ing = []
+    for r in rows:
+        for g in IN_GAME:
+            if r.get(f"g{g}"):
+                ing += buys([{**r, "now": r[f"g{g}"]}], "now")
+    table(ing, "\nIN-GAME, BUY AT THE ASK (taker, after fee) - every 20/45/70/95/120/150 min mark the market was still >15 min from closing")
     table(buys(rows, "m1", maker=True), "\nBUY AT THE BID (resting order, no fee) - last minute (upper bound: not every bid fills)")
     groups = defaultdict(list)
     for r in rows:
