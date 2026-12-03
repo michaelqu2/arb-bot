@@ -81,27 +81,48 @@ def _side_book(book, side):
     return bids, bid, None if ob is None else 100 - ob
 
 
+# Variants that rest at the book (2026-12-03, Michael: "test everything you can think of"). Each runs its own paper
+# orders on the same live data. ask_min..ask_max = when to rest (the side's ask, c); keep_lo/keep_hi = cancel when
+# the ask leaves this range; improve = rest this many cents ABOVE the best bid (jump the queue) when the gap allows.
+BOOK_STRATS = (
+    {"name": "fav", "ask_min": 90, "ask_max": 98, "keep_lo": 85, "keep_hi": 99, "improve": 0},      # the main test
+    {"name": "fav_front", "ask_min": 90, "ask_max": 98, "keep_lo": 85, "keep_hi": 99, "improve": 1},  # 1c better: front of the line
+    {"name": "fav80", "ask_min": 80, "ask_max": 89, "keep_lo": 75, "keep_hi": 92, "improve": 0},
+    {"name": "coin", "ask_min": 40, "ask_max": 60, "keep_lo": 30, "keep_hi": 70, "improve": 0},      # does resting work off favourites?
+    {"name": "dog", "ask_min": 15, "ask_max": 35, "keep_lo": 10, "keep_hi": 40, "improve": 0},       # history said +10% at the bid
+)
+# Variants of the sharp-move (OddsJam "Momentum") method. sides: over = YES only (the video), both = unders too;
+# price: soft = a slow book's old price - cushion (the video), fair = Pinnacle's new price - 3c (no slow book needed)
+SHARP_STRATS = (
+    {"name": "sharp", "window": 3600, "sides": "over", "price": "soft"},
+    {"name": "sharp_3h", "window": 3 * 3600, "sides": "over", "price": "soft"},
+    {"name": "sharp_both", "window": 3600, "sides": "both", "price": "soft"},
+    {"name": "sharp_fair", "window": 3600, "sides": "both", "price": "fair"},
+)
+BREAK_WORDS = ("halftime", "end of", "end ", "intermission", "break", "timeout")
+
+
 class RestSim:
     def __init__(self, path: str | None = None, clock=time.time):
         self.path = path or DB
         self.clock = clock
         self.meta: dict = {}                 # ticker -> {game, start, lg, kind}
-        self.open: dict = {}                 # (ticker, side) -> order dict
-        self.fills: dict = defaultdict(int)
+        self.open: dict = {}                 # (ticker, side, strategy) -> order dict
+        self.fills: dict = defaultdict(int)  # (ticker, side, strategy) -> orders that got fills
         self.mid: dict = {}                  # (ticker, side) -> current mid c
         self.pending: list = []              # filled orders still collecting marks
+        self.books: dict = {}                # ticker -> the live book (the stream's own object)
+        self.note_fn = None                  # game -> what ESPN says right now (live_rec sets it)
         self.db = sqlite3.connect(self.path, timeout=30)
         self.db.executescript(SCHEMA)
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(orders)")}
-        for col, typ in (("strat", "TEXT DEFAULT 'fav'"), ("fair", "REAL"), ("soft", "REAL"), ("move_id", "INTEGER")):
+        for col, typ in (("strat", "TEXT DEFAULT 'fav'"), ("fair", "REAL"), ("soft", "REAL"), ("move_id", "INTEGER"), ("note", "TEXT")):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE orders ADD COLUMN {col} {typ}")
         self.db.commit()
-        self.books: dict = {}                # ticker -> the live book (the stream's own object)
-        self.sharp_done: set = set()         # tickers already tried by the sharp-move strategy
-        for t, s, n in self.db.execute("SELECT ticker, side, COUNT(*) FROM orders WHERE filled > 0 AND COALESCE(strat,'fav')='fav' GROUP BY 1, 2"):
-            self.fills[(t, s)] = n
-        self.sharp_done = {r[0] for r in self.db.execute("SELECT ticker FROM orders WHERE strat='sharp'")}
+        for t, sd, st, n in self.db.execute("SELECT ticker, side, COALESCE(strat,'fav'), COUNT(*) FROM orders WHERE filled > 0 GROUP BY 1, 2, 3"):
+            self.fills[(t, sd, st)] = n
+        self.sharp_done = {tuple(r) for r in self.db.execute("SELECT strat, ticker, side FROM orders WHERE strat LIKE 'sharp%'")}
 
     def set_meta(self, ticker, game, start, lg, kind):
         self.meta[ticker] = {"game": game, "start": start, "lg": lg, "kind": kind}
@@ -110,14 +131,19 @@ class RestSim:
     def _place(self, t, side, price, ask, ahead, phase, now, strat="fav", extra=None):
         m = self.meta[t]
         extra = extra or {}
-        cur = self.db.execute("INSERT INTO orders (ticker, side, game, lg, kind, start, phase, placed, price, ask0, ahead0, status, strat, fair, soft, move_id) "
-                              "VALUES (?,?,?,?,?,?,?,?,?,?,?, 'resting', ?,?,?,?)",
+        note = None
+        if phase == "in-game" and self.note_fn:
+            try:
+                note = self.note_fn(m["game"])
+            except Exception:  # noqa: BLE001
+                note = None
+        cur = self.db.execute("INSERT INTO orders (ticker, side, game, lg, kind, start, phase, placed, price, ask0, ahead0, status, strat, fair, soft, move_id, note) "
+                              "VALUES (?,?,?,?,?,?,?,?,?,?,?, 'resting', ?,?,?,?,?)",
                               (t, side, m["game"], m["lg"], m["kind"], m["start"], phase, now, price, ask, ahead, strat,
-                               extra.get("fair"), extra.get("soft"), extra.get("move_id")))
+                               extra.get("fair"), extra.get("soft"), extra.get("move_id"), note))
         self.db.commit()
-        key = (t, side) if strat == "fav" else (t, side, strat)
-        self.open[key] = {"id": cur.lastrowid, "price": price, "ahead": ahead, "filled": 0.0, "placed": now,
-                          "phase": phase, "behind_since": None, "start": m["start"], "kind": m["kind"], "strat": strat}
+        self.open[(t, side, strat)] = {"id": cur.lastrowid, "price": price, "ahead": ahead, "filled": 0.0, "placed": now,
+                                       "phase": phase, "behind_since": None, "start": m["start"], "kind": m["kind"], "strat": strat}
 
     def _close(self, key, now, reason):
         o = self.open.pop(key, None)
@@ -125,11 +151,10 @@ class RestSim:
             return
         status = "filled" if o["filled"] >= SIZE - 1e-9 else "partial" if o["filled"] > 0 else "cancelled"
         self.db.execute("UPDATE orders SET status=?, filled=?, closed=?, reason=?, fill_ts=COALESCE(fill_ts, ?) WHERE id=?",
-                        (status, o["filled"], now, reason, now if o["filled"] > 0 else None, o["id"]))
+                        (status, o["filled"], now, reason, o.get("fill_ts", now) if o["filled"] > 0 else None, o["id"]))
         self.db.commit()
         if o["filled"] > 0:
-            if o.get("strat", "fav") == "fav":
-                self.fills[key] += 1
+            self.fills[key] += 1
             self.pending.append({"id": o["id"], "key": key, "ts": o.get("fill_ts", now), "marks": {}, "start": o["start"],
                                  "phase": o["phase"]})
 
@@ -140,25 +165,22 @@ class RestSim:
         if not m or book.seq is None:
             return
         self.books[t] = book
-        for key in [k for k in self.open if len(k) == 3 and k[0] == t]:           # other strategies: queue + start only
-            o = self.open[key]
-            bids = book.yes if key[1] == "yes" else book.no
-            o["ahead"] = min(o["ahead"], bids.get(o["price"], 0.0))
-            if m["start"] and now >= m["start"]:
-                self._close(key, now, "game started")
+        cfg = {c["name"]: c for c in BOOK_STRATS}
         for side in ("yes", "no"):
             bids, bid, ask = _side_book(book, side)
             if bid is not None and ask is not None:
                 self.mid[(t, side)] = (bid + ask) / 2
-            key = (t, side)
-            o = self.open.get(key)
-            if o:
+            for key in [k for k in self.open if k[0] == t and k[1] == side]:
+                o = self.open[key]
                 o["ahead"] = min(o["ahead"], bids.get(o["price"], 0.0))     # cancels assumed behind us
-                if ask is None or ask < CANCEL_BELOW:
-                    self._close(key, now, "no longer a favourite")
-                    continue
                 if o["phase"] == "pre-game" and m["start"] and now >= m["start"]:
                     self._close(key, now, "game started")
+                    continue
+                c = cfg.get(key[2])
+                if not c:                                                     # sharp variants: queue + start only
+                    continue
+                if ask is None or not c["keep_lo"] <= ask <= c["keep_hi"]:
+                    self._close(key, now, "price left the range")
                     continue
                 if bid is not None and bid - o["price"] >= LEFT_BEHIND_C:
                     o["behind_since"] = o["behind_since"] or now
@@ -166,9 +188,7 @@ class RestSim:
                         self._close(key, now, "left behind")
                 else:
                     o["behind_since"] = None
-                continue
-            if self.fills[key] >= MAX_FILLS or bid is None or ask is None or not ASK_MIN <= ask <= ASK_MAX \
-                    or not 1 <= ask - bid <= GAP_MAX or not m["start"]:
+            if bid is None or ask is None or not m["start"] or not 1 <= ask - bid <= GAP_MAX:
                 continue
             if now < m["start"] - PRE_STOP_S:
                 phase = "pre-game"
@@ -176,7 +196,12 @@ class RestSim:
                 phase = "in-game"
             else:
                 continue
-            self._place(t, side, bid, ask, bids.get(bid, 0.0), phase, now)
+            for c in BOOK_STRATS:
+                key = (t, side, c["name"])
+                if key in self.open or self.fills[key] >= MAX_FILLS or not c["ask_min"] <= ask <= c["ask_max"]:
+                    continue
+                price = bid + c["improve"] if ask - bid > c["improve"] else bid
+                self._place(t, side, price, ask, bids.get(price, 0.0), phase, now, c["name"])
 
     def on_trade(self, raw: dict, now: float | None = None):
         """A real fill on Kalshi. Taker 'no' sold into YES bids at yes_price; taker 'yes' into NO bids at 100 - yes_price."""
@@ -209,40 +234,62 @@ class RestSim:
                 if o["filled"] >= SIZE - 1e-9:
                     self._close(key, now, "filled")
 
-    def sharp_move(self, mv: dict, now: float | None = None) -> str:
-        """OddsJam's "Momentum" method (2026-12-03, Michael sent the video): Pinnacle moved 3+ pts toward the
-        OVER on a player prop, a slow book still shows the old price -> rest a bid on Kalshi's YES ("N+" = the
-        over) at the slow book's old price minus SHARP_CUSHION_C, only if that's SHARP_MIN_EDGE under Pinnacle's
-        new price, within SHARP_WINDOW_S of the start. One try per market. Returns what happened (for the log)."""
+    def sharp_move(self, mv: dict, now: float | None = None) -> dict:
+        """OddsJam's "Momentum" method and its variants (SHARP_STRATS): Pinnacle moved SHARP_MOVE+ pts on a Kalshi
+        market -> rest a bid on the side it moved toward. mv's v0/v1/others are YES (over) chances; d > 0 = toward
+        YES. The video: overs only, a slow book (SOFT) still within SHARP_STALE of Pinnacle's old price, rest at that
+        slow book's old price minus SHARP_CUSHION_C, only if SHARP_MIN_EDGE under Pinnacle's new price, within an hour
+        of the start. One try per market, side and variant. Returns {variant: what happened}."""
         now = self.clock() if now is None else now
         t = mv.get("ref")
         m = self.meta.get(t)
-        if not m or t in self.sharp_done:
-            return "skip"
-        if not m["start"] or not SHARP_LEAD_S <= m["start"] - now <= SHARP_WINDOW_S:
-            return "outside the window"
+        out = {}
+        if not m or not m["start"]:
+            return {"all": "skip"}
         book = self.books.get(t)
-        if book is None:
-            return "no live book"
+        side = "yes" if mv["d"] > 0 else "no"
         others = mv.get("others") or {}
         stale = [p for b, (p, _age) in others.items() if b.split("_")[0] in SOFT and abs(p - mv["v0"]) <= SHARP_STALE]
-        if not stale:
-            return "no slow book left"
-        soft = min(stale)                                   # the best (lowest) over price still up at a slow book
-        price = math.floor(100 * soft) - SHARP_CUSHION_C
-        if price < 2 or mv["v1"] - price / 100 < SHARP_MIN_EDGE:
-            return "not enough edge"
-        bids, bid, ask = _side_book(book, "yes")
-        self.sharp_done.add(t)
-        extra = {"fair": mv["v1"], "soft": soft, "move_id": mv.get("id")}
-        if ask is not None and ask <= price:                # Kalshi already sells it that cheap: a take, logged apart
-            self._place(t, "yes", ask, ask, 0.0, "pre-game", now, "sharp_take", extra)
-            o = self.open[(t, "yes", "sharp_take")]
-            o["filled"], o["fill_ts"] = SIZE, now
-            self._close((t, "yes", "sharp_take"), now, "taken at the ask")
-            return "took the ask"
-        self._place(t, "yes", price, ask, bids.get(price, 0.0), "pre-game", now, "sharp", extra)
-        return f"rested at {price}c (slow book {100 * soft:.1f}, Pinnacle {100 * mv['v1']:.1f}, ask {ask})"
+        fair = mv["v1"] if side == "yes" else 1 - mv["v1"]
+        for c in SHARP_STRATS:
+            name = c["name"]
+            if c["sides"] == "over" and side != "yes":
+                continue
+            if (name, t, side) in self.sharp_done:
+                out[name] = "skip"
+                continue
+            if not SHARP_LEAD_S <= m["start"] - now <= c["window"]:
+                out[name] = "outside the window"
+                continue
+            if book is None:
+                out[name] = "no live book"
+                continue
+            if c["price"] == "soft":
+                if not stale:
+                    out[name] = "no slow book left"
+                    continue
+                soft = min(stale) if side == "yes" else 1 - max(stale)     # the best price still up at a slow book
+                price = math.floor(100 * soft) - SHARP_CUSHION_C
+            else:
+                soft = None
+                price = math.floor(100 * fair) - 3
+            if price < 2 or fair - price / 100 < SHARP_MIN_EDGE - 1e-9:
+                out[name] = "not enough edge"
+                continue
+            bids, bid, ask = _side_book(book, side)
+            self.sharp_done.add((name, t, side))
+            extra = {"fair": fair, "soft": soft, "move_id": mv.get("id")}
+            if ask is not None and ask <= price:            # Kalshi already sells it that cheap: a take, logged apart
+                tname = name + "_take"
+                self._place(t, side, ask, ask, 0.0, "pre-game", now, tname, extra)
+                o = self.open[(t, side, tname)]
+                o["filled"], o["fill_ts"] = SIZE, now
+                self._close((t, side, tname), now, "taken at the ask")
+                out[name] = "took the ask"
+                continue
+            self._place(t, side, price, ask, bids.get(price, 0.0), "pre-game", now, name, extra)
+            out[name] = f"rested at {price}c (slow book {'-' if soft is None else round(100 * soft, 1)}, Pinnacle {100 * fair:.1f}, ask {ask})"
+        return out
 
     def drop_missing(self, tickers: set, now: float | None = None):
         """Markets no longer streamed: their resting orders are cancelled."""
@@ -275,7 +322,8 @@ class RestSim:
 
     def status(self) -> dict:
         r = self.db.execute("SELECT COUNT(*), SUM(filled > 0) FROM orders").fetchone()
-        return {"resting": len(self.open), "orders": r[0], "with_fills": r[1] or 0}
+        by = dict(self.db.execute("SELECT COALESCE(strat,'fav'), COUNT(*) FROM orders GROUP BY 1").fetchall())
+        return {"resting": len(self.open), "orders": r[0], "with_fills": r[1] or 0, "by_strategy": by}
 
 
 def settle(path: str | None = None) -> int:
@@ -339,8 +387,13 @@ def report(path: str | None = None):
     show("all", rows)
     for st in sorted({r["strat"] or "fav" for r in rows}):
         show(f"strategy {st}", [r for r in rows if (r["strat"] or "fav") == st])
+    ing = [r for r in rows if r["phase"] == "in-game" and (r["strat"] or "fav") in ("fav", "fav_front", "fav80", "coin", "dog")]
+    if ing:
+        brk = lambda r: bool(r.get("note")) and any(w in (r["note"] or "").lower() for w in BREAK_WORDS)  # noqa: E731
+        show("in-game, placed during a break", [r for r in ing if brk(r)])
+        show("in-game, placed in play", [r for r in ing if not brk(r)])
     rows = [r for r in rows if (r["strat"] or "fav") == "fav"]
-    print(" favourites only:")
+    print(" main favourites test (fav) only:")
     for k in ("phase", "kind", "lg"):
         for v in sorted({r[k] for r in rows if r[k]}):
             show(f"{k} {v}", [r for r in rows if r[k] == v])

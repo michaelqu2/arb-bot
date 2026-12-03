@@ -122,6 +122,9 @@ class Recorder:
         self.stream_task = None
         self.tickers: set = set()
         self.sim = RestSim() if os.getenv("REST_PAPER", "1") != "0" else None    # paper resting orders (no orders sent)
+        self.game_state: dict = {}           # Kalshi game key -> (ESPN status text, when we saw it)
+        if self.sim:
+            self.sim.note_fn = self.note_for
 
     # --- roster ---------------------------------------------------------------------------
     def series(self):
@@ -279,6 +282,7 @@ class Recorder:
                        "per": st.get("period"), "clock": st.get("displayClock"), "state": ty.get("state"),
                        "desc": ty.get("description"), "detail": ty.get("shortDetail")}
                 sig = {k: rec[k] for k in ("as", "hs", "per", "clock", "state", "desc")}
+                self.game_state[key] = (f"{rec['detail'] or rec['desc'] or ''}", time.time())
                 if last.get(e.get("id")) != sig:
                     last[e.get("id")] = sig
                     self.files.write("espn", {"t": round(time.time(), 3), **rec})
@@ -292,6 +296,12 @@ class Recorder:
                 log.exception("espn poll failed")
             await asyncio.sleep(ESPN_POLL_S)
 
+    def note_for(self, game: str) -> str | None:
+        """What ESPN's scoreboard says about this game right now ('Halftime', 'End of 2nd Quarter', '5:12 - 3rd'),
+        if seen in the last 30 s - tags in-game paper orders as placed during a break or in play."""
+        st = self.game_state.get(game)
+        return st[0] if st and time.time() - st[1] <= 30 else None
+
     def sharp_moves(self, last_id: int) -> tuple[int, list]:
         """New Pinnacle moves toward the over on Kalshi markets, from the book-move recorder (data/move_lab.db,
         read-only) - the trigger for bot/rest_paper.RestSim.sharp_move."""
@@ -302,7 +312,7 @@ class Recorder:
             if last_id < 0:                      # start from now: moves already in the file are history
                 return (c.execute("SELECT COALESCE(MAX(id), 0) FROM moves").fetchone()[0], [])
             rows = [dict(r) for r in c.execute("SELECT id, ref, d, v0, v1, others FROM moves WHERE id > ? AND venue = 'kalshi' "
-                                                "AND book LIKE 'pinnacle%' AND d >= ? ORDER BY id", (last_id, SHARP_MOVE))]
+                                                "AND book LIKE 'pinnacle%' AND ABS(d) >= ? ORDER BY id", (last_id, SHARP_MOVE))]
             top = c.execute("SELECT COALESCE(MAX(id), ?) FROM moves", (last_id,)).fetchone()[0]
         except Exception:  # noqa: BLE001 - the move recorder may be busy; try again next time
             return last_id, []
@@ -319,8 +329,8 @@ class Recorder:
             try:
                 last_move, moves = await asyncio.to_thread(self.sharp_moves, last_move)
                 for mv in moves:
-                    what = self.sim.sharp_move(mv)
-                    if what not in ("skip", "outside the window"):
+                    what = {k: v for k, v in self.sim.sharp_move(mv).items() if v not in ("skip", "outside the window")}
+                    if what:
                         log.info("sharp move %s %+.1f pts: %s", mv["ref"], 100 * mv["d"], what)
                 self.sim.tick()
                 if time.time() - last_settle > 600:

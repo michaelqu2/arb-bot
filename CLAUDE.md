@@ -6304,3 +6304,9 @@ Fanatics/Hard Rock) is still within 1.5 pts of Pinnacle's old price -> rest a YE
 if 3+ pts under Pinnacle's new price; one try per market; if Kalshi's ask is already that cheap it's logged as a take. Moves come
 from the book-move recorder (`live_rec.sharp_moves` reads data/move_lab.db read-only). Novig/ProphetX (the video's venues) are
 21+, so Kalshi only. 16 triggers in the 2 days of past moves (most big Pinnacle moves are >60 min before the start).
+Same day, "test everything" (Michael): `rest_paper.BOOK_STRATS` runs side by side - `fav` (90-98c, the main test), `fav_front`
+(1c above the best bid = front of the queue), `fav80` (80-89c), `coin` (40-60c), `dog` (15-35c); `SHARP_STRATS` - `sharp` (the
+video), `sharp_3h` (3 h window), `sharp_both` (unders too), `sharp_fair` (Pinnacle's new price - 3c, no slow book needed); takes
+logged as `<name>_take`. In-game orders carry ESPN's status text (`note`) so the report splits "during a break" vs "in play".
+Orders keyed (ticker, side, strategy). Combos (same day): history 3,655 settled / 1,009 games - buyers won 433 vs 487 expected
+(z -2.0): buyers overpay ~11%, sellers (market makers) profit; our paper quoting at multiplied leg prices still -1.3%; not pursued.
