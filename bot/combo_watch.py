@@ -28,6 +28,14 @@ Report (`python -m bot.combo_watch --report`):
     optimistic shortcut, since the real auction can't be seen.
 Kalshi's combo fee isn't known yet (not counted).
 
+Sharp prices (added 2026-12-02, Michael: "yes do add"): the tracker's screener saves, every scan,
+the sharp books' no-vig chance for every Kalshi market it has matched to a game
+(data/kalshi_leg_fair.json, bot/ev_screener.kalshi_leg_fairs). Each leg gets that chance when the
+file is under LEG_FAIR_MAX_AGE_S old; "sharp fair" = every leg's sharp chance multiplied (only
+when EVERY leg has one). The report then asks: when sharp fair is above the price that traded,
+do those combos win more often than the price said? Player props / leagues the screener doesn't
+match have no sharp price, so those combos get none.
+
     python -m bot.combo_watch            # run (kept up by tools/keep_ev_running.sh)
     python -m bot.combo_watch --report
 """
@@ -60,6 +68,22 @@ MAX_LEGS = 12
 FILL_WINDOW_S = 180
 SETTLE_EVERY_S = 600
 MARGINS = (1.00, 1.05, 1.10, 1.20, 1.30)
+LEG_FAIR_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "kalshi_leg_fair.json")
+LEG_FAIR_MAX_AGE_S = 600
+_leg_fair = {"mtime": 0.0, "legs": {}, "ts": 0.0}
+
+
+def leg_fairs() -> dict:
+    """{ticker: {"p_yes", "n_sharp", ...}} from the screener, or {} if missing / too old."""
+    try:
+        mt = os.path.getmtime(LEG_FAIR_FILE)
+        if mt != _leg_fair["mtime"]:
+            with open(LEG_FAIR_FILE) as f:
+                j = json.load(f)
+            _leg_fair.update(mtime=mt, legs=j.get("legs") or {}, ts=j.get("ts") or mt)
+    except (OSError, ValueError):
+        return {}
+    return _leg_fair["legs"] if time.time() - _leg_fair["ts"] < LEG_FAIR_MAX_AGE_S else {}
 
 S = requests.Session()
 
@@ -93,6 +117,11 @@ def conn():
         fill_checked INT DEFAULT 0, fill_price REAL, fill_count REAL, fill_ts REAL, fill_match TEXT,
         result TEXT, settled_ts REAL)""")
     c.execute("CREATE INDEX IF NOT EXISTS rfq_open ON rfq(fill_checked, result)")
+    cols = {r[1] for r in c.execute("PRAGMA table_info(rfq)")}
+    for col, typ in (("sharp_legs", "INT"), ("indep_sharp", "REAL"), ("sharp_min_books", "INT"),
+                     ("any_live", "INT")):
+        if col not in cols:
+            c.execute(f"ALTER TABLE rfq ADD COLUMN {col} {typ}")
     return c
 
 
@@ -145,13 +174,25 @@ def record(c, r) -> bool:
     if not legs:
         return False
     games = [game_of(lg["event"]) for lg in legs]
+    fairs = leg_fairs()
+    sharp = []
+    for lg in legs:
+        f = fairs.get(lg["ticker"])
+        if f:
+            lg["sharp_p_yes"], lg["sharp_n"], lg["sharp_live"] = f["p_yes"], f["n_sharp"], f.get("live")
+            sharp.append((f["p_yes"] if lg["side"] == "yes" else 1 - f["p_yes"], f["n_sharp"]))
+    whole = len(sharp) == len(legs)
     c.execute("""INSERT OR IGNORE INTO rfq (id, ts, ticker, collection, n_legs, legs, contracts,
-        target_cost, indep_mid, indep_bid, indep_ask, same_game, first_game)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        target_cost, indep_mid, indep_bid, indep_ask, same_game, first_game, sharp_legs, indep_sharp,
+        sharp_min_books, any_live)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
               (r["id"], parse_ts(r["created_ts"]), r["market_ticker"], r.get("mve_collection_ticker"),
                len(legs), json.dumps(legs), _num(r.get("contracts_fp")), _num(r.get("target_cost_dollars")),
                math.prod(leg_p(lg) for lg in legs), math.prod(leg_p(lg, "bid") for lg in legs),
-               math.prod(leg_p(lg, "ask") for lg in legs), int(len(set(games)) < len(games)), games[0]))
+               math.prod(leg_p(lg, "ask") for lg in legs), int(len(set(games)) < len(games)), games[0],
+               len(sharp), math.prod(p for p, _ in sharp) if whole else None,
+               min(n for _, n in sharp) if whole else None,
+               int(any(lg.get("sharp_live") for lg in legs)) if sharp else None))
     c.commit()
     return True
 
@@ -275,6 +316,19 @@ def report():
     for lo, hi in ((0, .95), (.95, 1.1), (1.1, 1.3), (1.3, 99)):
         _clustered([r for r in rows if lo <= r["fill_price"] / max(1e-9, r["indep_mid"]) < hi],
                    f"paid/indep {lo}-{hi}")
+    sh = [r for r in rows if r.get("indep_sharp")]
+    print(f"BUYER vs SHARP: {len(sh)} traded+settled combos with a sharp price on every leg "
+          f"(edge = sharp fair / price paid - 1)")
+    _clustered(sh, "all with sharp legs")
+    for lo, hi in ((-9, -0.05), (-0.05, 0.0), (0.0, 0.05), (0.05, 0.10), (0.10, 9)):
+        _clustered([r for r in sh if lo <= r["indep_sharp"] / max(1e-9, r["fill_price"]) - 1 < hi],
+                   f"edge {lo:+.0%} to {hi:+.0%}")
+    _clustered([r for r in sh if r["indep_sharp"] > r["fill_price"] and r["sharp_min_books"] >= 2],
+               "edge > 0, 2+ sharp books/leg")
+    _clustered([r for r in sh if r["indep_sharp"] > r["fill_price"] and not r["any_live"]],
+               "edge > 0, every game pre-game")
+    _clustered([r for r in sh if r["indep_sharp"] > r["fill_price"] and not r["same_game"]],
+               "edge > 0, legs different games")
     print("SELLER (paper): quote = independent fair x M; sale made when at/under the traded price")
     for m in MARGINS:
         sold = [r for r in rows if min(0.99, r["indep_mid"] * m) <= r["fill_price"]]

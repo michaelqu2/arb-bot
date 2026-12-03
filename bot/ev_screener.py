@@ -989,6 +989,55 @@ def fair_by_bet_key(events: list[dict], sharp_books=None) -> dict:
     return out
 
 
+KALSHI_LEG_FAIR_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "kalshi_leg_fair.json")
+
+
+def kalshi_leg_fairs(events: list[dict], quotes: list[dict], sharp_books=None) -> dict:
+    """{Kalshi ticker: {"p_yes", "n_sharp", "books", "event_id", "odd_id", "line", "live"}}: the
+    sharp books' no-vig chance (power method, same weights as everywhere) that each Kalshi market
+    matched to a game settles YES - at exactly that market's line. For bot/combo_watch.py, which
+    prices combo legs with it (2026-12-02). Pure."""
+    sharp_books = SHARP_BOOKS if sharp_books is None else sharp_books
+    by_ev = {e.get("eventID"): e for e in events}
+    same = lambda a, b: (a is None and b is None) or (a is not None and b is not None and abs(float(a) - float(b)) < 1e-6)  # noqa: E731
+    out = {}
+    for q in quotes:
+        tk = q.get("ref")
+        if q.get("venue") != "kalshi_bot" or not tk or tk in out or q.get("side") not in ("yes", "no"):
+            continue
+        ev = by_ev.get(q.get("event_id"))
+        odds = (ev or {}).get("odds") or {}
+        entry = odds.get(q.get("odd_id"))
+        opp = opposing_id(q["odd_id"], entry) if entry else None
+        if not opp or opp not in odds:
+            continue
+        bt = q["odd_id"].split("-")[-2] if q["odd_id"].count("-") >= 4 else ""
+        qa, qb = _quotes(entry, bt), _quotes(odds[opp], bt)
+        ps = {}
+        for b in sharp_books:
+            if b in qa and b in qb and same(qa[b][2], q.get("line")):
+                p = devig.power_two_way(1 / qa[b][1], 1 / qb[b][1])
+                if p is not None:
+                    ps[b] = p
+        if not ps:
+            continue
+        p = sum(v * SHARP_WEIGHTS.get(b, 1.0) for b, v in ps.items()) / sum(SHARP_WEIGHTS.get(b, 1.0) for b in ps)
+        st = ev.get("status") or {}
+        out[tk] = {"p_yes": p if q["side"] == "yes" else 1 - p, "n_sharp": len(ps), "books": sorted(ps),
+                   "event_id": q.get("event_id"), "odd_id": q["odd_id"], "line": q.get("line"),
+                   "live": bool(st.get("live") or st.get("started"))}
+    return out
+
+
+def save_kalshi_leg_fairs(events: list[dict], quotes: list[dict], now: float) -> int:
+    legs = kalshi_leg_fairs(events, quotes)
+    tmp = KALSHI_LEG_FAIR_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"ts": now, "legs": legs}, f)
+    os.replace(tmp, KALSHI_LEG_FAIR_FILE)
+    return len(legs)
+
+
 GAME_ENTITIES = ("home", "away", "all")
 
 
@@ -1363,6 +1412,12 @@ class Screener:
             exchange_depth.attach_arbs(out["arbs"], quotes, fee_of, now)
         except Exception:  # noqa: BLE001
             log.exception("exchange depth failed")
+            quotes = None
+        try:                                 # sharp fair for every matched Kalshi market (bot/combo_watch.py)
+            if quotes is not None:
+                save_kalshi_leg_fairs(all_events, quotes, now)
+        except Exception:  # noqa: BLE001
+            log.exception("kalshi leg fairs failed")
         _t.append(("depth", time.time()))
         try:
             fl = fair_lines(all_events, now=now)
