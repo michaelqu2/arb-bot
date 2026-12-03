@@ -1,0 +1,299 @@
+"""Kalshi combo requests, watched live - paper only, read-only (2026-12-02).
+
+Michael: "can i be seller" -> "watch it. i feel like then buyer is easier". No orders, no
+quotes, nothing sent to Kalshi but reads.
+
+What Kalshi shows (checked live 2026-12-02):
+  - GET /communications/rfqs: every combo request from every account (legs, size), ~15 a
+    second, NOT in time order. Sellers' quotes on them are hidden (403).
+  - GET /markets/trades?ticker=<combo>: the price a request actually traded at - i.e. the
+    winning seller's quote - and whether the buyer took it.
+  - GET /markets?tickers=a,b,..: each leg's current bid/ask (REST listing; in play it can lag
+    the live book by a few cents - pre-game it's fine).
+  - the combo market's result once every leg has settled.
+
+So for a sample of live requests (every POLL_S, up to PER_POLL new ones with <= MAX_LEGS legs)
+this records: the legs and their prices at the request, "independent fair" (legs' mids
+multiplied, each side taken into account), whether and at what price it traded within
+FILL_WINDOW_S, and the combo's result. Kalshi reuses one ticker for the same leg mix, so a
+trade is matched to the request first by exact contract count, else the first buyer trade in
+the window (`fill_match` says which).
+
+Report (`python -m bot.combo_watch --report`):
+  - buyer: wins the traded prices expected vs actual wins, luck counted per game (all a
+    game's combos ride on one result), by same-game / legs / price vs independent fair.
+  - seller (paper): had we quoted independent fair x M (M = 1.00 .. 1.30), we'd have made the
+    sale when our price was at or under the price that traded (buyers take the cheapest);
+    profit = our price - payout. Assumes our quote would have won at our own price - an
+    optimistic shortcut, since the real auction can't be seen.
+Kalshi's combo fee isn't known yet (not counted).
+
+    python -m bot.combo_watch            # run (kept up by tools/keep_ev_running.sh)
+    python -m bot.combo_watch --report
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import random
+import sqlite3
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime
+
+import requests
+
+from bot import config
+from bot.kalshi_auth import auth_headers
+
+log = logging.getLogger("combo_watch")
+HOST = config.KALSHI_API_BASE.rsplit("/trade-api", 1)[0]
+API = "/trade-api/v2"
+DB = os.path.join(os.path.dirname(__file__), "..", "data", "combo_watch.db")
+
+POLL_S = 3.0
+PER_POLL = 2
+MAX_LEGS = 12
+FILL_WINDOW_S = 180
+SETTLE_EVERY_S = 600
+MARGINS = (1.00, 1.05, 1.10, 1.20, 1.30)
+
+S = requests.Session()
+
+
+def get(path, auth=False, **params):
+    params = {k: v for k, v in params.items() if v is not None}
+    for attempt in range(4):
+        try:
+            h = auth_headers("GET", API + path) if auth else None
+            r = S.get(HOST + API + path, headers=h, params=params, timeout=20)
+        except requests.RequestException:
+            time.sleep(2 + 2 * attempt)
+            continue
+        if r.status_code == 429:
+            time.sleep(2 + 3 * attempt)
+            continue
+        if r.status_code >= 400:
+            log.warning("GET %s -> %s %s", path, r.status_code, r.text[:200])
+            return None
+        return r.json()
+    return None
+
+
+def conn():
+    os.makedirs(os.path.dirname(DB), exist_ok=True)
+    c = sqlite3.connect(DB, timeout=30)
+    c.execute("""CREATE TABLE IF NOT EXISTS rfq (
+        id TEXT PRIMARY KEY, ts REAL, ticker TEXT, collection TEXT, n_legs INT, legs TEXT,
+        contracts REAL, target_cost REAL, indep_mid REAL, indep_bid REAL, indep_ask REAL,
+        same_game INT, first_game TEXT,
+        fill_checked INT DEFAULT 0, fill_price REAL, fill_count REAL, fill_ts REAL, fill_match TEXT,
+        result TEXT, settled_ts REAL)""")
+    c.execute("CREATE INDEX IF NOT EXISTS rfq_open ON rfq(fill_checked, result)")
+    return c
+
+
+def game_of(event_ticker: str) -> str:
+    return event_ticker.split("-", 1)[1] if "-" in event_ticker else event_ticker
+
+
+def _num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def price_legs(legs):
+    """Each leg's yes bid/ask now; None if any leg has no two-sided price."""
+    tick = [lg["market_ticker"] for lg in legs]
+    j = get("/markets", tickers=",".join(tick))
+    by = {m["ticker"]: m for m in (j or {}).get("markets", [])}
+    out = []
+    for lg in legs:
+        m = by.get(lg["market_ticker"])
+        if not m:
+            return None
+        bid, ask = _num(m.get("yes_bid_dollars")), _num(m.get("yes_ask_dollars"))
+        if bid is None or ask is None or ask <= 0 or ask < bid or ask >= 1:
+            return None
+        out.append({"ticker": lg["market_ticker"], "event": lg["event_ticker"], "side": lg["side"],
+                    "yes_bid": bid, "yes_ask": ask, "status": m.get("status")})
+    return out
+
+
+def leg_p(lg, which="mid"):
+    """Chance of the leg as taken (its side), from the yes bid/ask."""
+    if which == "mid":
+        y = (lg["yes_bid"] + lg["yes_ask"]) / 2
+        return y if lg["side"] == "yes" else 1 - y
+    # 'bid' = what the legs could be sold for (low), 'ask' = bought for (high)
+    if lg["side"] == "yes":
+        return lg["yes_bid"] if which == "bid" else lg["yes_ask"]
+    return 1 - lg["yes_ask"] if which == "bid" else 1 - lg["yes_bid"]
+
+
+def parse_ts(s: str) -> float:
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def record(c, r) -> bool:
+    legs = price_legs(r["mve_selected_legs"])
+    if not legs:
+        return False
+    games = [game_of(lg["event"]) for lg in legs]
+    c.execute("""INSERT OR IGNORE INTO rfq (id, ts, ticker, collection, n_legs, legs, contracts,
+        target_cost, indep_mid, indep_bid, indep_ask, same_game, first_game)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              (r["id"], parse_ts(r["created_ts"]), r["market_ticker"], r.get("mve_collection_ticker"),
+               len(legs), json.dumps(legs), _num(r.get("contracts_fp")), _num(r.get("target_cost_dollars")),
+               math.prod(leg_p(lg) for lg in legs), math.prod(leg_p(lg, "bid") for lg in legs),
+               math.prod(leg_p(lg, "ask") for lg in legs), int(len(set(games)) < len(games)), games[0]))
+    c.commit()
+    return True
+
+
+def check_fills(c, now):
+    rows = c.execute("SELECT id, ts, ticker, contracts FROM rfq WHERE fill_checked=0 AND ts < ?",
+                     (now - FILL_WINDOW_S - 10,)).fetchall()
+    for rid, ts, ticker, contracts in rows:
+        j = get("/markets/trades", ticker=ticker, min_ts=int(ts) - 2, max_ts=int(ts) + FILL_WINDOW_S, limit=100)
+        if j is None:
+            continue
+        buys = sorted((t for t in j.get("trades", []) if t.get("taker_side") == "yes"
+                       and parse_ts(t["created_time"]) >= ts),   # earlier trades were someone else's
+                      key=lambda t: t["created_time"])
+        pick, how = None, None
+        if contracts:
+            exact = [t for t in buys if abs((_num(t.get("count_fp")) or 0) - contracts) < 0.01]
+            if exact:
+                pick, how = exact[0], "count"
+        if pick is None and buys:
+            pick, how = buys[0], "first"
+        if pick:
+            c.execute("UPDATE rfq SET fill_checked=1, fill_price=?, fill_count=?, fill_ts=?, fill_match=? WHERE id=?",
+                      (_num(pick["yes_price_dollars"]), _num(pick.get("count_fp")),
+                       parse_ts(pick["created_time"]), how, rid))
+        else:
+            c.execute("UPDATE rfq SET fill_checked=1 WHERE id=?", (rid,))
+    c.commit()
+    return len(rows)
+
+
+def settle(c, now):
+    rows = c.execute("""SELECT DISTINCT ticker FROM rfq WHERE fill_price IS NOT NULL AND result IS NULL
+                        AND ts < ?""", (now - 3 * 3600,)).fetchall()
+    tickers = [r[0] for r in rows]
+    done = 0
+    for i in range(0, len(tickers), 50):
+        j = get("/markets", tickers=",".join(tickers[i:i + 50]))
+        for m in (j or {}).get("markets", []):
+            res = m.get("result")
+            if res in ("yes", "no"):
+                c.execute("UPDATE rfq SET result=?, settled_ts=? WHERE ticker=? AND result IS NULL",
+                          (res, now, m["ticker"]))
+                done += 1
+            elif res:   # scalar / void: left out of every number
+                c.execute("UPDATE rfq SET result='void', settled_ts=? WHERE ticker=? AND result IS NULL",
+                          (now, m["ticker"]))
+    c.commit()
+    return done
+
+
+def run():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    c = conn()
+    seen: set = set(r[0] for r in c.execute("SELECT id FROM rfq"))
+    last_fill = last_settle = last_log = 0.0
+    n_new = 0
+    log.info("combo watch started (paper, read-only): %d requests on file", len(seen))
+    while True:
+        t0 = time.time()
+        j = get("/communications/rfqs", auth=True, limit=100, status="open")
+        fresh = [r for r in (j or {}).get("rfqs", []) if r["id"] not in seen
+                 and 0 < len(r.get("mve_selected_legs") or []) <= MAX_LEGS]
+        for r in (j or {}).get("rfqs", []):
+            seen.add(r["id"])
+        random.shuffle(fresh)
+        for r in fresh[:PER_POLL]:
+            try:
+                n_new += record(c, r)
+            except Exception as e:   # one odd request must not stop the watch
+                log.warning("record %s: %s", r.get("id"), e)
+        now = time.time()
+        if now - last_fill > 30:
+            check_fills(c, now)
+            last_fill = now
+        if now - last_settle > SETTLE_EVERY_S:
+            settle(c, now)
+            last_settle = now
+        if now - last_log > 600:
+            tot, filled, settled = c.execute("""SELECT COUNT(*), SUM(fill_price IS NOT NULL),
+                SUM(result IN ('yes','no')) FROM rfq""").fetchone()
+            log.info("recorded %d new; on file %d requests, %d traded, %d settled", n_new, tot, filled or 0,
+                     settled or 0)
+            n_new, last_log = 0, now
+        if len(seen) > 200000:
+            seen = set(r[0] for r in c.execute("SELECT id FROM rfq"))
+        time.sleep(max(0.2, POLL_S - (time.time() - t0)))
+
+
+# --- report ------------------------------------------------------------------------------
+
+def _clustered(rows, label):
+    if not rows:
+        print(f"  {label:<30} n=0")
+        return
+    by = defaultdict(float)
+    for r in rows:
+        by[r["first_game"]] += (1.0 if r["won"] else 0.0) - r["fill_price"]
+    exp = sum(r["fill_price"] for r in rows)
+    won = sum(r["won"] for r in rows)
+    se = math.sqrt(sum(v * v for v in by.values())) or 1e-9
+    ratio = sum(r["fill_price"] for r in rows) / max(1e-9, sum(r["indep_mid"] for r in rows))
+    print(f"  {label:<30} n={len(rows):>5} games={len(by):>4}  paid/indep {ratio:4.2f}  "
+          f"expected {exp:7.1f}  won {won:5d}  buyer {(won - exp) / max(1e-9, exp):+6.1%}  z {(won - exp) / se:+.2f}")
+
+
+def report():
+    c = conn()
+    c.row_factory = sqlite3.Row
+    tot, filled = c.execute("SELECT COUNT(*), SUM(fill_price IS NOT NULL) FROM rfq").fetchone()
+    rows = [dict(r) for r in c.execute("SELECT * FROM rfq WHERE fill_price IS NOT NULL AND result IN ('yes','no')")]
+    for r in rows:
+        r["won"] = r["result"] == "yes"
+    print(f"{tot} requests recorded, {filled or 0} traded, {len(rows)} traded and settled")
+    print("BUYER: wins the traded prices expected vs actual (luck counted per game)")
+    _clustered(rows, "all")
+    _clustered([r for r in rows if r["same_game"]], "some legs share a game")
+    _clustered([r for r in rows if not r["same_game"]], "all legs different games")
+    for lo, hi in ((2, 3), (4, 6), (7, 12)):
+        _clustered([r for r in rows if lo <= r["n_legs"] <= hi], f"{lo}-{hi} legs")
+    for lo, hi in ((0, .95), (.95, 1.1), (1.1, 1.3), (1.3, 99)):
+        _clustered([r for r in rows if lo <= r["fill_price"] / max(1e-9, r["indep_mid"]) < hi],
+                   f"paid/indep {lo}-{hi}")
+    print("SELLER (paper): quote = independent fair x M; sale made when at/under the traded price")
+    for m in MARGINS:
+        sold = [r for r in rows if min(0.99, r["indep_mid"] * m) <= r["fill_price"]]
+        if not sold:
+            print(f"  M {m:.2f}: no sales")
+            continue
+        q = [min(0.99, r["indep_mid"] * m) for r in sold]
+        pnl = sum(qi - (1.0 if r["won"] else 0.0) for qi, r in zip(q, sold))
+        risk = sum(1 - qi for qi in q)
+        by = defaultdict(float)
+        for qi, r in zip(q, sold):
+            by[r["first_game"]] += qi - (1.0 if r["won"] else 0.0)
+        se = math.sqrt(sum(v * v for v in by.values())) or 1e-9
+        print(f"  M {m:.2f}: sales {len(sold):>5} of {len(rows)}  profit per contract {pnl / len(sold):+.4f}  "
+              f"per $ held {pnl / max(1e-9, risk):+6.1%}  z {pnl / se:+.2f}")
+
+
+if __name__ == "__main__":
+    if "--report" in sys.argv:
+        report()
+    else:
+        run()

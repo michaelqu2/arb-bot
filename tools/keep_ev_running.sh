@@ -19,5 +19,6 @@ while true; do
   pgrep -f 'ython -m bot[.]ev_live( |$)' > /dev/null || start bot.ev_live
   pgrep -f 'ython -m bot[.]dashboard( |$)' > /dev/null || start bot.dashboard "--port 8765"
   pgrep -f 'ython -m bot[.]move_lab( |$)' > /dev/null || start bot.move_lab
+  pgrep -f 'ython -m bot[.]combo_watch( |$)' > /dev/null || start bot.combo_watch
   sleep 60
 done
