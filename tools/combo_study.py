@@ -184,6 +184,22 @@ def summarise(rows, label):
           f"won {won:6.3f}  buyer $-wtd {pnl / max(1e-9, stake):+6.1%}  per-$1 {mu:+6.1%} (±{1.96 * se:.1%})")
 
 
+def clustered(rows, label):
+    """Actual wins vs wins the prices expected, with the range taken over GAMES: every combo is
+    filed under its first leg's game, and the misses inside one game are summed before squaring,
+    so twenty combos riding on one result count as one piece of evidence, not twenty."""
+    if not rows:
+        return
+    by = defaultdict(float)
+    for r in rows:
+        by[game_of(r["legs"][0]["event"])] += (1.0 if r["won"] else 0.0) - r["price"]
+    exp = sum(r["price"] for r in rows)
+    won = sum(1 for r in rows if r["won"])
+    se = math.sqrt(sum(v * v for v in by.values())) or 1e-9
+    print(f"  {label:<32} n={len(rows):>5} games={len(by):>4}  expected {exp:7.1f}  won {won:5d}  "
+          f"z {(won - exp) / se:+.2f}")
+
+
 def report():
     rows = []
     for line in open(FILLS):
@@ -218,6 +234,10 @@ def report():
     print("by paid / independent fair")
     for lo, hi in ((0, .8), (.8, 1.0), (1.0, 1.2), (1.2, 1.5), (1.5, 99)):
         summarise([r for r in rows if lo <= r["price"] / max(1e-9, r["fair"]) < hi], f"ratio {lo}-{hi}")
+    print("wins vs price, luck counted per game (a game's combos move together)")
+    for lbl, sub in (("all", rows), ("some legs share a game", [r for r in rows if r["same_game"]]),
+                     ("all legs different games", [r for r in rows if not r["same_game"]])):
+        clustered(sub, lbl)
     print("by collection")
     for c in sorted({r["collection"] for r in rows}):
         summarise([r for r in rows if r["collection"] == c], c[:32])
