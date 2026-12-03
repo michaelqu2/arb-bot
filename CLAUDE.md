@@ -6288,3 +6288,12 @@ to a narrow normal curve (2.5 at 38% -> 1.5 at 83%; count model says 65%); added
 estimate (`line_shift.known_shape`). (2) `ev_screener.nearby_trust(jump, line)`: on 464 graded nearby-only props, jumps under 20
 pts were right, 20-35 pts ran high (said 73%, hit 66%), lines under 2 ran very high (said 74%, hit 61%) -> keep 88% / 80% / 60% of
 the move away from 50% (jump <10 / 10-20 / 20-35 pts), lines <2 at most 60% and bar 8%, lines 2-6 at most 75%, jumps 35+ unused.
+
+**Paper resting orders on Kalshi favourites — 2026-12-03** (Michael: "ok we can build the resting order"; why: every way of
+TAKING a Kalshi price lost, but buying at the bid came out +1.5-3% on 90-99c favourites in 114k past buys, `tools/fav_search.py`).
+`bot/rest_paper.py` (`RestSim`) runs inside `bot/live_rec.py` (same Kalshi book + trade stream; recorder window now 6 h before the
+start, REST_PAPER=0 turns the sim off). Paper bid of 10 contracts at the best bid when a side's ask is 90-98c and the gap 1-3c,
+pre-game (until 1 min before) or in-game (from 2 min in); back of the queue; fills only from real trades (queue ahead used first;
+level shrinking without trades = cancels assumed BEHIND us); cancels: under 85c, 2c+ behind the best bid for 60 s (re-joins),
+pre-game orders at the start. Marks +10/60/300 s and at the start (picked off?), Kalshi's result; maker fee 0 on props, 0.0175
+P(1-P) on game lines. Report: `python -m bot.rest_paper`. NOTHING is sent to Kalshi.

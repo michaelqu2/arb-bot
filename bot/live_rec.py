@@ -40,6 +40,7 @@ import requests
 
 from . import kalshi_map
 from .kalshi_ws import KalshiOrderBookStream
+from .rest_paper import RestSim, settle as rest_settle
 
 log = logging.getLogger("arb_bot.live_rec")
 B = "https://api.elections.kalshi.com/trade-api/v2"
@@ -55,7 +56,7 @@ ALIASES = {"NBA": {"UTAH": "UTA", "WSH": "WAS", "NO": "NOP", "NY": "NYK", "GS": 
            "NCAAB": {"TA&M": "TXAM", "UL": "ULL", "APSU": "PEAY"}}
 ROSTER_S = 180
 ESPN_POLL_S = 5
-PRE_S, POST_S = 600, 5 * 3600
+PRE_S, POST_S = 6 * 3600, 5 * 3600     # 6 h before the start since 2026-12-03 (bot/rest_paper.py rests pre-game too)
 MAX_TICKERS = 8000
 DEPTH_C = 3
 SIZE_ONLY_S = 5.0
@@ -119,6 +120,7 @@ class Recorder:
         self.stream: KalshiOrderBookStream | None = None
         self.stream_task = None
         self.tickers: set = set()
+        self.sim = RestSim() if os.getenv("REST_PAPER", "1") != "0" else None    # paper resting orders (no orders sent)
 
     # --- roster ---------------------------------------------------------------------------
     def series(self):
@@ -173,12 +175,19 @@ class Recorder:
                                               "strike": m.get("floor_strike"), "sub": m.get("yes_sub_title"),
                                               "rules": (m.get("rules_primary") or "")[:300]})
                 out.append(m["ticker"])
+                if self.sim:
+                    self.sim.set_meta(m["ticker"], g, self.start_of[g], lg, "prop" if kind == "prop" else kind.split(":")[0])
         return out[:MAX_TICKERS]
 
     # --- stream ---------------------------------------------------------------------------
     def on_change(self, book, event):
         if event == "trade":
             return
+        if self.sim:
+            try:
+                self.sim.on_book(book)
+            except Exception:  # noqa: BLE001 - the simulation must never stop the recording
+                log.exception("rest sim book")
         bid, ask = book.best_yes_bid_cents(), book.yes_ask_cents()
         bq = book.yes.get(bid) if bid is not None else None
         aq = book.no.get(100 - ask) if ask is not None else None
@@ -197,6 +206,11 @@ class Recorder:
                                   "bq": bq, "aq": aq, "bd": round(bd, 2), "ad": round(ad, 2)})
 
     def on_trade(self, raw):
+        if self.sim:
+            try:
+                self.sim.on_trade(raw)
+            except Exception:  # noqa: BLE001
+                log.exception("rest sim trade")
         self.files.write("trade", {"t": round(time.time(), 3), "k": raw.get("market_ticker"),
                                    "p": raw.get("yes_price_dollars"), "n": raw.get("count_fp") or raw.get("count"),
                                    "s": raw.get("taker_side"), "ts": raw.get("ts")})
@@ -230,6 +244,8 @@ class Recorder:
                              len({t.split('-')[1] for t in tickers if '-' in t}), len(new), len(gone))
                     if tickers:
                         await self.restart_stream(tickers)
+                    if self.sim:
+                        self.sim.drop_missing(set(tickers))
                     elif self.stream:
                         self.stream.stop()
                         self.stream, self.tickers = None, set()
@@ -275,8 +291,21 @@ class Recorder:
                 log.exception("espn poll failed")
             await asyncio.sleep(ESPN_POLL_S)
 
+    async def sim_loop(self):
+        last_settle = 0.0
+        while self.sim:
+            try:
+                self.sim.tick()
+                if time.time() - last_settle > 600:
+                    last_settle = time.time()
+                    await asyncio.to_thread(rest_settle)
+                    log.info("rest sim: %s", self.sim.status())
+            except Exception:  # noqa: BLE001
+                log.exception("rest sim tick")
+            await asyncio.sleep(2)
+
     async def run(self):
-        await asyncio.gather(self.roster_loop(), self.espn_loop())
+        await asyncio.gather(self.roster_loop(), self.espn_loop(), self.sim_loop())
 
 
 def main():
