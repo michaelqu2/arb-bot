@@ -165,6 +165,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_file("nav.js", "application/javascript")
         elif url.path == "/status":
             self._send_file("status.html", "text/html")
+        elif url.path == "/questions":
+            self._send_file("questions.html", "text/html")
+        elif url.path == "/api/questions":
+            try:
+                from . import open_questions
+                self._send_json(open_questions.api())
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/status":
             try:
                 from . import board_health
