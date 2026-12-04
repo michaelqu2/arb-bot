@@ -16,3 +16,15 @@ def test_status_needs_the_minimum_and_a_range_clear_of_zero():
     assert oq.status({"m": -.05, "lo": -.09, "hi": -.01}, 20, 10) == "failing"
     assert oq.status({"m": .01, "lo": -.03, "hi": .05}, 20, 10) == "unclear"
     assert oq.status({"m": .01, "lo": None, "hi": None}, 20, 10) == "early"
+
+
+def test_combo_incentive_eligibility_and_estimate():
+    from bot import combo_incentive as ci
+    assert ci.eligible("KXNBAPTS-26DEC04PHIATL-PHITMAXEY0-15") and ci.eligible("KXNBA1HSPREAD-26DEC03CLECHI-CHI11")
+    assert not ci.eligible("KXNBAGAME-26DEC04PHIATL-PHI") and not ci.eligible("KXNBASPREAD-26DEC04PHIATL-PHI5")
+    assert not ci.eligible("KXNBATOTAL-26DEC04PHIATL-220") and ci.eligible("KXNBATEAMTOTAL-26DEC04PHIATL-PHI110")
+    import json
+    legs = [{"ticker": "KXNBAPTS-X-A-15"}, {"ticker": "KXNBAGAME-X-A"}]
+    e = ci.estimate([{"legs": json.dumps(legs), "fill_price": .5, "fill_count": 100, "ts": 0}], {"KXNBAPTS-X-A-15": 50}, 2.0, 1)
+    pool = 100 * .07 * .25 * .25 * .5          # fee x CLIFF x half the legs eligible
+    assert abs(e["pool_sampled"] - pool) < 1e-9 and abs(e["top"][0]["per_contract"] - 2 * pool / 50) < 1e-9

@@ -265,6 +265,7 @@
   .fact .r { font: 12px var(--mono); color: var(--muted-2); }
   .counts { font-size: 12.5px; color: var(--muted-2); margin-bottom: 12px; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 18px 26px; margin-top: 14px; }
+  .panel.wide { grid-column: 1 / -1; }
   .panel { border-top: 1px solid var(--border); padding-top: 12px; min-width: 0; }
   .ph { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; margin-bottom: 6px; }
   .cl { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
@@ -273,6 +274,7 @@
   svg text { font: 10.5px var(--mono); fill: var(--muted-2); }
   .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 4px; }
   .legend i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .q td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 120px; }
   .q table { margin-top: 6px; } .q td, .q th { padding: 6px 9px; font-size: 12.5px; }
   .decide { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
   .decide b { color: var(--text); }
@@ -420,32 +422,34 @@ function markouts(m) {
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.label)}">${g}</svg>
     <div class="legend">${rows.map((r, j) => `<span><i style="background:${COL[j % COL.length]}"></i>${esc(r.name)}</span>`).join('')}</div></div>`;
 }
+const fv = v => !v ? '—' : v.usd != null ? '$' + Math.round(v.usd).toLocaleString() : v.cents ? (v.m == null ? '—' : (100 * v.m).toFixed(2) + 'c') : pc(v.m);
 const rngT = t => !t ? '—' : `<span class="${cls(t.m)}">${pc(t.m)}</span>${t.lo == null ? '' : ` <span class="dim">(${pc(t.lo, 0)} to ${pc(t.hi, 0)})</span>`}`;
 const rngA = t => !t ? '—' : `<span class="${cls(t[0])}">${pc(t[0])}</span>${t[1] == null ? '' : ` <span class="dim">(${pc(t[1], 0)} to ${pc(t[2], 0)})</span>`}`;
 function cell(v, f) {
   if (v && typeof v === 'object' && !Array.isArray(v) && 'm' in v) return rngT(v);
   if (Array.isArray(v)) return rngA(v);
   if (f === 'c') return v == null ? '—' : `<span class="${cls(v)}">${cents(v)}</span>`;
+  if (f === 'usd') return v == null ? '—' : '$' + (+v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
   if (typeof v === 'number' && !Number.isInteger(v)) return `<span class="${cls(v)}">${pc(v)}</span>`;
   return esc(typeof v === 'number' ? v.toLocaleString() : v ?? '—');
 }
 const table = (cols, rows, fmt) => `<div class="tbl"><table><thead><tr>${cols.map((c, j) => `<th class="nosort${j ? ' r' : ''}">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, j) => `<td class="${j ? 'r mono' : ''}">${cell(v, (fmt || [])[j])}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim">No data in this view.</td></tr>`}</tbody></table></div>`;
-const panel = (label, inner, note, extra = '') => `<div class="panel"><div class="ph"><span class="cl">${esc(label)}</span>${extra}</div>${inner}${note ? `<p class="pnote">${esc(note)}</p>` : ''}</div>`;
+const panel = (label, inner, note, extra = '', wide = false) => `<div class="panel${wide ? ' wide' : ''}"><div class="ph"><span class="cl">${esc(label)}</span>${extra}</div>${inner}${note ? `<p class="pnote">${esc(note)}</p>` : ''}</div>`;
 
 function card(q, i) {
   const p = q.progress, w = Math.min(100, 100 * p.have / p.need);
-  const facts = q.facts.map(([l, v]) => `<div class="fact"><div class="l">${esc(l)}</div><div class="v ${cls(v && v.m)}">${v ? pc(v.m) : '—'}</div><div class="r">${v && v.lo != null ? `range ${pc(v.lo)} to ${pc(v.hi)}` : 'range needs 8+ games'}</div></div>`).join('');
-  const main = O.view === 'day' && q.daily ? panel(q.daily.label, barChart(q.daily)) : panel(q.chart.label, lineChart(q.chart));
+  const facts = q.facts.map(([l, v]) => `<div class="fact"><div class="l">${esc(l)}</div><div class="v ${v && v.usd == null && !v.cents ? cls(v.m) : ''}">${fv(v)}</div><div class="r">${v && (v.usd != null || v.cents) ? 'estimate' : v && v.lo != null ? `range ${pc(v.lo)} to ${pc(v.hi)}` : 'range needs 8+ games'}</div></div>`).join('');
+  const main = O.view === 'day' && q.daily ? panel(q.daily.label, barChart(q.daily)) : q.chart.lines.length ? panel(q.chart.label, lineChart(q.chart)) : '';
   const ex = [];
   if (q.chart2 && O.view !== 'day') ex.push(panel(q.chart2.label, small(() => lineChart(q.chart2))));
   if (q.daily && O.view !== 'day') ex.push(panel(q.daily.label, small(() => barChart(q.daily))));
-  if (O.view === 'day') ex.push(panel(q.chart.label, small(() => lineChart(q.chart))));
+  if (O.view === 'day' && q.chart.lines.length) ex.push(panel(q.chart.label, small(() => lineChart(q.chart))));
   if (q.forest) ex.push(panel(q.forest.label, small(() => forest(q.forest, q.key)), q.forest.note,
     `<div class="seg sm fm"><button data-fm="clv" class="${O.fm === 'clv' ? 'on' : ''}">Price moved</button><button data-fm="res" class="${O.fm === 'res' ? 'on' : ''}">Result</button></div>`));
   if (q.calib) ex.push(panel(q.calib.label, small(() => calib(q.calib)), q.calib.note));
   if (q.markouts) ex.push(panel(q.markouts.label, small(() => markouts(q.markouts)), q.markouts.note));
-  if (q.table) ex.push(panel('Summary', table(q.table.cols, q.table.rows, q.table.fmt)));
-  for (const b of q.breakdowns || []) ex.push(panel(b.label, table([''].concat(b.cols), b.rows.map(r => r.map(v => v && typeof v === 'object' && 'm' in v ? v : v)))));
+  if (q.table) ex.push(panel('Summary', table(q.table.cols, q.table.rows, q.table.fmt), '', '', q.table.cols.length >= 6));
+  for (const b of q.breakdowns || []) ex.push(panel(b.label, table([''].concat(b.cols), b.rows, b.fmt)));
   const open = O.open[q.key] !== false;
   return `<details class="q" id="q-${q.key}" data-k="${q.key}"${open ? ' open' : ''}><summary><h2><span class="n">${String(i + 1).padStart(2, '0')} /</span>${esc(q.title)}</h2><span class="badge ${q.status}">${ST[q.status] || q.status}</span></summary>
     <div class="qb"><p class="qq">${esc(q.question)}</p>
@@ -458,7 +462,7 @@ function render() {
   const j = D;
   $('meta').textContent = `updated ${new Date(1000 * j.now).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}` + (j.errors.length ? ` · ${j.errors.length} card(s) failed: ${j.errors.join('; ')}` : '');
   $('sum').innerHTML = j.questions.map(q => { const f = q.facts[0][1], w = Math.min(100, 100 * q.progress.have / q.progress.need);
-    return `<a class="sc" href="#q-${q.key}"><div class="t">${esc(q.title)}</div><div class="row"><span class="v ${cls(f && f.m)}">${f ? pc(f.m) : '—'}</span><span class="badge ${q.status}">${ST[q.status]}</span></div><div class="mini"><i style="width:${w}%"></i></div><div class="dim" style="font-size:11.5px;margin-top:4px">${q.progress.have.toLocaleString()} of ${q.progress.need} ${esc(q.progress.unit)}</div></a>`; }).join('');
+    return `<a class="sc" href="#q-${q.key}"><div class="t">${esc(q.title)}</div><div class="row"><span class="v ${f && f.usd == null && !f.cents ? cls(f.m) : ''}">${fv(f)}</span><span class="badge ${q.status}">${ST[q.status]}</span></div><div class="mini"><i style="width:${w}%"></i></div><div class="dim" style="font-size:11.5px;margin-top:4px">${q.progress.have.toLocaleString()} of ${q.progress.need} ${esc(q.progress.unit)}</div></a>`; }).join('');
   const t = j.today || {};
   $('today').textContent = `Today so far: ${(t.picks ?? 0).toLocaleString()} new pick'em picks recorded · ${(t.graded_picks ?? 0).toLocaleString()} picks graded since yesterday · ${(t.fills ?? 0).toLocaleString()} resting-bid fills`;
   $('lgSeg').innerHTML = '<button data-v="">All</button>' + j.leagues.map(l => `<button data-v="${esc(l)}">${esc(l)}</button>`).join('');

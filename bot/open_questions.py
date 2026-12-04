@@ -318,13 +318,67 @@ def follow(_rows, view: dict) -> dict:
                       "came when FanDuel was wrong. This tests that with real queue position."}
 
 
+def combo_registered(_rows, view: dict) -> dict:
+    """The registered combo pattern (bot/combo_watch.registered), judged only on combos from REG_TS on."""
+    from . import combo_watch as cw
+    c = sqlite3.connect(f"file:{cw.DB}?mode=ro", uri=True, timeout=30)
+    c.row_factory = sqlite3.Row
+    rows = [dict(r) for r in c.execute("SELECT * FROM rfq WHERE fill_price IS NOT NULL AND ts >= ?", (cw.REG_TS,))]
+    c.close()
+    reg = [r for r in rows if cw.registered(r)]
+    done = [r for r in reg if r["result"] in ("yes", "no")]
+    items = [((r["settled_ts"] or r["ts"]), r["first_game"], (1.0 if r["result"] == "yes" else 0.0) - r["fill_price"], r["fill_price"]) for r in done]
+    allc = [r for r in rows if r["result"] in ("yes", "no")]
+    base = [((r["settled_ts"] or r["ts"]), r["first_game"], (1.0 if r["result"] == "yes" else 0.0) - r["fill_price"], r["fill_price"]) for r in allc]
+    games = len({r["first_game"] for r in done})
+    pts = running(items)
+    return {"key": "combo_reg", "title": "Combos: legs from different games, fairly priced (registered test)",
+            "question": "Registered Dec 4 before any of its data: buying combos whose legs are all from different games, priced within 0.95-1.10x the legs' "
+                        "prices multiplied, every leg's own gap 4c or less. Does the buyer come out ahead?",
+            "status": status(pts[-1] if pts else None, games, 50), "progress": {"have": games, "need": cw.REG_GAMES, "unit": "games"},
+            "facts": [("Buyer's return per $1", pts[-1] if pts else None)],
+            "counts": f"{len(reg)} matching combos traded since registration, {len(done)} settled",
+            "chart": {"label": "Buyer's return per $1 (running)", "lines": [
+                {"name": "Registered pattern", "pts": pts, "band": True, "main": True},
+                {"name": "Every combo since registration", "pts": running(base)}]},
+            "daily": {"label": "Day by day: buyer's return", "series": [{"name": "Registered pattern", "pts": daily(items)}]},
+            "decide": f"At {cw.REG_GAMES} games: a range clear of 0 means the pattern is real. Anything else, combos are dropped as a buying strategy. "
+                      "Judged on new combos only, so it can't be fished out of old data."}
+
+
+def combo_incentive_card(_rows, view: dict) -> dict:
+    from . import combo_incentive as ci
+    e = ci.load()
+    if not e:
+        return {"key": "combo_inc", "title": "Combo-leg maker reward (Kalshi program)", "question": "Estimate not made yet - the combo recorder makes it hourly.",
+                "status": "early", "progress": {"have": 0, "need": 1, "unit": "estimates"}, "facts": [], "counts": "", "chart": {"label": "", "lines": []},
+                "decide": ""}
+    top = e.get("top") or []
+    return {"key": "combo_inc", "title": "Combo-leg maker reward (Kalshi program, ends Jan 1)",
+            "question": "Kalshi pays 25% of combo fees to makers whose resting orders fill on the prop legs those combos use. How big is the pool, and how much "
+                        "per filled contract would a maker earn on top of the normal maker result?",
+            "status": "early", "progress": {"have": round(e["days"]), "need": 7, "unit": "days of combos sampled"},
+            "facts": [("Est. pool, everyone, per month", {"m": None, "lo": None, "hi": None, "usd": e["pool_month"]}),
+                      ("Reward per maker contract, overall", {"m": e["per_contract_weighted"], "lo": None, "hi": None, "cents": True})],
+            "counts": (f"{e['combos_traded_sampled']:,} traded combos in the sample · {e['legs']:,} eligible legs · {e['quiet_legs']:,} with no trades at all "
+                       f"· sample {'scaled x' + format(e['scale'], '.1f') if e['scale'] else 'NOT yet scaled (measuring how much of the stream is sampled)'} "
+                       f"· combo fee ASSUMED 0.07 x P x (1-P)"),
+            "chart": {"label": "", "lines": []},
+            "table": {"cols": ["Leg", "Type", "Combos", "Leg volume", "Pool share", "Per maker contract"],
+                      "rows": [[x["ticker"], x["kind"], x["combos"], x["volume"], x["pool"], x["per_contract"]] for x in top[:12]],
+                      "fmt": ["", "", "", "", "usd", "c"]},
+            "breakdowns": [{"label": "Pool by leg type, per day", "cols": ["$ per day"], "rows": [[k["kind"], k["pool_per_day"]] for k in e["by_kind"]], "fmt": ["", "usd"]}],
+            "decide": "Read-only estimate. Worth acting on only if the reward per filled contract is large on legs a maker could actually trade, and the program "
+                      "is renewed past Jan 1. Big numbers on legs with 1-2 contracts of volume are noise."}
+
+
 def api(days: float | None = None, league: str | None = None, ud: str | None = None) -> dict:
     view = {"days": days, "league": league or None, "ud": ud if ud in ("underdog", "underdog_std") else "underdog_std", "now": time.time()}
     out, errs = [], []
     rows = _picks()
     rest = _rest_rows()
     leagues = sorted({r["league"] for r in rows if r["league"]} | {r["lg"] for r in rest if r["lg"]})
-    for fn, arg in ((underdog_exchange, rows), (nearby_estimates, rows), (resting, rest), (follow, None)):
+    for fn, arg in ((underdog_exchange, rows), (nearby_estimates, rows), (resting, rest), (follow, None), (combo_registered, None), (combo_incentive_card, None)):
         try:
             out.append(fn(arg, view))
         except Exception as e:  # noqa: BLE001 - one broken card shouldn't hide the others

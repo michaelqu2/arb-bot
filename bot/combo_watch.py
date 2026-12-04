@@ -68,6 +68,18 @@ MAX_LEGS = 12
 FILL_WINDOW_S = 180
 SETTLE_EVERY_S = 600
 MARGINS = (1.00, 1.05, 1.10, 1.20, 1.30)
+# Registered test (2026-12-04, Michael: "yes register that pattern"), fixed BEFORE any of its data: combos with every
+# leg from a different game AND fairly priced - the price paid within 0.95-1.10x the legs' mids multiplied, and every
+# leg's own gap 4c or less (so its mid means something). Judged ONLY on combos requested from REG_TS on, by the buyer's
+# return with luck counted per game. Decision at REG_GAMES games: range clear of 0 = real; otherwise no.
+REG_TS = 1796375000.0        # 2026-12-04 01:03 PT
+REG_GAMES = 100
+
+
+def registered(r: dict) -> bool:
+    legs = json.loads(r["legs"])
+    return (r["ts"] >= REG_TS and not r["same_game"] and r["indep_mid"] and .95 <= r["fill_price"] / r["indep_mid"] <= 1.10
+            and all(lg["yes_ask"] - lg["yes_bid"] <= .04 + 1e-9 for lg in legs))
 LEG_FAIR_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "kalshi_leg_fair.json")
 LEG_FAIR_MAX_AGE_S = 600
 _leg_fair = {"mtime": 0.0, "legs": {}, "ts": 0.0}
@@ -117,6 +129,8 @@ def conn():
         fill_checked INT DEFAULT 0, fill_price REAL, fill_count REAL, fill_ts REAL, fill_match TEXT,
         result TEXT, settled_ts REAL)""")
     c.execute("CREATE INDEX IF NOT EXISTS rfq_open ON rfq(fill_checked, result)")
+    # how much of the request stream is recorded (bot/combo_incentive.py scales its sample by seen / recorded)
+    c.execute("CREATE TABLE IF NOT EXISTS seen_rate (ts REAL, seen INT, recorded INT)")
     cols = {r[1] for r in c.execute("PRAGMA table_info(rfq)")}
     for col, typ in (("sharp_legs", "INT"), ("indep_sharp", "REAL"), ("sharp_min_books", "INT"),
                      ("any_live", "INT")):
@@ -250,6 +264,8 @@ def run():
     seen: set = set(r[0] for r in c.execute("SELECT id FROM rfq"))
     last_fill = last_settle = last_log = 0.0
     n_new = 0
+    seen_n = rec_n = 0
+    last_rate = last_inc = time.time()
     log.info("combo watch started (paper, read-only): %d requests on file", len(seen))
     while True:
         t0 = time.time()
@@ -259,9 +275,12 @@ def run():
         for r in (j or {}).get("rfqs", []):
             seen.add(r["id"])
         random.shuffle(fresh)
+        seen_n += len(fresh)
         for r in fresh[:PER_POLL]:
             try:
-                n_new += record(c, r)
+                ok = record(c, r)
+                n_new += ok
+                rec_n += ok
             except Exception as e:   # one odd request must not stop the watch
                 log.warning("record %s: %s", r.get("id"), e)
         now = time.time()
@@ -277,6 +296,18 @@ def run():
             log.info("recorded %d new; on file %d requests, %d traded, %d settled", n_new, tot, filled or 0,
                      settled or 0)
             n_new, last_log = 0, now
+        if now - last_rate > 600:
+            c.execute("INSERT INTO seen_rate VALUES (?,?,?)", (now, seen_n, rec_n))
+            c.commit()
+            seen_n = rec_n = 0
+            last_rate = now
+        if now - last_inc > 3600:              # combo-leg incentive estimate, hourly (bot/combo_incentive.py)
+            last_inc = now
+            try:
+                from bot import combo_incentive
+                combo_incentive.refresh()
+            except Exception as e:   # noqa: BLE001 - an estimate failing must not stop the watch
+                log.warning("combo incentive estimate: %s", e)
         if len(seen) > 200000:
             seen = set(r[0] for r in c.execute("SELECT id FROM rfq"))
         time.sleep(max(0.2, POLL_S - (time.time() - t0)))
@@ -324,6 +355,10 @@ def report():
     for r in rows:
         r["won"] = r["result"] == "yes"
     print(f"{tot} requests recorded, {filled or 0} traded, {len(rows)} traded and settled")
+    reg = [r for r in rows if registered(r)]
+    print(f"REGISTERED TEST (from {datetime.fromtimestamp(REG_TS):%b %d %H:%M}): different games, fairly priced legs - "
+          f"{len({r['first_game'] for r in reg})} of {REG_GAMES} games")
+    _clustered(reg, "registered pattern")
     print("BUYER: wins the traded prices expected vs actual (luck counted per game)")
     _clustered(rows, "all")
     _clustered([r for r in rows if r["same_game"]], "some legs share a game")

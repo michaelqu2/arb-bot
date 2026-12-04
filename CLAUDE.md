@@ -6334,3 +6334,13 @@ hours, not seconds); best groups: 8+ pt moves +1.7c, Caesars +1.1c, book already
 half: none positive. Owls' FanDuel history is NOT 5-min sampled - FanDuel prop prices only change every ~5 min
 (live feed read every 5-7 s shows the same). Kalshi props are well calibrated (NBA 1 h before: said 48.4%, happened
 48.4%, 294 games); only a resting order (half the gap back, no prop fee) can win, if fills aren't adverse.
+
+**Combo registered test + combo-leg incentive watcher — 2026-12-04** (Michael: "register that pattern and keep recording. also build
+the combo incentive program watcher"). `combo_watch.registered()` (REG_TS 2026-12-04 01:03 PT, fixed before any data): every leg
+from a different game, paid 0.95-1.10x the legs' mids multiplied, each leg's gap <= 4c; judged only on later combos, buyer return per
+game, decision at 100 games. `bot/combo_incentive.py`: Kalshi's Sports Prop Combo Component Legs Liquidity Incentive (CFTC filing
+2026-09-02, ends 2027-01-01): 25% of each combo's fees x share of eligible (prop / part-of-game) legs, shared by MAKER VOLUME on
+those legs, score prod(1+F)-1, monthly bonus credit. Estimate from combo_watch's sample, scaled by its new `seen_rate` table
+(requests seen vs recorded), combo fee ASSUMED 0.07xPx(1-P). First read (sample only, unscaled): ~$250/day pool; reward per maker
+contract ~0 overall (leg volume dwarfs the pool); 325 eligible legs had no trades at all. Refreshed hourly by combo_watch; both
+are cards 05/06 on /questions.
