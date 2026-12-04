@@ -250,7 +250,9 @@ def settle(now: float | None = None, fetch=None) -> int:
 
 # --- ready to place ----------------------------------------------------------------
 
-READY = {"edge": 0.02, "books": 3, "fresh": 2, "spread": 0.05, "seen": 45, "lead": 600}
+# exch: a betting exchange at the app's number must also say this much (2026-12-03: the one pick-test filter whose
+# picks kept their value to kickoff - Underdog entries +1.4%, range +0.3..+2.5, 95 graded / 53 games)
+READY = {"edge": 0.02, "books": 3, "fresh": 2, "spread": 0.05, "seen": 45, "lead": 600, "exch": 0.02}
 
 
 def check(p: dict, now: float) -> list[str]:
@@ -274,6 +276,11 @@ def check(p: dict, now: float) -> list[str]:
         why.append("starts in under 10 minutes")
     if p["flags"]:
         why.append("sharp books disagree")
+    ex = None if p.get("p_exch") is None else p["p_exch"] * p["mult"] / p["be"] - 1
+    if ex is None:
+        why.append("no betting exchange at this number")
+    elif ex < READY["exch"]:
+        why.append(f"betting exchanges say {100 * ex:+.1f}%, needs {100 * READY['exch']:.0f}%")
     return why
 
 

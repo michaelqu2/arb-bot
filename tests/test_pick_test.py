@@ -44,6 +44,8 @@ def test_ready_checks_say_why():
     assert pt.check(p, NOW) == []
     for k, v in (("edge", .01), ("n_best", 2), ("n_fresh", 0), ("spread", .09), ("n_agree", 1), ("seen_s", 5), ("flags", 1), ("start", NOW + 60), ("app", "prizepicks")):
         assert pt.check({**p, k: v}, NOW), k
+    assert pt.check({**p, "p_exch": None}, NOW) == ["no betting exchange at this number"]
+    assert "betting exchanges say" in pt.check({**p, "p_exch": p["be"] / p["mult"]}, NOW)[0]       # exchange says break-even, not 2%+
 
 
 def test_step_follow_close_and_settle(monkeypatch):

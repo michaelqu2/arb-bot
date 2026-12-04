@@ -530,6 +530,8 @@
         <div class="help"><b>Any</b> includes picks priced from a nearby number (no book at the app's number).</div></div>
       <label class="chk"><input type="checkbox" id="fPkBar"> Safety bar: each pick must clear the edge its price deserves</label>
       <div class="help">3+ books at the number: 2%+ · 1-2 books: 4%+ · nearby number only: 5%+ (8%+ for lines under 2 or big jumps). Covers the measured error of each kind of price.</div>
+      <label class="chk"><input type="checkbox" id="fPkExch"> A betting exchange agrees: its own price at the app's number says 2%+</label>
+      <div class="help">The one filter that held up (pick test, Dec 3): on Underdog entries, picks where Novig / ProphetX / Kalshi / Polymarket / Crypto.com at the same number also said 2%+ kept their value to kickoff (+1.4%, range +0.3 to +2.5, 95 graded, 53 games). Every other +EV pick lost value by kickoff (-0.9%): small edges from a split set of books mostly disappear. Untick to see everything; every pick is still recorded either way.</div>
       <label class="chk"><input type="checkbox" id="fPkEst"> Also use sharp books at a nearby line (estimated)</label>
       <div class="help">Not recommended: in the same test, a price moved from another number was worse than a coin flip. Marked "est.".</div>
       <div id="sharpBoxPk" style="margin-top:8px"></div>
@@ -678,12 +680,12 @@ const DEF = {bank: 1000, kelly: 0.25, max: 100, round: 1, alert: 3, alertArb: 1,
              leagues: [], market: '', minOdds: '', maxOdds: '', hideStale: false, hideLive: true, best: false, hideCheck: true, pkTab: 'picks', pkGroup: true,
              sort: 'ev', dir: -1, demo: true, v: 2, minArb: 0.5, maxArb: 10, arbStake: 100, arbMode: 'total', asort: 'profit', adir: -1,
              window: 0, region: 'ca', noEx: false, diffBook: true, sharpOff: [], copy: true, both: true, density: 'comfortable', limit: 150,
-             pkEdge: 1, pkMaxEdge: 25, pkFair: 'best', pkMin: 0, pkBar: true, pkOne: true, pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
+             pkEdge: 1, pkMaxEdge: 25, pkFair: 'best', pkMin: 0, pkBar: true, pkExch: true, pkOne: true, pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
              psort: 'edge', pdir: -1, slip: [], slipM: 3.5, bApp: 'underdog_std', bN: 2, slipAuto: true};
 const KEEP = ['region', 'bank', 'kelly', 'max', 'round', 'alert', 'alertArb', 'arbStake', 'arbMode', 'books', 'copy', 'both', 'density', 'limit', 'demo',
               'udN', 'udM', 'ppBe', 'slBe', 'otBe', 'pkApps', 'slip', 'slipM', 'bApp', 'bN', 'slipAuto'];
 let S = {...DEF};
-try { S = {...S, ...JSON.parse(localStorage.getItem('evScreener') || '{}')}; if (!S.pkV2) { S.pkV2 = 1; S.pkFair = 'best'; S.pkEst = false; } if (!S.pkV3) { S.pkV3 = 1; S.pkMin = 0; S.pkBar = true; } } catch (e) { /* defaults */ }
+try { S = {...S, ...JSON.parse(localStorage.getItem('evScreener') || '{}')}; if (!S.pkV2) { S.pkV2 = 1; S.pkFair = 'best'; S.pkEst = false; } if (!S.pkV3) { S.pkV3 = 1; S.pkMin = 0; S.pkBar = true; } if (!S.pkV4) { S.pkV4 = 1; S.pkExch = true; } } catch (e) { /* defaults */ }
 if (typeof S.demo !== 'boolean') S.demo = true;
 // v2 (first live data, 2026-11-26): default ceilings, since the very top of
 // both boards was always a wrong or stale price (e.g. +3995 on a 2nd-half line).
@@ -891,6 +893,8 @@ const REAL_PAY = new Set(['underdog_board', 'underdog_std_board', 'sleeper_board
 const PK_BE = () => ({underdog: 1, underdog_std: 1,      // Underdog: each pick pays its own price (x1.90), the entry multiplies them
                        prizepicks: S.ppBe / 100, sleeper: S.slBe / 100, pick6: 1 / Math.sqrt(3)});
 const beOf = app => PK_BE()[app] ?? S.otBe / 100;
+// Betting exchanges, same list as bot/pick_test.EXCH
+const PK_EXCH = new Set(['novig', 'prophetexchange', 'kalshi_bot', 'polymarket_bot', 'cdna', 'matchbook', 'sporttrade']);
 const appOk = app => !S.pkApps || S.pkApps.includes(app);
 function pkFairOf(r) {
   if (S.pkFair === 'best') return r.p_over_best == null || r.n_best < +S.pkMin ? null : {p: r.p_over_best, n: r.n_sharp && !r.estimated ? r.n_sharp : 0, nm: r.n_best, src: 'best', books: r.best_books || {},
@@ -920,7 +924,9 @@ function pkAll() {
     for (const side of ['over', 'under']) {
       if (!r['has_' + side]) continue;
       const p = side === 'over' ? f.p : 1 - f.p, mult = r['mult_' + side] ?? 1, be = r.source === 'sleeper_board' ? SL_BE : beOf(r.book);
-      const x = {...r, side, p, mult, be, need: be / mult, edge: p * mult / be - 1, fsrc: f.src, fn: f.n, fnm: f.nm, fbooks: f.books, bar: f.bar, basis: f.basis,
+      const ex = Object.entries(r.best_books || {}).filter(([k]) => PK_EXCH.has(k)).map(([, v]) => side === 'over' ? v : 1 - v);
+      const pex = ex.length ? ex.reduce((a, v) => a + v, 0) / ex.length : null;
+      const x = {...r, side, p, mult, be, need: be / mult, edge: p * mult / be - 1, pex, exEdge: pex == null ? null : pex * mult / be - 1, fsrc: f.src, fn: f.n, fnm: f.nm, fbooks: f.books, bar: f.bar, basis: f.basis,
                  pkey: r.key + '|' + side, warn: !REAL_PAY.has(r.source) && p > 0.55}  // Underdog's real board: at 55%+ fair, ~2/3 of picks pay reduced (×0.82 at 60%);
       x.selection = pkSel(x);
       out.push(x);
@@ -935,6 +941,7 @@ function pkPasses(x) {
   if (!appOk(x.book)) return false;
   if (x.fsrc !== 'mkt' && x.fsrc !== 'best' && x.fn < (S.sharp || 1)) return false;
   if (S.pkWarn && x.warn) return false;
+  if (S.pkExch && !(x.exEdge != null && x.exEdge >= 0.02)) return false;   // 2026-12-03: the one filter that held its value to kickoff
   if (S.pkPart === 'game' && x.period) return false;
   if (S.pkPart === 'part' && !x.period) return false;
   if (!common(x)) return false;
@@ -991,13 +998,14 @@ function renderPickem() {
     const src = x.basis === 'nearby' ? '<span class="tag warn" title="No book at this number: books at a nearby number, moved here and pulled toward 50%">nearby est.</span>'
       : x.basis === '1-2' && x.fnm === 1 ? '<span class="tag" title="Only one book at this number">1 book</span>'
       : x.fsrc === 'best' && x.spread_best > 0.05 ? '<span class="tag">books split</span>' : x.fsrc === 'est' ? '<span class="tag">est.</span>' : x.fsrc === 'mkt' ? '<span class="tag">books</span>' : '';
+    const exTag = x.exEdge == null ? '' : x.exEdge >= 0.02 ? `<span class="tag" title="A betting exchange's own price at this number says ${sgn(x.exEdge)}%">exchange ✓ ${sgn(x.exEdge)}%</span>` : `<span class="tag warn" title="The betting exchanges at this number say ${sgn(x.exEdge)}%">exchange ${sgn(x.exEdge)}%</span>`;
     const evt = S.pkGroup ? '' : `<div class="sub">${esc(x.event)} · ${startText(x.start_ts, x.live)}</div>`;
     return `<tr class="bet ${open ? 'open' : ''}" data-key="${esc(x.pkey)}">
       <td class="c-ev"><span class="evp ${x.edge >= 0.05 ? 'hi' : ''}" style="${x.edge < 0 ? 'background:transparent;color:var(--muted)' : ''}">${sgn(x.edge)}%</span>${x.bar != null ? `<div class="sub" title="Edge this kind of price should clear">bar ${Math.round(100 * x.bar)}%${x.edge >= x.bar ? ' ✓' : ''}</div>` : ''}</td>
       <td class="c-bet"><div class="sel">${esc(x.player)} <span class="pkside ${x.side === 'over' ? 'o' : 'u'}">${x.side === 'over' ? '▲ Over' : '▼ Under'} ${x.line}</span></div><div class="sub">${esc(x.stat)}${x.period ? ' · ' + esc(x.period) : ''}${x.warn ? '<span class="tag warn">check payout</span>' : ''}</div>${(x.alts || []).length ? `<div class="sub" title="Same player, stat and side on other apps - all based on the same fair price, so treat them as ONE pick">also: ${x.alts.sort((a, b) => b.edge - a.edge).map(a => `${esc(a.book_name)} ${a.line} ${sgn(a.edge)}%`).join(' · ')}</div>` : ''}${evt}</td>
       <td class="c-book"><div class="book">${logo(x.book, x.book_name)}<div><div style="font-size:13px;font-weight:600">${esc(x.book_name)}</div><div class="sub">${mult}</div></div></div></td>
       <td class="r"><div class="mono pkodds">${am(toAm(x.need))}</div><div class="sub">needs ${pct(x.need)}</div></td>
-      <td class="c-fair r"><div class="mono pkodds pos">${am(toAm(x.p))}${src}</div><div class="sub">${pct(x.p)} real</div></td>
+      <td class="c-fair r"><div class="mono pkodds pos">${am(toAm(x.p))}${src}${exTag}</div><div class="sub">${pct(x.p)} real</div></td>
       <td class="pklines">${pkLines(x)}</td>
       <td class="c-age r"><span class="mono">${ago(x.first_seen_ts)}</span>${stale ? `<div class="sub">line set ${ago(x.updated_ts)} ago</div>` : ''}</td>
       <td class="c-act"><span class="acts">${betBtn(x, 'Open')}<button class="btn sm ${Entry.has(Entry.rowLeg(x)) ? 'on' : ''}" data-slip="${esc(x.pkey)}">${Entry.has(Entry.rowLeg(x)) ? '✓ Added' : '+ Add'}</button><span class="caret">›</span></span></td></tr>` + (open ? pkDetail(x) : '');
@@ -1551,7 +1559,7 @@ const SEGS = {sPkFair: 'pkFair', sPkMin: 'pkMin', sRegion: 'region', fWindow: 'w
 const NUMS = [['fMinEv', 'minEv', 0], ['fMaxEv', 'maxEv', ''], ['fMinArb', 'minArb', 0], ['fMaxArb', 'maxArb', ''], ['fMinOdds', 'minOdds', ''],
               ['fMaxOdds', 'maxOdds', ''], ['sBank', 'bank', 0], ['sMax', 'max', 0], ['sArb', 'arbStake', 0], ['sAlert', 'alert', 0], ['sAlertArb', 'alertArb', 0],
               ['fPkEdge', 'pkEdge', ''], ['fPkMaxEdge', 'pkMaxEdge', ''], ['sUdN', 'udN', 2], ['sUdM', 'udM', 3.5], ['sPpBe', 'ppBe', 54.2], ['sSlBe', 'slBe', 54.2], ['sOtBe', 'otBe', 54.2]];
-const FLAGS = {fCheck: 'hideCheck', fPkGroup: 'pkGroup', fPkEst: 'pkEst', fPkBar: 'pkBar', fPkOne: 'pkOne', fPkWarn: 'pkWarn', fStale: 'hideStale', fLive: 'hideLive', fBest: 'best', fNoEx: 'noEx', fSameBook: 'diffBook', sCopy: 'copy', sBoth: 'both', sDemo: 'demo'};
+const FLAGS = {fCheck: 'hideCheck', fPkGroup: 'pkGroup', fPkEst: 'pkEst', fPkBar: 'pkBar', fPkExch: 'pkExch', fPkOne: 'pkOne', fPkWarn: 'pkWarn', fStale: 'hideStale', fLive: 'hideLive', fBest: 'best', fNoEx: 'noEx', fSameBook: 'diffBook', sCopy: 'copy', sBoth: 'both', sDemo: 'demo'};
 function syncSide() {
   for (const [id, key] of Object.entries(SEGS))
     for (const b of $(id).children) b.classList.toggle('on', String(b.dataset.v) === String(S[key]));
@@ -1696,7 +1704,7 @@ async function loadReady() {
   const P = x => (100 * x).toFixed(1) + '%', sg = x => (x >= 0 ? '+' : '') + P(x), when = t => new Date(1000 * t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
   const pick = p => `<li><b>${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)}</b> <span class="dim">${esc(p.game)}, ${when(p.start)}${Math.abs(p.mult - 1) > .004 ? `, pays x${p.mult.toFixed(2)}` : ''}</span><div class="dim">Needs ${P(p.be / p.mult)}, books say ${P(p.p)} (${p.n_agree} of ${p.n_best} agree, ${p.n_fresh} fresh), edge ${sg(p.edge)}</div></li>`;
   const c = j.checks;
-  $('rdy').innerHTML = `<h3>Ready to place</h3><p class="dim">${100 * c.edge}%+ edge, ${c.books}+ books at the app's exact number, ${c.fresh}+ of them updated in the last 5 minutes, books within ${100 * c.spread} points of each other, most agreeing, and still there on a second look. Paper-tested on the <a href="/sim">Simulation</a> page, under Pick'em. Check the line and payout in the app before you place it.</p>`
+  $('rdy').innerHTML = `<h3>Ready to place</h3><p class="dim">${100 * c.edge}%+ edge, ${c.books}+ books at the app's exact number, ${c.fresh}+ of them updated in the last 5 minutes, books within ${100 * c.spread} points of each other, most agreeing, a betting exchange at the same number also saying ${100 * c.exch}%+, and still there on a second look. Paper-tested on the <a href="/sim">Simulation</a> page, under Pick'em. Check the line and payout in the app before you place it.</p>`
     + (j.entries.length ? j.entries.map((e, i) => `<div class="rent"><div><button class="btn sm primary" data-e="use" data-i="${i}">Use this</button> <b>${esc(e.app_name)}, ${e.picks.length} picks</b> <span class="rev">${sg(e.ev)}</span> <span class="dim">pays ${e.payout.toFixed(2)}x, hits ${P(e.chance)} of the time</span></div><ul>${e.picks.map(pick).join('')}</ul></div>`).join('') : `<p><b>Nothing passes every check right now.</b></p>`)
     + (j.singles.length ? `<p class="dim" style="margin-top:10px">Good picks waiting for a partner in another game:</p><ul>${j.singles.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span></li>`).join('')}</ul>` : '')
     + (j.near.length ? `<details><summary>Closest to passing, and why not (${j.near.length})</summary><ul>${j.near.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span> <span class="dim">${p.why.map(esc).join('; ')}</span></li>`).join('')}</ul></details>` : '');
