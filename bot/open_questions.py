@@ -318,6 +318,18 @@ def follow(_rows, view: dict) -> dict:
                       "came when FanDuel was wrong. This tests that with real queue position."}
 
 
+def _combo_items(rows: list[dict]) -> list[tuple]:
+    """Settled combos as (t, game, profit, cost) AFTER the estimated combo fee (bot/combo_watch.combo_fee). Pure."""
+    from . import combo_watch as cw
+    out = []
+    for r in rows:
+        if r["result"] not in ("yes", "no"):
+            continue
+        cost = r["fill_price"] + cw.combo_fee(r["fill_price"])
+        out.append(((r["settled_ts"] or r["ts"]), r["first_game"], (1.0 if r["result"] == "yes" else 0.0) - cost, cost))
+    return out
+
+
 def combo_registered(_rows, view: dict) -> dict:
     """The registered combo pattern (bot/combo_watch.registered), judged only on combos from REG_TS on."""
     from . import combo_watch as cw
@@ -327,18 +339,17 @@ def combo_registered(_rows, view: dict) -> dict:
     c.close()
     reg = [r for r in rows if cw.registered(r)]
     done = [r for r in reg if r["result"] in ("yes", "no")]
-    items = [((r["settled_ts"] or r["ts"]), r["first_game"], (1.0 if r["result"] == "yes" else 0.0) - r["fill_price"], r["fill_price"]) for r in done]
-    allc = [r for r in rows if r["result"] in ("yes", "no")]
-    base = [((r["settled_ts"] or r["ts"]), r["first_game"], (1.0 if r["result"] == "yes" else 0.0) - r["fill_price"], r["fill_price"]) for r in allc]
+    items = _combo_items(done)
+    base = _combo_items([r for r in rows if r["result"] in ("yes", "no")])
     games = len({r["first_game"] for r in done})
     pts = running(items)
     return {"key": "combo_reg", "title": "Combos: legs from different games, fairly priced (registered test)",
             "question": "Registered Dec 4 before any of its data: buying combos whose legs are all from different games, priced within 0.95-1.10x the legs' "
                         "prices multiplied, every leg's own gap 4c or less. Does the buyer come out ahead?",
             "status": status(pts[-1] if pts else None, games, 50), "progress": {"have": games, "need": cw.REG_GAMES, "unit": "games"},
-            "facts": [("Buyer's return per $1", pts[-1] if pts else None)],
+            "facts": [("Buyer's return per $1, after fee", pts[-1] if pts else None)],
             "counts": f"{len(reg)} matching combos traded since registration, {len(done)} settled",
-            "chart": {"label": "Buyer's return per $1 (running)", "lines": [
+            "chart": {"label": "Buyer's return per $1 after the estimated fee (running)", "lines": [
                 {"name": "Registered pattern", "pts": pts, "band": True, "main": True},
                 {"name": "Every combo since registration", "pts": running(base)}]},
             "daily": {"label": "Day by day: buyer's return", "series": [{"name": "Registered pattern", "pts": daily(items)}]},
@@ -353,8 +364,7 @@ def combo_registered_ev(_rows, view: dict) -> dict:
     c.row_factory = sqlite3.Row
     rows = [dict(r) for r in c.execute("SELECT * FROM rfq WHERE fill_price IS NOT NULL AND ts >= ?", (cw.REG2_TS,))]
     c.close()
-    it = lambda v: [((r["settled_ts"] or r["ts"]), r["first_game"], (1.0 if r["result"] == "yes" else 0.0) - r["fill_price"], r["fill_price"])  # noqa: E731
-                    for r in v if r["result"] in ("yes", "no")]
+    it = _combo_items
     reg = [r for r in rows if cw.registered_ev(r)]
     items = it(reg)
     games = len({g for _, g, _, _ in items})
@@ -364,14 +374,40 @@ def combo_registered_ev(_rows, view: dict) -> dict:
             "question": f"Registered Dec 4 before any of its data: buying combos priced {100 * cw.REG2_EDGE:.0f}%+ below their legs' own Kalshi prices multiplied "
                         "(legs from different games, so that product is the fair price; every leg's gap 4c or less). Does the buyer come out ahead?",
             "status": status(pts[-1] if pts else None, games, 50), "progress": {"have": games, "need": cw.REG_GAMES, "unit": "games"},
-            "facts": [("Buyer's return per $1", pts[-1] if pts else None)],
+            "facts": [("Buyer's return per $1, after fee", pts[-1] if pts else None)],
             "counts": f"{len(reg)} matching combos traded since registration, {len(items)} settled",
-            "chart": {"label": "Buyer's return per $1 (running)", "lines": [
+            "chart": {"label": "Buyer's return per $1 after the estimated fee (running)", "lines": [
                 {"name": "Priced 3%+ below fair (registered)", "pts": pts, "band": True, "main": True},
                 {"name": "Overpriced 10%+ (comparison)", "pts": running(it(over))}]},
             "daily": {"label": "Day by day: buyer's return", "series": [{"name": "Registered pattern", "pts": daily(items)}]},
             "decide": f"At {cw.REG_GAMES} games: a range clear of 0 means underpriced combos really pay - then it's worth a small real test of buying them. "
                       "Before registering, 1.5 days of older data showed +9% to +18% for this kind of combo (z under 1) - not counted here."}
+
+
+def combo_leg_edge(_rows, view: dict) -> dict:
+    """Registered test 3: combos built from legs the sharp books each say are underpriced, +EV after the fee."""
+    from . import combo_watch as cw
+    c = sqlite3.connect(f"file:{cw.DB}?mode=ro", uri=True, timeout=30)
+    c.row_factory = sqlite3.Row
+    rows = [dict(r) for r in c.execute("SELECT * FROM rfq WHERE fill_price IS NOT NULL AND ts >= ?", (cw.REG3_TS,))]
+    c.close()
+    reg = [r for r in rows if cw.registered_leg_edge(r)]
+    sharp_all = [r for r in rows if not r["same_game"] and r.get("indep_sharp") and r.get("sharp_legs") == r["n_legs"]]
+    items = _combo_items(reg)
+    games = len({g for _, g, _, _ in items})
+    pts = running(items)
+    return {"key": "combo_leg", "title": "Combos built from underpriced legs (registered test)",
+            "question": "Registered Dec 4 before any of its data: combos whose legs (all from different games) are EACH priced below the sharp books' chance "
+                        "on Kalshi, and whose price + fee is below the sharp chances multiplied. Small per-leg edges multiply in a combo - do these win?",
+            "status": status(pts[-1] if pts else None, games, 50), "progress": {"have": games, "need": cw.REG_GAMES, "unit": "games"},
+            "facts": [("Buyer's return per $1, after fee", pts[-1] if pts else None)],
+            "counts": f"{len(reg)} matching combos traded since registration, {len(items)} settled · {len(sharp_all)} different-game combos had a sharp price on every leg",
+            "chart": {"label": "Buyer's return per $1 after the estimated fee (running)", "lines": [
+                {"name": "Every leg underpriced (registered)", "pts": pts, "band": True, "main": True},
+                {"name": "Any combo with sharp prices on every leg", "pts": running(_combo_items(sharp_all))}]},
+            "daily": {"label": "Day by day: buyer's return after fee", "series": [{"name": "Registered pattern", "pts": daily(items)}]},
+            "decide": f"At {cw.REG_GAMES} games. Only legs the screener can price with sharp books qualify (mostly NBA/NFL/NHL/college game lines and "
+                      "props it matched), so this fills slowly. Fee is an estimate (0.07 x P x (1-P))."}
 
 
 def combo_incentive_card(_rows, view: dict) -> dict:
@@ -406,7 +442,7 @@ def api(days: float | None = None, league: str | None = None, ud: str | None = N
     rows = _picks()
     rest = _rest_rows()
     leagues = sorted({r["league"] for r in rows if r["league"]} | {r["lg"] for r in rest if r["lg"]})
-    for fn, arg in ((underdog_exchange, rows), (nearby_estimates, rows), (resting, rest), (follow, None), (combo_registered, None), (combo_registered_ev, None), (combo_incentive_card, None)):
+    for fn, arg in ((underdog_exchange, rows), (nearby_estimates, rows), (resting, rest), (follow, None), (combo_registered, None), (combo_registered_ev, None), (combo_leg_edge, None), (combo_incentive_card, None)):
         try:
             out.append(fn(arg, view))
         except Exception as e:  # noqa: BLE001 - one broken card shouldn't hide the others

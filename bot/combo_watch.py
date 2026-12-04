@@ -90,6 +90,50 @@ def registered_ev(r: dict) -> bool:
             and all(lg["yes_ask"] - lg["yes_bid"] <= .04 + 1e-9 for lg in legs))
 
 
+# Third registered test (2026-12-04, Michael: "register the leg-edge method"), fixed before any of its data: build
+# combos only from legs the sharp books say are each underpriced on Kalshi, so the small per-leg edges multiply.
+# Rule: every leg from a different game, every leg has a sharp price (bot/ev_screener.kalshi_leg_fairs), every leg's
+# sharp chance (its side) is above its Kalshi mid, and the combo's price + fee is below the sharp chances multiplied.
+REG3_TS = 1796380200.0       # 2026-12-04 02:30 PT
+
+
+def registered_leg_edge(r: dict) -> bool:
+    if r["ts"] < REG3_TS or r["same_game"] or not r.get("indep_sharp") or r.get("sharp_legs") != r["n_legs"]:
+        return False
+    for lg in json.loads(r["legs"]):
+        if lg.get("sharp_p_yes") is None:
+            return False
+        sharp = lg["sharp_p_yes"] if lg["side"] == "yes" else 1 - lg["sharp_p_yes"]
+        if sharp <= leg_p(lg):
+            return False
+    return r["fill_price"] + combo_fee(r["fill_price"]) < r["indep_sharp"]
+
+
+# Combo fee (2026-12-04): Kalshi's combo fee isn't published; the registered tests are SCORED after this estimate
+# (Kalshi's usual 0.07 x P x (1-P) per contract). Scoring only - it doesn't change which combos a test counts.
+COMBO_FEE_COEF = 0.07
+
+
+def combo_fee(p: float) -> float:
+    return COMBO_FEE_COEF * p * (1 - p)
+
+
+def _clustered_fee(rows, label):
+    """Buyer's return per $1 AFTER the estimated fee, luck counted per game."""
+    if not rows:
+        print(f"  {label:<30} n=0")
+        return
+    by = defaultdict(lambda: [0.0, 0.0])
+    for r in rows:
+        cost = r["fill_price"] + combo_fee(r["fill_price"])
+        by[r["first_game"]][0] += (1.0 if r["won"] else 0.0) - cost
+        by[r["first_game"]][1] += cost
+    tot, stake = sum(v[0] for v in by.values()), sum(v[1] for v in by.values())
+    m = tot / stake
+    se = math.sqrt(sum((v[0] - m * v[1]) ** 2 for v in by.values())) / stake
+    print(f"  {label:<30} n={len(rows):>5} games={len(by):>4}  buyer after fee {m:+6.1%}  (range {m - 1.96 * se:+.1%} to {m + 1.96 * se:+.1%})")
+
+
 def registered(r: dict) -> bool:
     legs = json.loads(r["legs"])
     return (r["ts"] >= REG_TS and not r["same_game"] and r["indep_mid"] and .95 <= r["fill_price"] / r["indep_mid"] <= 1.10
@@ -372,11 +416,15 @@ def report():
     reg = [r for r in rows if registered(r)]
     print(f"REGISTERED TEST (from {datetime.fromtimestamp(REG_TS):%b %d %H:%M}): different games, fairly priced legs - "
           f"{len({r['first_game'] for r in reg})} of {REG_GAMES} games")
-    _clustered(reg, "registered pattern")
+    _clustered_fee(reg, "registered pattern")
     reg2 = [r for r in rows if registered_ev(r)]
     print(f"REGISTERED TEST 2 (from {datetime.fromtimestamp(REG2_TS):%b %d %H:%M}): different games, priced {REG2_EDGE:.0%}+ below the legs - "
           f"{len({r['first_game'] for r in reg2})} of {REG_GAMES} games")
-    _clustered(reg2, "registered +EV pattern")
+    _clustered_fee(reg2, "registered +EV pattern")
+    reg3 = [r for r in rows if registered_leg_edge(r)]
+    print(f"REGISTERED TEST 3 (from {datetime.fromtimestamp(REG3_TS):%b %d %H:%M}): every leg underpriced per the sharp books, +EV after fee - "
+          f"{len({r['first_game'] for r in reg3})} of {REG_GAMES} games")
+    _clustered_fee(reg3, "registered leg-edge pattern")
     print("BUYER: wins the traded prices expected vs actual (luck counted per game)")
     _clustered(rows, "all")
     _clustered([r for r in rows if r["same_game"]], "some legs share a game")

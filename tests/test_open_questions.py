@@ -28,3 +28,18 @@ def test_combo_incentive_eligibility_and_estimate():
     e = ci.estimate([{"legs": json.dumps(legs), "fill_price": .5, "fill_count": 100, "ts": 0}], {"KXNBAPTS-X-A-15": 50}, 2.0, 1)
     pool = 100 * .07 * .25 * .25 * .5          # fee x CLIFF x half the legs eligible
     assert abs(e["pool_sampled"] - pool) < 1e-9 and abs(e["top"][0]["per_contract"] - 2 * pool / 50) < 1e-9
+
+
+def test_leg_edge_registration_needs_every_leg_underpriced_and_ev_after_fee():
+    import json
+    from bot import combo_watch as cw
+    legs = [{"ticker": "A", "side": "yes", "yes_bid": .48, "yes_ask": .50, "sharp_p_yes": .55},
+            {"ticker": "B", "side": "no", "yes_bid": .38, "yes_ask": .40, "sharp_p_yes": .35}]   # no side: Kalshi mid .61, sharp .65
+    r = {"ts": cw.REG3_TS + 1, "same_game": 0, "n_legs": 2, "sharp_legs": 2, "indep_sharp": .55 * .65, "legs": json.dumps(legs), "fill_price": .31}
+    assert cw.registered_leg_edge(r)
+    assert not cw.registered_leg_edge({**r, "ts": cw.REG3_TS - 1})                       # before registration
+    assert not cw.registered_leg_edge({**r, "same_game": 1})
+    assert not cw.registered_leg_edge({**r, "fill_price": .355})                         # +EV before the fee, not after
+    bad = [dict(legs[0]), {**legs[1], "sharp_p_yes": .41}]                                # leg B not underpriced
+    assert not cw.registered_leg_edge({**r, "legs": json.dumps(bad)})
+    assert abs(cw.combo_fee(.5) - .0175) < 1e-12
