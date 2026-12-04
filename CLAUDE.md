@@ -6327,3 +6327,10 @@ instead: +7.6% IF it always filled, but counting a fill only when Kalshi's ask l
 -12% - adverse selection. Conclusion: the live +21% was mostly luck; signal is real but ~1-2%, under the cost.
 Same bet test the same day: CLV for sportsbook bets now judged by the sharp price later (bot/bet_test.py), not the
 book's own price - live sportsbook bets "work" (+9.8% over 133 games), exchanges still fail.
+**Which book moves move Kalshi most — 2026-12-03** (`tools/move_patterns.py`, live tick data, 36,120 moves / 151
+games Dec 1-3). Kalshi follows a book's move by +0.36c on average by the start (+0.02c in 30 s - it reacts over
+hours, not seconds); best groups: 8+ pt moves +1.7c, Caesars +1.1c, book already ahead +0.8c; buying costs ~2.4c
+(half gap + fee), so NET is -0.8..-2.5c in every group. 18,309 patterns (1-3 conditions) searched on the earlier
+half: none positive. Owls' FanDuel history is NOT 5-min sampled - FanDuel prop prices only change every ~5 min
+(live feed read every 5-7 s shows the same). Kalshi props are well calibrated (NBA 1 h before: said 48.4%, happened
+48.4%, 294 games); only a resting order (half the gap back, no prop fee) can win, if fills aren't adverse.
