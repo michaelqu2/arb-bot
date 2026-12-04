@@ -76,6 +76,20 @@ REG_TS = 1796375000.0        # 2026-12-04 01:03 PT
 REG_GAMES = 100
 
 
+# Second registered test (2026-12-04, Michael: "we have to find something good for them like if its +ev"), also fixed
+# before any of its data: every leg from a different game, every leg's gap 4c or less, and the combo priced at least
+# REG2_EDGE below the legs' own Kalshi mids multiplied (legs from different games are independent, so the product IS
+# the fair price). Same judging as the first: only combos from REG2_TS on, buyer return per game, decision at REG_GAMES.
+REG2_TS = 1796378400.0       # 2026-12-04 02:00 PT
+REG2_EDGE = 0.03
+
+
+def registered_ev(r: dict) -> bool:
+    legs = json.loads(r["legs"])
+    return (r["ts"] >= REG2_TS and not r["same_game"] and r["indep_mid"] and r["indep_mid"] / r["fill_price"] - 1 >= REG2_EDGE
+            and all(lg["yes_ask"] - lg["yes_bid"] <= .04 + 1e-9 for lg in legs))
+
+
 def registered(r: dict) -> bool:
     legs = json.loads(r["legs"])
     return (r["ts"] >= REG_TS and not r["same_game"] and r["indep_mid"] and .95 <= r["fill_price"] / r["indep_mid"] <= 1.10
@@ -359,6 +373,10 @@ def report():
     print(f"REGISTERED TEST (from {datetime.fromtimestamp(REG_TS):%b %d %H:%M}): different games, fairly priced legs - "
           f"{len({r['first_game'] for r in reg})} of {REG_GAMES} games")
     _clustered(reg, "registered pattern")
+    reg2 = [r for r in rows if registered_ev(r)]
+    print(f"REGISTERED TEST 2 (from {datetime.fromtimestamp(REG2_TS):%b %d %H:%M}): different games, priced {REG2_EDGE:.0%}+ below the legs - "
+          f"{len({r['first_game'] for r in reg2})} of {REG_GAMES} games")
+    _clustered(reg2, "registered +EV pattern")
     print("BUYER: wins the traded prices expected vs actual (luck counted per game)")
     _clustered(rows, "all")
     _clustered([r for r in rows if r["same_game"]], "some legs share a game")
