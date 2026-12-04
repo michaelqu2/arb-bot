@@ -170,7 +170,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/questions":
             try:
                 from . import open_questions
-                self._send_json(open_questions.api())
+                q = parse_qs(url.query)
+                g = lambda k: (q.get(k) or [""])[0]  # noqa: E731
+                self._send_json(open_questions.api(float(g("days")) if g("days") else None, g("league") or None, g("ud") or None))
             except Exception as e:  # noqa: BLE001
                 self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/status":

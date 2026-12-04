@@ -5,6 +5,11 @@ Read-only: it reads what the recorders already store (pick test, resting-order p
 Each running line is the result of every pick/fill up to that time, with its 95% range counted over GAMES (props of
 one game win or lose together). Status: too early (under the minimum), holding up (range above 0), failing (range
 below 0), unclear otherwise. The decision sizes were set before looking at these charts and stay fixed.
+
+2026-12-04 (Michael: "give more visualization, more option to view and more stuff too"): a time window, a league
+filter and Underdog entries vs single picks as options; day-by-day results, every pick'em method side by side, said
+vs happened for the nearby-line estimates, the price after a resting fill, and breakdowns by league / before vs
+during the game. The status and the decision size always use ALL the data (a filter only changes what is shown).
 """
 from __future__ import annotations
 
@@ -39,6 +44,32 @@ def running(items: list[tuple]) -> list[dict]:
     return out
 
 
+def total(items: list[tuple]) -> dict | None:
+    """The whole group as one number with its range. Pure."""
+    if not items:
+        return None
+    c = cluster([(g, p, w) for _, g, p, w in items])
+    return {"n": len(items), "games": len({g for _, g, _, _ in items}), "m": c[0], "lo": c[1], "hi": c[2]}
+
+
+def daily(items: list[tuple]) -> list[dict]:
+    """One result per local calendar day (the day of the game). Pure apart from the local time zone."""
+    by = collections.defaultdict(list)
+    for it in items:
+        by[time.strftime("%Y-%m-%d", time.localtime(it[0]))].append(it)
+    return [{"day": d, **total(v)} for d, v in sorted(by.items())]
+
+
+def split(items_of, groups: dict) -> list[dict]:
+    """{label: rows} -> [{label, ...total}] for groups with data. Pure."""
+    out = []
+    for lab, rows in groups.items():
+        t = total(items_of(rows))
+        if t:
+            out.append({"label": lab, **t})
+    return out
+
+
 def status(last: dict | None, n: int, need_min: int) -> str:
     if not last or n < need_min or last["lo"] is None:
         return "early"
@@ -61,74 +92,123 @@ def _picks() -> list[dict]:
     return rows
 
 
-def _pick_series(ps: list[dict]) -> tuple[list, list, int, int, int]:
-    """(kickoff-price series, result series, judged, graded, games) for one pick group. Pure."""
-    b = [p for p in ps if not pt.gone(p)]
-    clv = [(p["start"], p["event_id"], p["close_p"] * p["mult"] / p["be"] - 1, 1.0) for p in b if pt._close_ok(p)]
-    res = [(p["start"], p["event_id"], (p["mult"] / p["be"] if p["result"] == "win" else 0) - 1, 1.0) for p in b if p["result"] in ("win", "loss")]
-    return running(clv), running(res), len(clv), len(res), len({p["event_id"] for p in b if p["result"] in ("win", "loss")})
+def _clv_items(ps):
+    return [(p["start"], p["event_id"], p["close_p"] * p["mult"] / p["be"] - 1, 1.0) for p in ps if not pt.gone(p) and pt._close_ok(p)]
 
 
-def underdog_exchange(rows: list[dict]) -> dict:
-    S = {s[0]: s[3] for s in pt.STRATEGIES}
-    A = [r for r in rows if r["app"] == "underdog_std"]
-    clv, res, judged, graded, games = _pick_series(bt.pick(A, S["exch"]))
-    base_clv, _, _, _, _ = _pick_series(bt.pick(A, S["all"]))
-    moved_clv, _, _, _, _ = _pick_series(bt.pick(A, S["moved"]))
+def _res_items(ps):
+    return [(p["start"], p["event_id"], (p["mult"] / p["be"] if p["result"] == "win" else 0) - 1, 1.0)
+            for p in ps if not pt.gone(p) and p["result"] in ("win", "loss")]
+
+
+def _keep(rows, view, tkey="start", lkey="league"):
+    """The rows the page's window / league options show. Pure."""
+    now = view.get("now") or time.time()
+    out = rows
+    if view.get("days"):
+        out = [r for r in out if (r[tkey] or 0) >= now - view["days"] * 86400]
+    if view.get("league"):
+        out = [r for r in out if r[lkey] == view["league"]]
+    return out
+
+
+def underdog_exchange(rows: list[dict], view: dict) -> dict:
+    app = view.get("ud") or "underdog_std"
+    S = {s[0]: s for s in pt.STRATEGIES}
+    A_all = [r for r in rows if r["app"] == app]
+    A = _keep(A_all, view)
+    full = bt.pick(A_all, S["exch"][3])
+    ex = bt.pick(A, S["exch"][3])
+    clv, res = _clv_items(ex), _res_items(ex)
+    graded_all = len(_res_items(full))
     target = 200
-    return {"key": "ud_exch", "title": "Underdog entries: a betting exchange agrees",
+    forest = []
+    for k, name, _text, fn in S.values():
+        ps = bt.pick(A, fn)
+        t, r = total(_clv_items(ps)), total(_res_items(ps))
+        if t or r:
+            forest.append({"key": k, "label": name, "clv": t, "res": r, "main": k == "exch"})
+    forest.sort(key=lambda x: -(x["clv"]["m"] if x["clv"] else -9))
+    lg = collections.defaultdict(list)
+    for p in ex:
+        lg[p["league"]].append(p)
+    by_league = [{"label": k, "clv": total(_clv_items(v)), "res": total(_res_items(v))} for k, v in sorted(lg.items())]
+    ent = app == "underdog_std"
+    return {"key": "ud_exch", "title": f"Underdog {'entries' if ent else 'single picks'}: a betting exchange agrees",
             "question": "When Novig / ProphetX / Kalshi / Polymarket / Crypto.com at Underdog's exact number also say 2%+, does the pick keep its value to kickoff?",
-            "status": status(clv[-1] if clv else None, graded, 100), "progress": {"have": graded, "need": target, "unit": "graded picks"},
-            "facts": [("Price moved your way by kickoff", clv[-1] if clv else None, "pct"), ("Result per $1", res[-1] if res else None, "pct")],
-            "counts": f"{judged} judged at kickoff, {graded} graded, {games} games",
+            "status": status(running(_clv_items(full))[-1] if _clv_items(full) else None, graded_all, 100),
+            "progress": {"have": graded_all, "need": target, "unit": "graded picks"},
+            "facts": [("Price moved your way by kickoff", running(clv)[-1] if clv else None), ("Result per $1", running(res)[-1] if res else None)],
+            "counts": f"{len(clv)} judged at kickoff, {len(res)} graded, {len({g for _, g, _, _ in res})} games in this view",
             "chart": {"label": "Price moved your way by kickoff (running, with 95% range)", "lines": [
-                {"name": "Exchange agrees 2%+", "pts": clv, "band": True, "main": True},
-                {"name": "Every +EV pick (no filter)", "pts": base_clv},
-                {"name": "Books moved, Underdog didn't", "pts": moved_clv}]},
-            "chart2": {"label": "Result per $1 (running) - noisier, for reference", "lines": [{"name": "Exchange agrees 2%+", "pts": res, "band": True, "main": True}]},
+                {"name": "Exchange agrees 2%+", "pts": running(clv), "band": True, "main": True},
+                {"name": "Every +EV pick (no filter)", "pts": running(_clv_items(bt.pick(A, S["all"][3])))},
+                {"name": "Books moved, Underdog didn't", "pts": running(_clv_items(bt.pick(A, S["moved"][3])))}]},
+            "chart2": {"label": "Result per $1 (running) - noisier, for reference", "lines": [{"name": "Exchange agrees 2%+", "pts": running(res), "band": True, "main": True}]},
+            "daily": {"label": "Day by day (games played that day)", "series": [
+                {"name": "Price moved by kickoff", "pts": daily(clv)}, {"name": "Result", "pts": daily(res)}]},
+            "forest": {"label": f"Every method side by side - price moved by kickoff ({'entries' if ent else 'single picks'})",
+                       "note": "Ranked by the middle number. With this many methods one will look best by chance; trust only a range clear of 0 at the decision size.",
+                       "rows": forest},
+            "breakdowns": [{"label": "By league (exchange agrees)", "cols": ["Price moved", "Judged", "Result", "Graded"],
+                            "rows": [[b["label"], b["clv"], b["clv"]["n"] if b["clv"] else 0, b["res"], b["res"]["n"] if b["res"] else 0] for b in by_league]}],
             "decide": f"At {target} graded: if the range is still above 0, it's a method worth betting small. If it slides into the range of the no-filter line, it was luck."}
 
 
-def nearby_estimates(rows: list[dict]) -> dict:
-    first = {}
-    for r in rows:
-        if r["app"] in ("underdog", "underdog_std") and r["n_best"] == 0 and r["edge"] is not None and r["result"] in ("win", "loss"):
-            first.setdefault((r["app"], r["event_id"], r["odd_id"], r["line"], r["side"]), r)
-    R = list(first.values())
-    act = running([(p["start"], p["event_id"], (p["mult"] / p["be"] if p["result"] == "win" else 0) - 1, 1.0) for p in R])
-    shown = running([(p["start"], p["event_id"], p["edge"], 1.0) for p in R])
+def nearby_estimates(rows: list[dict], view: dict) -> dict:
+    def firsts(rs):
+        first = {}
+        for r in rs:
+            if r["app"] in ("underdog", "underdog_std") and r["n_best"] == 0 and r["edge"] is not None and r["result"] in ("win", "loss"):
+                first.setdefault((r["app"], r["event_id"], r["odd_id"], r["line"], r["side"]), r)
+        return list(first.values())
+    res_of = lambda v: [(p["start"], p["event_id"], (p["mult"] / p["be"] if p["result"] == "win" else 0) - 1, 1.0) for p in v]  # noqa: E731
+    R_all, R = firsts(rows), firsts(_keep(rows, view))
+    act = res_of(R)
+    shown = [(p["start"], p["event_id"], p["edge"], 1.0) for p in R]
     buckets = []
     for lo, hi, name in ((0, .02, "0-2%"), (.02, .05, "2-5%"), (.05, .10, "5-10%"), (.10, 9, "10%+")):
         v = [p for p in R if lo <= p["edge"] < hi]
-        if not v:
-            continue
-        c = cluster([(p["event_id"], (p["mult"] / p["be"] if p["result"] == "win" else 0) - 1, 1.0) for p in v])
-        buckets.append({"name": name, "n": len(v), "games": len({p["event_id"] for p in v}), "shown": sum(p["edge"] for p in v) / len(v),
-                        "won": sum(p["result"] == "win" for p in v) / len(v), "needed": sum(p["be"] / p["mult"] for p in v) / len(v),
-                        "actual": c[0], "lo": c[1], "hi": c[2]})
-    small = [p for p in R if p["line"] < 2]
-    games = len({p["event_id"] for p in R})
+        if v:
+            t = total(res_of(v))
+            buckets.append({"name": name, "n": len(v), "games": t["games"], "shown": sum(p["edge"] for p in v) / len(v),
+                            "won": sum(p["result"] == "win" for p in v) / len(v), "needed": sum(p["be"] / p["mult"] for p in v) / len(v),
+                            "actual": t["m"], "lo": t["lo"], "hi": t["hi"]})
+    games_all = len({p["event_id"] for p in R_all})
     target = 80
+    groups_line = {"Line under 2": [p for p in R if p["line"] < 2], "Line 2 to 6": [p for p in R if 2 <= p["line"] < 6], "Line 6+": [p for p in R if p["line"] >= 6]}
+    groups_app = {"Entries (standard)": [p for p in R if p["app"] == "underdog_std"], "Single picks": [p for p in R if p["app"] == "underdog"]}
+    lg = collections.defaultdict(list)
+    for p in R:
+        lg[p["league"]].append(p)
+    bd = lambda d: [[b["label"], b, b["n"], b["games"]] for b in split(res_of, d)]  # noqa: E731
+    all_last = running(res_of(R_all))
     return {"key": "nearby", "title": "Underdog picks priced from a nearby line",
             "question": "When no book quotes Underdog's exact number and the price is converted from a nearby one, is the +EV % shown real?",
-            "status": status(act[-1] if act else None, games, 40), "progress": {"have": games, "need": target, "unit": "games"},
-            "facts": [("Actual result per $1", act[-1] if act else None, "pct"), ("+EV shown (average)", shown[-1] if shown else None, "pct")],
-            "counts": f"{len(R)} graded picks, {games} games · lines under 2: {len(small)} picks, won {sum(p['result'] == 'win' for p in small)}",
+            "status": status(all_last[-1] if all_last else None, games_all, 40), "progress": {"have": games_all, "need": target, "unit": "games"},
+            "facts": [("Actual result per $1", running(act)[-1] if act else None), ("+EV shown (average)", running(shown)[-1] if shown else None)],
+            "counts": f"{len(R)} graded picks, {len({p['event_id'] for p in R})} games in this view",
             "chart": {"label": "Actual result vs the +EV shown (running)", "lines": [
-                {"name": "Actual result", "pts": act, "band": True, "main": True},
-                {"name": "+EV the board showed", "pts": shown}]},
+                {"name": "Actual result", "pts": running(act), "band": True, "main": True},
+                {"name": "+EV the board showed", "pts": running(shown)}]},
+            "daily": {"label": "Day by day: actual result", "series": [{"name": "Actual result", "pts": daily(act)}]},
+            "calib": {"label": "Said vs happened, by the edge shown", "note": "Each dot = one edge group: the +EV shown (across) vs the real return (up), with its range. On the diagonal = the shown number was right.",
+                      "pts": buckets},
             "table": {"cols": ["Edge shown", "Picks", "Games", "Won / needed", "Shown", "Actual"],
                       "rows": [[b["name"], b["n"], b["games"], f"{100 * b['won']:.0f}% / {100 * b['needed']:.0f}%", b["shown"], (b["actual"], b["lo"], b["hi"])] for b in buckets]},
+            "breakdowns": [{"label": "By line size", "cols": ["Result", "Picks", "Games"], "rows": bd(groups_line)},
+                           {"label": "Entries vs single picks", "cols": ["Result", "Picks", "Games"], "rows": bd(groups_app)},
+                           {"label": "By league", "cols": ["Result", "Picks", "Games"], "rows": bd(dict(sorted(lg.items())))}],
             "decide": f"At {target} games: if the actual line stays near the shown line (inside its range), the estimates can be trusted for 5-10% edges on lines 2+. "
                       "No kickoff grade is possible here (no book at the number), so results are the only judge."}
 
 
-def _rest_rows() -> list[dict]:
+def _rest_rows(where: str = "filled > 0") -> list[dict]:
     if not os.path.exists(rp.DB):
         return []
     c = sqlite3.connect(f"file:{rp.DB}?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
-    rows = [dict(r) for r in c.execute("SELECT * FROM orders WHERE filled > 0")]
+    rows = [dict(r) for r in c.execute(f"SELECT * FROM orders WHERE {where}")]
     c.close()
     return rows
 
@@ -136,7 +216,7 @@ def _rest_rows() -> list[dict]:
 def _rest_items(rows: list[dict]) -> list[tuple]:
     out = []
     for r in rows:
-        if r["result"] not in ("yes", "no"):
+        if r["result"] not in ("yes", "no") or not r["filled"]:
             continue
         won = r["result"] == r["side"]
         fee = rp.taker_fee(r["price"]) if (r["strat"] or "").endswith("_take") else rp.maker_fee(r["price"], r["kind"])
@@ -144,75 +224,112 @@ def _rest_items(rows: list[dict]) -> list[tuple]:
     return out
 
 
+def _markouts(v: list[dict]) -> dict:
+    """Average price after the fill minus our price, cents, at +10 s / +60 s / +5 min / the start. Pure."""
+    out = {}
+    for k in ("10", "60", "300", "start"):
+        xs = []
+        for r in v:
+            m = (json.loads(r["marks"] or "{}") or {}).get(k) if k != "start" else r["mid_start"]
+            if m is not None:
+                xs.append(m - r["price"])
+        out[k] = sum(xs) / len(xs) / 100 if xs else None
+    return out
+
+
 REST_NAMES = {"fav": "Favourites 90-98c, at the bid", "fav_front": "Favourites 90-98c, 1c above the bid", "fav80": "Favourites 80-89c",
               "coin": "Coin flips 40-60c", "dog": "Long shots 15-35c"}
 
 
-def resting(rows: list[dict]) -> dict:
-    lines, table = [], []
+def resting(rows: list[dict], view: dict) -> dict:
+    vrows = _keep(rows, view, "start", "lg")
+    lines, table, marks, phase_rows, league_rows = [], [], [], [], []
     for s, name in REST_NAMES.items():
-        v = [r for r in rows if (r["strat"] or "fav") == s]
+        v = [r for r in vrows if (r["strat"] or "fav") == s]
         items = _rest_items(v)
         pts = running(items)
-        start = [(r["mid_start"] or 0) - r["price"] for r in v if r["phase"] == "pre-game" and r["mid_start"] is not None]
         if pts:
             lines.append({"name": name, "pts": pts, "band": s == "fav", "main": s == "fav"})
+        mk = _markouts(v)
+        marks.append({"name": name, **mk})
         last = pts[-1] if pts else None
-        table.append([name, len(v), len({r["game"] for r in v}), len(items), (sum(start) / len(start) / 100) if start else None,
-                      (last["m"], last["lo"], last["hi"]) if last else None])
+        table.append([name, len(v), len({r["game"] for r in v}), len(items), mk["start"], (last["m"], last["lo"], last["hi"]) if last else None])
+        for ph in ("pre-game", "in-game"):
+            t = total(_rest_items([r for r in v if r["phase"] == ph]))
+            phase_rows.append([f"{name} · {ph}", t, t["n"] if t else 0, t["games"] if t else 0])
+        if s == "fav":
+            lg = collections.defaultdict(list)
+            for r in v:
+                lg[r["lg"]].append(r)
+            for k, vv in sorted(lg.items()):
+                t = total(_rest_items(vv))
+                if t:
+                    league_rows.append([k, t, t["n"], t["games"]])
+    fav_all = running(_rest_items([r for r in rows if (r["strat"] or "fav") == "fav"]))
     fav = next((ln for ln in lines if ln.get("main")), None)
-    games = fav["pts"][-1]["games"] if fav else 0
+    games_all = fav_all[-1]["games"] if fav_all else 0
     target = 150
+    fav_items = _rest_items([r for r in vrows if (r["strat"] or "fav") == "fav"])
     return {"key": "rest", "title": "Resting bids on Kalshi (paper)",
             "question": "Buying at the bid (no fee on props) instead of the ask: do the fills win, or do we only get filled right before the price drops?",
-            "status": status(fav["pts"][-1] if fav else None, games, 50), "progress": {"have": games, "need": target, "unit": "games with a settled favourite fill"},
-            "facts": [("Favourites at the bid: return per $1", fav["pts"][-1] if fav else None, "pct")],
-            "counts": f"{sum(t[3] for t in table)} settled fills across the 5 versions",
+            "status": status(fav_all[-1] if fav_all else None, games_all, 50), "progress": {"have": games_all, "need": target, "unit": "games with a settled favourite fill"},
+            "facts": [("Favourites at the bid: return per $1", fav["pts"][-1] if fav else None)],
+            "counts": f"{sum(t[3] for t in table):,} settled fills across the 5 versions in this view",
             "chart": {"label": "Return per $1 on settled fills (running)", "lines": lines},
+            "daily": {"label": "Day by day: favourites at the bid", "series": [{"name": "Return", "pts": daily(fav_items)}]},
+            "markouts": {"label": "Price after the fill vs what we paid (cents; + = it went up, good for us)",
+                         "note": "Getting filled just before the price drops shows here as a line going below 0.", "rows": marks},
             "table": {"cols": ["Version", "Fills", "Games", "Settled", "Price at start vs ours", "Return"], "rows": table, "fmt": ["", "", "", "", "c", "range"]},
+            "breakdowns": [{"label": "Before vs during the game", "cols": ["Return", "Settled", "Games"], "rows": phase_rows},
+                           {"label": "Favourites at the bid, by league", "cols": ["Return", "Settled", "Games"], "rows": league_rows}],
             "decide": f"At {target} games: a version whose range is above 0 can be tried with real small resting orders; the rest are dropped. "
                       "Fill counts are optimistic (queue position is estimated), so a real test would still be needed."}
 
 
-def follow(rows: list[dict]) -> dict:
-    allv = []
-    if os.path.exists(rp.DB):
-        c = sqlite3.connect(f"file:{rp.DB}?mode=ro", uri=True, timeout=30)
-        c.row_factory = sqlite3.Row
-        allv = [dict(r) for r in c.execute("SELECT * FROM orders WHERE strat LIKE 'follow%'")]
-        c.close()
-    lines, table = [], []
+def follow(_rows, view: dict) -> dict:
+    allv = _rest_rows("strat LIKE 'follow%'")
+    vv = _keep(allv, view, "start", "lg")
+    lines, table, marks = [], [], []
     for s, name in (("follow_bid", "Join the best bid"), ("follow_front", "1c above the best bid")):
-        v = [r for r in allv if r["strat"] == s]
-        items = _rest_items([r for r in v if r["filled"] > 0])
+        v = [r for r in vv if r["strat"] == s]
+        f = [r for r in v if r["filled"] > 0]
+        items = _rest_items(f)
         pts = running(items)
         if pts:
             lines.append({"name": name, "pts": pts, "band": s == "follow_bid", "main": s == "follow_bid"})
-        after = [json.loads(r["marks"] or "{}").get("300") for r in v if r["filled"] > 0]
-        after = [(a - r["price"]) for a, r in zip(after, [r for r in v if r["filled"] > 0]) if a is not None]
+        mk = _markouts(f)
+        marks.append({"name": name, **mk})
         last = pts[-1] if pts else None
-        table.append([name, len(v), sum(r["filled"] > 0 for r in v), len(items), (sum(after) / len(after) / 100) if after else None,
-                      (last["m"], last["lo"], last["hi"]) if last else None])
-    fills = sum(t[2] for t in table)
+        table.append([name, len(v), len(f), len(items), mk["300"], (last["m"], last["lo"], last["hi"]) if last else None])
+    fills_all = sum(1 for r in allv if r["filled"] > 0)
+    reasons = collections.Counter((r["reason"] or r["status"]) for r in vv)
     target = 60
+    first = running(_rest_items([r for r in allv if r["strat"] == "follow_bid" and r["filled"] > 0]))
     return {"key": "follow", "title": "Follow FanDuel's move with a resting Kalshi bid (paper)",
             "question": "FanDuel moved 3+ pts and Kalshi didn't follow: does a resting bid (no fee) catch the move, or only fill when FanDuel was wrong?",
-            "status": status(lines[0]["pts"][-1] if lines else None, fills, 30), "progress": {"have": fills, "need": target, "unit": "filled bids"},
-            "facts": [("Join the best bid: return per $1", lines[0]["pts"][-1] if lines else None, "pct")],
-            "counts": f"{sum(t[1] for t in table)} bids placed, {fills} filled",
+            "status": status(first[-1] if first else None, fills_all, 30), "progress": {"have": fills_all, "need": target, "unit": "filled bids"},
+            "facts": [("Join the best bid: return per $1", lines[0]["pts"][-1] if lines else None)],
+            "counts": f"{len(vv)} bids placed, {sum(r['filled'] > 0 for r in vv)} filled in this view · how they ended: "
+                      + ", ".join(f"{k} {n}" for k, n in reasons.most_common()),
             "chart": {"label": "Return per $1 on settled fills (running)", "lines": lines},
+            "markouts": {"label": "Price after the fill vs what we paid (cents)", "rows": marks},
             "table": {"cols": ["Version", "Bids", "Filled", "Settled", "Price 5 min after fill vs ours", "Return"], "rows": table, "fmt": ["", "", "", "", "c", "range"]},
             "decide": f"At {target} fills. Context: on 414 past games, buying at the ask was about break-even (+1.2%), and a crude resting-bid check lost (-12%) because fills "
                       "came when FanDuel was wrong. This tests that with real queue position."}
 
 
-def api() -> dict:
+def api(days: float | None = None, league: str | None = None, ud: str | None = None) -> dict:
+    view = {"days": days, "league": league or None, "ud": ud if ud in ("underdog", "underdog_std") else "underdog_std", "now": time.time()}
     out, errs = [], []
     rows = _picks()
     rest = _rest_rows()
+    leagues = sorted({r["league"] for r in rows if r["league"]} | {r["lg"] for r in rest if r["lg"]})
     for fn, arg in ((underdog_exchange, rows), (nearby_estimates, rows), (resting, rest), (follow, None)):
         try:
-            out.append(fn(arg))
+            out.append(fn(arg, view))
         except Exception as e:  # noqa: BLE001 - one broken card shouldn't hide the others
             errs.append(f"{fn.__name__}: {str(e)[:160]}")
-    return {"now": time.time(), "questions": out, "errors": errs}
+    day0 = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+    today = {"picks": sum(r["ts"] >= day0 for r in rows), "graded_picks": sum(r["result"] in ("win", "loss") and (r["start"] or 0) >= day0 - 86400 for r in rows),
+             "fills": sum((r["fill_ts"] or 0) >= day0 for r in rest)}
+    return {"now": view["now"], "view": {k: v for k, v in view.items() if k != "now"}, "leagues": leagues, "today": today, "questions": out, "errors": errs}
