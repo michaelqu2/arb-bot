@@ -138,3 +138,16 @@ def test_underdog_update_rebuilds_its_rows_when_prices_are_fresh(monkeypatch):
     monkeypatch.setattr(pt.T, "step", lambda *a, **k: 0)
     s.on_underdog_board([], NOW)
     assert [x["book"] for x in s.state["pickem"]] == ["sleeper", "underdog"]
+
+
+def test_kickoff_price_must_come_from_a_book_at_the_exact_number(monkeypatch):
+    """A nearby-number estimate is what picked the pick; it must never be its kickoff price too."""
+    t = pt.PickTest()
+    monkeypatch.setattr(pt, "T", t)
+    t.last_settle = NOW * 10
+    est = row(n_best=0, best_books={}, p_over_best=.56, p_over=None, n_sharp=0, quotes={})
+    t.step([est], NOW, {"underdog"})
+    t.step([est], NOW + 7100, {"underdog"})                      # still only the estimate near the start
+    t.step([], NOW + 7300, {"underdog"})
+    d = pt.conn().execute("SELECT close_p, close_done FROM picks").fetchone()
+    assert d["close_done"] == 1 and d["close_p"] is None

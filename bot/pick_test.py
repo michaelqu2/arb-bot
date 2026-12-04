@@ -195,7 +195,10 @@ class PickTest:
                         o["marks"][str(s)] = int(there)
                     c.execute("UPDATE picks SET marks=? WHERE id=?", (json.dumps(o["marks"]), i))
                 if r:
-                    at = r.get("p_over_best") if r["line"] == o["line"] else None
+                    # only a real book price at OUR exact number counts as the kickoff price; a value converted from a
+                    # nearby number is the same estimate that picked it, so it would grade itself (2026-12-03: those
+                    # picks showed +9% at kickoff yet won 13 of 33)
+                    at = r.get("p_over_best") if r["line"] == o["line"] and (r.get("n_best") or 0) >= 1 else None
                     if at is None:                   # the app moved: the books' chance at OUR number, when they still quote it
                         q = [p for k, (ln, p) in (r.get("quotes") or {}).items() if ln == o["line"]]
                         at = mean(q) if len(q) >= 2 else None
@@ -381,11 +384,20 @@ def gone(p: dict) -> bool | None:
     return None if v is None else not v
 
 
+# picks recorded before this had their kickoff price taken from the nearby-number estimate when no book was at the
+# number: for those (n_best == 0 at the pick) the stored kickoff price isn't used
+CLOSE_FIX_TS = 1796358300.0     # 2026-12-03 20:45 PT (the restart that brought this in)
+
+
+def _close_ok(p: dict) -> bool:
+    return p["close_done"] and p["close_p"] is not None and not (p["n_best"] == 0 and p["ts"] < CLOSE_FIX_TS)
+
+
 def stats(v: list[dict]) -> dict:
     miss = [p for p in v if gone(p)]
     b = [p for p in v if not gone(p)]
     val = lambda p, q: q * p["mult"] / p["be"] - 1  # noqa: E731
-    cl = [(p, p["close_p"]) for p in b if p["close_done"] and p["close_p"] is not None]
+    cl = [(p, p["close_p"]) for p in b if _close_ok(p)]
     wn = [p for p in b if p["result"] in ("win", "loss")]
     mv = [p for p in b if p["close_done"] and p["app_line"] is not None]
     s = {"n": len(b), "missed": len(miss), "games": len({p["event_id"] for p in b}), "ev": mean(p["edge"] for p in b if p["edge"] is not None), "closed": len(cl),
@@ -428,7 +440,7 @@ def api(run: int | None = None, by: str = "", strategy: str = "all") -> dict:
             "counts": {"pickem": len({r["bkey"] for r in rows})}, "last": {"pickem": T.last} if T.last else {},
             "recent": [{"id": r["id"], "ts": r["ts"], "book": r["app"], "league": r["league"], "game": r["game"], "market": r["stat"], "start": r["start"],
                         "selection": f"{r['player']} {r['side'].title()} {r['line']:g} {r['stat']}", "cost": r["be"] / r["mult"], "fair": r["p_best"] if r["p_best"] is not None else r["p_sharp"] if r["p_sharp"] is not None else r["p_moved"],
-                        "ev": r["edge"], "n_books": r["n_best"], "n_agree": r["n_agree"], "result": r["result"], "later": r["close_p"] if r["close_done"] else None,
+                        "ev": r["edge"], "n_books": r["n_best"], "n_agree": r["n_agree"], "result": r["result"], "later": r["close_p"] if _close_ok(r) else None,
                         "filled": None if gone(r) is None else not gone(r)} for r in rec]}
 
 
