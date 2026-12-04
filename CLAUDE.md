@@ -6317,3 +6317,13 @@ every leg a winner/total/spread/prop, paid under 0.9x the product). First live r
 -7.8% (n=41) vs +12.1% in history (n=96) - not confirmed; every leg a winner -17.6% (history -14%) - the one pattern
 seen in both. Sending our own RFQs was NOT done: Kalshi's docs say unaccepted RFQs make RFQ creation cost more of the
 account's write rate budget (the same budget real orders use), and each needs a combo market created (5,000/week cap).
+
+**Follow-a-book's-move on Kalshi, backtested on 414 past games — 2026-12-03** (`tools/follow_backtest.py`; Michael:
+"give more nights as well with other sportsbook too"). Live rule A had looked like +21% (117 bets, 2 nights). Replayed
+on Sep 24 - Nov 29 history (Kalshi prop minute bid/ask + FanDuel/DraftKings/Pinnacle from Owls; other books have no
+history): FanDuel agreed-then-moved 3+, buying a minute later at the ask + fee: +1.2% (-5..+7), 992 bets / 281 games,
+halves +3.5% / -0.1%; DraftKings -4.4%; Pinnacle +1.1%; the "behind" control -3.6%. Resting a bid at Kalshi's bid
+instead: +7.6% IF it always filled, but counting a fill only when Kalshi's ask later fell to the bid: 7% fill and
+-12% - adverse selection. Conclusion: the live +21% was mostly luck; signal is real but ~1-2%, under the cost.
+Same bet test the same day: CLV for sportsbook bets now judged by the sharp price later (bot/bet_test.py), not the
+book's own price - live sportsbook bets "work" (+9.8% over 133 games), exchanges still fail.
