@@ -380,7 +380,11 @@ def _kalshi_results(tickers: list[str]) -> dict:
     import requests
 
     from . import config
-    r = requests.get(f"{config.KALSHI_API_BASE}/markets", params={"tickers": ",".join(tickers), "limit": 100}, timeout=20)
+    for wait in (2, 5, 10, None):      # Kalshi's "too many requests" is brief - one used to stop the whole grading round
+        r = requests.get(f"{config.KALSHI_API_BASE}/markets", params={"tickers": ",".join(tickers), "limit": 100}, timeout=20)
+        if r.status_code != 429 or wait is None:
+            break
+        time.sleep(wait)
     r.raise_for_status()
     return {m["ticker"]: m["result"] for m in r.json().get("markets") or [] if m.get("result") in ("yes", "no")}
 

@@ -125,6 +125,10 @@ class RestSim:
         self.books: dict = {}                # ticker -> the live book (the stream's own object)
         self.note_fn = None                  # game -> what ESPN says right now (live_rec sets it)
         self.db = sqlite3.connect(self.path, timeout=30)
+        try:      # WAL: a long read (a report) no longer blocks the sim's writes ("database is locked", 2026-12-04)
+            self.db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
         self.db.executescript(SCHEMA)
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(orders)")}
         for col, typ in (("strat", "TEXT DEFAULT 'fav'"), ("fair", "REAL"), ("soft", "REAL"), ("move_id", "INTEGER"), ("note", "TEXT")):

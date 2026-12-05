@@ -6413,3 +6413,10 @@ QB rush yards under 10 (`qb_rush_nearby`, `passers(event)` = players with passin
 at most 2 yards away, bar 5%, 15-85% - measured on 160 past NFL QB games (each yard -3..15 ~5% of games, 11% negative;
 the fitted shape gave +18 pts at 2.5 -> 1.5). Non-QB low yards stay unpriced (+1.1 pts/yard, 88 games); the tray
 doesn't know positions, so it never estimates low yards.
+**Error sweep — 2026-12-05.** (1) The Underdog line snapshot needed a login to read the board, so with the login expired it
+failed every 30 s (1,068 tracebacks) AND the same loop never reached `pinnacle_props.snapshot_games_if_due()` - Pinnacle game
+snapshots for open bets were skipped. Now `underdog_lines._board()` falls back to the public boards (own-price + standard,
+bot/pickem_board.py) and the dashboard loop guards the Underdog snapshot separately. (2) `owls_feed.add_kalshi` crashed on a
+game with no sharp line and no reference line (float(None)), skipping Kalshi prices for that pass. (3) bet_test's Kalshi
+result lookup retries "too many requests" (one 429 stopped a whole grading round). (4) data/rest_paper.db switched to WAL
+(reads were blocking the resting-order sim's writes: "database is locked").

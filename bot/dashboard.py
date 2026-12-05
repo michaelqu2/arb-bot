@@ -98,9 +98,13 @@ def _line_snapshot_loop() -> None:
                     # proof log: every new entry recorded within ~2 min
                     from . import underdog_dashboard, underdog_proof
                     underdog_proof.record(underdog_dashboard.TRACK_START)
-                snap = underdog_lines.snapshot_if_due()
-                if snap is not None:
-                    _HEARTBEAT.update({"snapshot_ts": time.time(), "snapshot": snap})
+                try:          # its own guard: a failed Underdog snapshot never skips the Pinnacle game snapshots below
+                    snap = underdog_lines.snapshot_if_due()
+                    if snap is not None:
+                        _HEARTBEAT.update({"snapshot_ts": time.time(), "snapshot": snap})
+                except Exception as e:  # noqa: BLE001
+                    _HEARTBEAT.update({"error": str(e)[:300], "error_ts": time.time()})
+                    log.warning("underdog line snapshot failed: %s", str(e)[:200])
                 pinnacle_props.snapshot_games_if_due()
             _HEARTBEAT.pop("error", None)
         except Exception as e:  # noqa: BLE001 - keep the loop alive

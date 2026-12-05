@@ -341,6 +341,7 @@ def add_kalshi(events: list[dict], now: float | None = None) -> int:
         if fld:
             want = [b.get(fld) for k, b in bb.items() if k in ("pinnacle", "circa", "betonline", "bookmakereu")]
             want = [w for w in want if w is not None] or [entry.get("bookSpread" if fld == "spread" else "bookOverUnder")]
+            want = [w for w in want if w is not None]      # no sharp line and no reference line: no rung (was a crash)
             pick = next((r for w in want for r in rows if r[0] is not None and abs(r[0] - float(w)) < 1e-9), None)
         else:
             pick = rows[0] if len(rows) == 1 else None

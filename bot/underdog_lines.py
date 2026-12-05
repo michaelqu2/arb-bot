@@ -86,9 +86,7 @@ def snapshot() -> dict:
         pin = pinnacle_props.snapshot(legs)
     except Exception as e:  # noqa: BLE001 - never blocks the Underdog snapshot
         log.warning("Pinnacle snapshot failed: %s", str(e)[:200])
-    session = ud._session()
-    params = {**ud._DEFAULT_PARAMS, **(session.get("params") or {})}
-    board = ud._get("/v1/over_under_lines", params, session)
+    board = _board()
     want = {leg["ou_id"] for leg in legs}
     now = time.time()
     rows = []
@@ -104,6 +102,23 @@ def snapshot() -> dict:
     _last_snapshot = now
     return {"legs": len(legs), "stored": len(rows),
             "not_on_board": len(want - {r["ou_id"] for r in rows}), "pinnacle": pin}
+
+
+def _board() -> dict:
+    """The board, with the login when there is one; without it (2026-12-05: the login lasts ~10 min and renewing it is
+    refused, so this failed every 30 s and the round's Pinnacle game snapshots were skipped too) the same public board the
+    pick'em screener reads (bot/pickem_board.py: your account's own-price board + the standard board, no login)."""
+    try:
+        session = ud._session()
+        params = {**ud._DEFAULT_PARAMS, **(session.get("params") or {})}
+        return ud._get("/v1/over_under_lines", params, session)
+    except ud.UnderdogAuthError:
+        from . import pickem_board
+        lines: list = []
+        for params in (None, pickem_board.std_params):
+            board, _ = pickem_board.fetch_board(None, params)
+            lines += (board or {}).get("over_under_lines") or []
+        return {"over_under_lines": lines}
 
 
 def due(legs: list[dict], now: float, last: float, seen: set[str]) -> bool:
