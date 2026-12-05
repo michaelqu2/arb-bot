@@ -107,3 +107,13 @@ def test_nearby_estimate_caps_small_lines():
     assert abs(p - .70) < 1e-9 and bar == .08                  # .5 + .6 * .4 = .74 -> capped at 70%
     p, _ = es.nearby_estimate(.10, .1, 1.5)
     assert abs(p - .30) < 1e-9                                 # same cap on the under side
+
+
+def test_half_lines_need_two_books_and_no_nearby():
+    one = _side({"fanduel": ("+150", .5)})
+    r = es.pickem_fair(one, _side({"fanduel": ("-180", .5)}), .5, "points", True)
+    assert r["p_over_best"] is None and r["fair_basis"] is None          # one book at 0.5: no price
+    two_o = _side({"fanduel": ("+150", .5), "draftkings": ("+145", .5)})
+    two_u = _side({"fanduel": ("-180", .5), "draftkings": ("-175", .5)})
+    assert es.pickem_fair(two_o, two_u, .5, "points", True)["p_over_best"] is not None
+    assert es.nearby_trust(.05, .5) is None

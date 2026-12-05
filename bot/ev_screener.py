@@ -591,7 +591,7 @@ def nearby_trust(jump: float, line: float):
       - lines under 2: too confident (said 75%, hit 67%; 83% -> 71%): x0.6, capped at 70% - a count of 0-2 depends
         on playing time more than any shape captures.
     Still a small sample; re-run tools/nearby_fit.py as the lab grows. Pure."""
-    if jump >= 0.35:
+    if jump >= 0.35 or line < 1:          # 0.5 lines: never from a nearby number (2026-12-04, see pickem_fair)
         return None
     if line < 2:
         return 0.60, 0.08, 0.70
@@ -702,6 +702,11 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     # Each line also carries the edge to demand for how it was priced (PICKEM_NEED_EDGE).
     at = {**(fairs if not estimated else {}), **mkt}
     best, basis = None, None
+    # 0.5 lines need 2+ books at the number (2026-12-04, Michael: "if below 2 line is bad adjust them"): in the pick
+    # test, 0.5 lines priced by ONE book at 2%+ shown were -14.5% at kickoff (-19..-10, 82 picks; mostly overs on
+    # "1+" props a single book prices loosely), while 0.5 lines with 2+ books held (+0.4%) and 1.5 lines were fine.
+    if ln < 1 and len(at) == 1 and is_player:
+        at = {}
     if at:
         best = sum(at.values()) / len(at)
         if len(at) == 1:

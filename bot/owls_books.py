@@ -54,7 +54,9 @@ _FB = {"receptions": "receiving_receptions", "receiving_yards": "receiving_yards
 PROP_STATS = {"NBA": _BB, "NFL": _FB, "NCAAF": _FB,
               "NHL": {"shots_on_goal": "shots_onGoal", "points": "goals+assists", "assists": "assists", "goals": "goals"}}
 MAX_PROP_HOLD = 0.15
-PROP_BOOKS = {"fanduel": "fanduel", "draftkings": "draftkings", "caesars": "caesars", "novig": "novig", "betmgm": "betmgm"}
+# Pinnacle added 2026-12-04: its own feed (/api/v2/pinnacle, bot/owls_pinnacle.py) stopped carrying player props on
+# 2026-12-03 ~11am PT, but this props feed still lists them (12 of 13 NFL games, 3 of 5 NBA that evening).
+PROP_BOOKS = {"pinnacle": "pinnacle", "fanduel": "fanduel", "draftkings": "draftkings", "caesars": "caesars", "novig": "novig", "betmgm": "betmgm"}
 
 
 def _ts(s) -> float | None:
@@ -279,7 +281,8 @@ def add_props(league: str, events: list[dict], body: dict, now: float) -> int:
             continue
         if _state(ev, now) != ("live" if g.get("isLive") else "pregame"):
             continue
-        for bk in g.get("books") or []:
+        # Pinnacle first: the other books then keep the line at Pinnacle's number
+        for bk in sorted(g.get("books") or [], key=lambda b: b.get("key") != "pinnacle"):
             book = PROP_BOOKS.get(bk.get("key"))
             if not book:
                 continue
@@ -324,7 +327,7 @@ def add_all(league: str, events: list[dict], now: float | None = None) -> dict:
         sp, lg = BOOKMAKER[league]
         jobs.append(("bookmakereu", f"/api/v2/bookmaker/{sp}", {"league": lg}, lambda b: add_bookmaker(soon, b, now)))
     if league in PROPS:
-        jobs.append(("props", f"/api/v1/{PROPS[league]}/props", {"books": "fanduel,draftkings,caesars,novig,betmgm"},
+        jobs.append(("props", f"/api/v1/{PROPS[league]}/props", {"books": "pinnacle,fanduel,draftkings,caesars,novig,betmgm"},
                      lambda b: add_props(league, soon, b, now)))
     if league in PREDICT:
         jobs.append(("underdogpredict", f"/api/v2/underdogpredict/{PREDICT[league]}", {}, lambda b: add_predict(soon, b, now)))

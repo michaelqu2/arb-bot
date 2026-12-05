@@ -6377,3 +6377,12 @@ chance, converted to the app's number]); the row shows "est. from DraftKings 2.5
 "Estimated from" table. Long explanations became "!" hover tips (Michael: "add like ! ... pops up all the words when you
 hover"): `tip(html)` in screener.html + one floating #tipbox (hover / focus / tap); `tipify()` turns every sidebar
 `.help` into a "!" on its setting's label after each render - applies to the +EV and arbs pages too.
+Same day: (1) Pinnacle props were MISSING from every pick'em line since 2026-12-03 ~11am PT - Owls' own Pinnacle feed
+(/api/v2/pinnacle, bot/owls_pinnacle.py) stopped carrying player props; Owls' props feed (/api/v1/{sport}/props) still
+lists them, so `owls_books` now asks it for pinnacle too (processed first). Back on ~200-400 lines at once. (2) 0.5
+lines need 2+ books at the app's number (one book alone: no price) and are never estimated from a nearby number - in
+the pick test, 0.5 lines priced by ONE book at 2%+ were -14.5% at kickoff (82 picks), 2+ books +0.4%, 1.5 lines fine.
+(3) Fewer "!" (Michael: "use them at appropriate time"): only help texts of 140+ characters become one; short ones stay
+text; a few become underlined hover text (`tip(html, label)`), e.g. a nearby row's "from DraftKings 2.5...".
+Polymarket US prop prices were thin that evening (~40 streamed markets vs ~480) - its market list comes through Owls,
+slowed near the end of the MVP budget; should recover on Hall of Fame.

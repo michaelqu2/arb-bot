@@ -215,6 +215,8 @@
     border: 1px solid var(--border-2); background: var(--panel); color: var(--muted); font: 700 11px var(--sans); cursor: help; vertical-align: middle; line-height: 1; }
   .tip:hover, .tip:focus { color: var(--fg, inherit); border-color: var(--muted); outline: none; }
   .help.tiponly { margin: 0 !important; display: inline; }
+  .tip.tipt { width: auto; height: auto; border: 0; border-radius: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit;
+    text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; vertical-align: baseline; }
   #tipbox { position: fixed; z-index: 100; background: var(--panel); border: 1px solid var(--border-2); border-radius: 10px; padding: 10px 12px;
     box-shadow: 0 10px 30px rgba(0,0,0,.22); font: 400 12.5px/1.5 var(--sans); color: inherit; text-transform: none; letter-spacing: 0; }
   #tipbox table { font-size: 12px; } #tipbox td, #tipbox th { padding: 2px 8px 2px 0; text-align: left; }
@@ -1027,8 +1029,8 @@ function renderPkRes() {
   const rng = v => v && v.lo != null ? `<span class="dim">${sgn(v.lo)} to ${sgn(v.hi)}%</span>` : '<span class="dim">too few to call</span>';
   const one = (v, lbl) => v ? `<div><div class="pr-l">${lbl}</div><div class="pr-v ${cls(v.m)}">${sgn(v.m)}%</div>${rng(v)}<div class="dim">${v.n} picks · ${v.games} games</div></div>` : `<div><div class="pr-l">${lbl}</div><div class="pr-v">—</div></div>`;
   const st = q => q ? `<span class="pr-st ${q.status}">${{holding: 'holding up', failing: 'not working', early: 'too early', unclear: 'unclear'}[q.status] || q.status}</span> <span class="dim">${q.progress ? `${q.progress.have} of ${q.progress.need} ${q.progress.unit}` : ''}</span>` : '';
-  const block = (q, title, why) => `<div class="pr-b"><div class="pr-h"><b>${title}</b> ${tip(why)} ${st(q)}</div><div class="pr-g">${one(f(q, 0), q && q.key === 'nearby' ? 'Actual result per $1' : 'Price moved your way by kickoff')}${one(f(q, 1), q && q.key === 'nearby' ? '+EV the page showed' : 'Actual result per $1 (noisy)')}</div></div>`;
-  el.innerHTML = `<details ${S.pkResOpen === false ? '' : 'open'} id="pkResD"><summary>How these picks have done ${tip('Last 30 days. Every pick the page shows is recorded as a paper bet and judged at kickoff and by the result.')} <span class="dim">· <a href="/questions" data-stop="1">all charts ›</a></span></summary><div class="pr">
+  const block = (q, title, why) => `<div class="pr-b"><div class="pr-h">${tip(why, `<b>${title}</b>`)} ${st(q)}</div><div class="pr-g">${one(f(q, 0), q && q.key === 'nearby' ? 'Actual result per $1' : 'Price moved your way by kickoff')}${one(f(q, 1), q && q.key === 'nearby' ? '+EV the page showed' : 'Actual result per $1 (noisy)')}</div></div>`;
+  el.innerHTML = `<details ${S.pkResOpen === false ? '' : 'open'} id="pkResD"><summary>How these picks have done <span class="dim">· last 30 days, every pick shown is paper-tested· <a href="/questions" data-stop="1">all charts ›</a></span></summary><div class="pr">
     ${block(PKQ.ent, 'Entries, exchange agrees', 'Underdog standard-entry picks where a betting exchange at the same number also says 2%+. The "price moved" number is the main test: it isn\'t luck-dependent like wins and losses.')}
     ${block(PKQ.sgl, 'Single picks, exchange agrees', 'Underdog own-price picks, same filter, each judged on its own price.')}
     ${block(PKQ.near, 'Priced from a nearby number', 'Lines no book had at the app\'s number, estimated from nearby numbers. Estimate refit Dec 4: lines 6+ now trust the conversion fully, small lines are capped.')}
@@ -1048,7 +1050,7 @@ function nearbyFrom(x) {
     <table><tr><th>Book</th><th>Its line</th><th>${side} there</th><th>→ at ${x.line}</th></tr>${src.map(s => `<tr><td>${esc(nameOf(s.bk))}</td><td>${s.l}</td><td>${pct(s.p, 1)}</td><td>${pct(s.q, 1)}</td></tr>`).join('')}
     <tr><td><b>Estimate</b></td><td>${x.line}</td><td></td><td><b>${pct(x.p, 1)}</b></td></tr></table>`;
   const short = src.slice(0, 2).map(s => `${esc(nameOf(s.bk))} ${s.l}`).join(', ') + (src.length > 2 ? ` +${src.length - 2}` : '');
-  return `<span class="nbf">from ${short} ${tip(table)}</span>`;
+  return tip(table, `from ${short}`);
 }
 function accTable() {
   if (!PKA || !PKA.by_edge) return '';
@@ -1063,7 +1065,8 @@ function accTable() {
 // Hover "!" tips (2026-12-04, Michael: "add like ! ... that pops up all the words when you hover over so it doesn't
 // take up as much space"). tip(html) returns a small button; one floating box shows its text on hover / focus / tap.
 const TIPS = new Map(); let TIPN = 0;
-function tip(html, label = '!') { TIPS.set(++TIPN, html); return `<button type="button" class="tip" data-tipid="${TIPN}" aria-label="More info">${label}</button>`; }
+// label '!' = a small round button; any other label = that text itself, underlined, is the hover target
+function tip(html, label = '!') { TIPS.set(++TIPN, html); return `<button type="button" class="tip${label === '!' ? '' : ' tipt'}" data-tipid="${TIPN}" aria-label="More info">${label}</button>`; }
 function tipGc() {                           // forget tips no longer on the page (rows re-render every few seconds)
   if (TIPS.size < 3000) return;
   const live = new Set([...document.querySelectorAll('.tip[data-tipid]')].map(b => +b.dataset.tipid));
@@ -1086,7 +1089,7 @@ function tipHost(el) {
 }
 function tipify(root = document) {          // every sidebar/help paragraph -> a "!" next to its label
   for (const el of root.querySelectorAll('.help:not([id]):not(.tipped)')) {
-    if (!el.textContent.trim() || el.querySelector('input,button,select,a.btn')) continue;
+    if (el.textContent.trim().length < 140 || el.querySelector('input,button,select,a.btn')) continue;   // short help stays as text
     el.classList.add('tipped');
     const t = tip(el.innerHTML), host = tipHost(el);
     if (host) { el.remove(); host.insertAdjacentHTML('beforeend', ' ' + t); } else { el.innerHTML = t; el.classList.add('tiponly'); }
