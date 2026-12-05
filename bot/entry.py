@@ -94,10 +94,12 @@ def price(p: dict, line: float, side: str, now: float) -> dict:
     chance = 0.5 * mean(sharp) + 0.5 * mean(rest) if sharp and rest else mean(at) if at else None
     est = False
     if chance is None and not live and p.get("ls_stat"):
-        mv = [x for k, v in q.items() if abs(v[0] - line) <= max(1.0, .2 * line)
+        mv = [(x, abs(x - v[1])) for k, v in q.items() if abs(v[0] - line) <= max(1.0, .2 * line)
               and (x := line_shift.prob_at_line(v[1], v[0], line, "higher", p["ls_stat"])) is not None and .05 <= x <= .95]
-        if len(mv) >= 2:
-            chance, est = sum(mv) / len(mv), True
+        # the same trust rule as the board (ev_screener.nearby_estimate, refit 2026-12-04 on graded lab lines)
+        ne = es.nearby_estimate(sum(x for x, _ in mv) / len(mv), sum(j for _, j in mv) / len(mv), line) if len(mv) >= 2 else None
+        if ne:
+            chance, est = ne[0], True
     books = sorted(({"book": k, "name": es.book_name(k), "line": v[0], "p": round(f(v[1]), 4), "age": round(now - v[2]), "at": k in at, "sharp": k in es.SHARP_BOOKS}
                     for k, v in q.items()), key=lambda b: (not b["at"], not b["sharp"], b["name"]))
     nums = [v[0] for v in q.values()]
@@ -395,8 +397,10 @@ def auto(app: str, n: int) -> dict:
 def save(b: dict) -> dict:
     legs = [{k: lg.get(k) for k in ("key", "player", "stat", "game", "line", "side", "mult", "p", "live", "start")} for lg in b.get("legs") or []]
     stake, payout = float(b["stake"]), float(b["payout"])
-    if not 2 <= len(legs) <= 8 or not 0 < stake <= 10000 or payout <= 1 or b.get("app") not in APPS:
-        raise ValueError("an entry needs 2-8 picks, an amount, a payout and an app")
+    # a single pick (2026-12-04): Underdog own-price lines can be played on their own, paying stake x price
+    lo = 1 if b.get("app") == "underdog" else 2
+    if not lo <= len(legs) <= 8 or not 0 < stake <= 10000 or payout <= 1 or b.get("app") not in APPS:
+        raise ValueError("an entry needs 2-8 picks (an Underdog single: 1), an amount, a payout and an app")
     ch = 1.0
     for lg in legs:
         ch *= float(lg["p"] or 0)

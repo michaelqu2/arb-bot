@@ -85,16 +85,23 @@ def test_nearby_number_only_when_no_book_at_it():
     o = _side({"fanduel": ("-110", 20.5), "draftkings": ("-110", 20.5)})
     u = _side({"fanduel": ("-110", 20.5), "draftkings": ("-110", 20.5)})
     r = es.pickem_fair(o, u, 19.5, "points", True)
-    assert r["n_best"] == 0 and r["fair_basis"] == "nearby" and r["need_edge"] == .05
+    assert r["n_best"] == 0 and r["fair_basis"] == "nearby" and r["need_edge"] == .04
     raw = sum(r["moved"].values()) / len(r["moved"])
-    k, bar = es.nearby_trust(r["nearby_jump"], 19.5)
-    assert raw > .5 and abs(r["p_over_best"] - (.5 + k * (raw - .5))) < 1e-9 and r["need_edge"] == bar
+    k, bar, cap = es.nearby_trust(r["nearby_jump"], 19.5)
+    assert raw > .5 and abs(r["p_over_best"] - min(.5 + k * (raw - .5), cap)) < 1e-9 and r["need_edge"] == bar
 
 
 def test_nearby_trust_depends_on_jump_and_line():
-    assert es.nearby_trust(.05, 20.5) == (es.PICKEM_NEARBY_SHRINK, .05)
-    assert es.nearby_trust(.15, 20.5) == (.80, .05)
-    assert es.nearby_trust(.25, 20.5) == (.60, .08)
+    assert es.nearby_trust(.05, 20.5) == (1.0, .04, .85)       # lines 6+: the converted chance as is (refit 2026-12-04)
+    assert es.nearby_trust(.15, 20.5) == (1.0, .04, .85)
+    assert es.nearby_trust(.25, 20.5) == (.85, .05, .80)
     assert es.nearby_trust(.40, 20.5) is None
-    assert es.nearby_trust(.05, 1.5) == (.60, .08)          # small lines: little trust
-    assert es.nearby_trust(.05, 3.5) == (.75, .05)
+    assert es.nearby_trust(.05, 1.5) == (.60, .08, .70)        # small lines: little trust, capped
+    assert es.nearby_trust(.05, 3.5) == (.90, .05, .75)
+
+
+def test_nearby_estimate_caps_small_lines():
+    p, bar = es.nearby_estimate(.90, .1, 1.5)
+    assert abs(p - .70) < 1e-9 and bar == .08                  # .5 + .6 * .4 = .74 -> capped at 70%
+    p, _ = es.nearby_estimate(.10, .1, 1.5)
+    assert abs(p - .30) < 1e-9                                 # same cap on the under side

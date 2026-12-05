@@ -575,24 +575,41 @@ def exchanges_disagree(book: str, fairs: dict, mkt: dict, qa: dict, qb: dict, fl
 
 
 PICKEM_NEED_EDGE = {"3+": 0.02, "1-2": 0.04, "nearby": 0.05}   # edge to demand per pick, by how it was priced
-PICKEM_NEARBY_SHRINK = 0.88
+PICKEM_NEARBY_SHRINK = 1.0   # lines 6+, small jump: no pull (refit 2026-12-04, see nearby_trust)
 
 
 def nearby_trust(jump: float, line: float):
-    """(how much of the converted move away from 50% to keep, edge to demand) for a price moved
-    from a nearby number, or None to not use it. Measured 2026-12-02 on 464 graded props priced
-    only from a nearby number (Michael: "it should be adjusted depend on the line"): small jumps were
-    right (moved 5-20 pts: said 58-65%, hit 58-70%); big jumps ran high (20-35 pts: said 73%, hit 66%);
-    lines under 2 ran very high (said 74%, hit 61% - a count of 0-2 depends on playing time more than
-    any shape captures). Pure."""
+    """(how much of the converted move away from 50% to keep, edge to demand, highest chance allowed) for a price
+    moved from a nearby number, or None to not use it.
+
+    Refit 2026-12-04 (tools/nearby_fit.py; Michael: "more accurate for estimate line") on every graded pick'em-lab
+    line with NO book at the app's number (789 lines, 25 games), against what happened:
+      - lines 6+: the plain converted estimate was, if anything, too CAUTIOUS (said 56%, hit 62%; said 65%, hit 68%)
+        - the old pull toward 50% (x0.88 / x0.80) threw real information away, so it's gone for small jumps;
+        big jumps (20+ pts) still run a little high (said 66%, hit 58%) and keep x0.85;
+      - lines 2-6: right up to ~75%, above that high (said 83%, hit 65%): x0.9, capped at 75%;
+      - lines under 2: too confident (said 75%, hit 67%; 83% -> 71%): x0.6, capped at 70% - a count of 0-2 depends
+        on playing time more than any shape captures.
+    Still a small sample; re-run tools/nearby_fit.py as the lab grows. Pure."""
     if jump >= 0.35:
         return None
-    keep, bar = (PICKEM_NEARBY_SHRINK, 0.05) if jump < 0.10 else (0.80, 0.05) if jump < 0.20 else (0.60, 0.08)
     if line < 2:
-        keep, bar = min(keep, 0.60), 0.08
-    elif line < 6:
-        keep = min(keep, 0.75)
-    return keep, bar
+        return 0.60, 0.08, 0.70
+    if line < 6:
+        return (0.90, 0.05, 0.75) if jump < 0.20 else (0.80, 0.06, 0.75)
+    return (PICKEM_NEARBY_SHRINK, 0.04, 0.85) if jump < 0.20 else (0.85, 0.05, 0.80)
+
+
+def nearby_estimate(raw: float, jump: float, line: float):
+    """(over chance, edge to demand) from the raw converted nearby estimate, or None. Pure."""
+    t = nearby_trust(jump, line)
+    if not t:
+        return None
+    keep, bar, cap = t
+    p = 0.5 + keep * (raw - 0.5)
+    return min(max(p, 1 - cap), cap), bar
+
+
 SINGLE_BOOK_CAP = 0.60      # one book alone: a side from 60% up is pulled in ...
 SINGLE_BOOK_KEEP = 0.25     # ... keeping a quarter of the part above 60% (max 3.75 pts, at 65%) ...
 SINGLE_BOOK_TOP = 0.75      # ... tapering back to no change at 75%: only where it was measured
@@ -694,8 +711,7 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     if not at and moved and is_player:
         nearby = nearby_trust(sum(jumps.values()) / len(jumps), ln)
         if nearby:
-            k, bar = nearby
-            best = 0.5 + k * (sum(moved.values()) / len(moved) - 0.5)
+            best = nearby_estimate(sum(moved.values()) / len(moved), sum(jumps.values()) / len(jumps), ln)[0]
             basis = "nearby"
     return {"p_over_best": best, "n_best": len(at), "best_books": at,
             "fair_basis": basis, "need_edge": nearby[1] if basis == "nearby" else PICKEM_NEED_EDGE.get(basis),

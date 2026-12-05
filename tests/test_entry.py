@@ -58,7 +58,7 @@ def leg(k, line=24.5, side="over", **x):
 
 def test_placed_entries_save_settle_and_delete(monkeypatch):
     with pytest.raises(ValueError):
-        en.save({"app": "underdog", "stake": 10, "payout": 3.5, "legs": [leg("A|o")]})
+        en.save({"app": "underdog_std", "stake": 10, "payout": 3.5, "legs": [leg("A|o")]})   # an entry needs 2+ (a single is "underdog")
     i = en.save({"app": "underdog", "stake": 10, "payout": 3.5, "legs": [leg("A|o"), leg("B|o", side="under")]})["id"]
     j = en.save({"app": "underdog", "stake": 20, "payout": 3.5, "legs": [leg("A|o"), leg("B|o")]})["id"]
     ev = [{"eventID": "A", "odds": {"o": {"score": 30}}}, {"eventID": "B", "odds": {"o": {"score": 20}}}]

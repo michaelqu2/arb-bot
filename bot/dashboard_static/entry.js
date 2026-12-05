@@ -6,12 +6,12 @@ const Entry = (function () {
   const PAY = {underdog: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1}, underdog_std: {2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1},   // Underdog: each pick's price (standard = x1.871), multiplied
                prizepicks: {2: 3, 3: 5, 4: 10, 5: 20, 6: 37.5}, sleeper: {2: 3.17, 3: 5.64, 4: 10.04, 5: 17.87, 6: 31.81}, pick6: {2: 3, 3: 6, 4: 10, 5: 20, 6: 40}};
   const SURE = {underdog: [2, 5]};                                  // confirmed on your own entries
-  let T = {app: 'underdog_std', legs: [], stake: 10, pay: null, appPay: null, open: true, n: 2};
+  let T = {app: 'underdog_std', legs: [], stake: 10, pay: null, appPay: null, open: true, n: 2, singles: [], sStake: 10};
   const MULTIPLY = new Set(['underdog', 'underdog_std']);   // the entry pays the picks' prices multiplied ... nominally
   try { T = {...T, ...JSON.parse(localStorage.getItem('entryTray') || '{}')}; } catch (e) { /* default */ }
   const save = () => { try { localStorage.setItem('entryTray', JSON.stringify(T)); } catch (e) { /* not saved */ } };
   let GAP = null;                                                  // Underdog's payout vs the product, from your placed entries
-  let PR = [], PRTS = 0, SEQ = 0, CK = null, RES = [], LB = null, PL = null, LAPP = '';
+  let PRS = [], SSEQ = 0, PR = [], PRTS = 0, SEQ = 0, CK = null, RES = [], LB = null, PL = null, LAPP = '';
   const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const P = (x, d = 1) => x == null ? '—' : (100 * x).toFixed(d) + '%', SG = x => x == null ? '—' : (x >= 0 ? '+' : '') + (100 * x).toFixed(1) + '%', C = x => x == null ? '' : x >= 0 ? 'pos' : 'neg';
   const hl = s => s === 'over' ? 'Higher' : 'Lower', when = t => t ? new Date(1000 * t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : '';
@@ -21,6 +21,36 @@ const Entry = (function () {
   const need = (app, n, mult) => { const m = (PAY[app] || PAY.underdog)[n]; return m ? Math.pow(1 / m, 1 / n) / (mult || 1) : null; };
 
   function has(l) { return T.legs.some(x => id(x) === id(l)); }
+  // --- single picks (2026-12-04, Michael: "allow me to place single bets too"): Underdog own-price lines, each played
+  // on its own at its price - stake x price if it hits. Kept beside the entry, priced the same way.
+  T.singles = T.singles || [];
+  function hasSingle(l) { return T.singles.some(x => id(x) === id(l)); }
+  function addSingle(l) {
+    const k = T.singles.findIndex(x => id(x) === id(l));
+    if (k >= 0) { T.singles.splice(k, 1); PRS.splice(k, 1); }
+    else { if (T.singles.length >= 12) return toast('12 singles at most'); T.singles.push({...l, app: 'underdog', stake: T.sStake || 10}); }
+    T.open = true; save(); tray(); repriceSingles();
+  }
+  async function repriceSingles() {
+    if (!T.singles.length) return;
+    const seq = ++SSEQ; let r;
+    try { r = await post('/api/entry/price', {legs: T.singles}); } catch (e) { return; }
+    if (seq !== SSEQ || r.error) return;
+    PRS = r.legs; T.singles.forEach((l, i) => { if (PRS[i] && PRS[i].p != null) l.p = PRS[i].p; }); save(); tray();
+  }
+  function singleRows() {
+    return T.singles.map((l, i) => {
+      const r = PRS[i] || {}, p = r.p != null ? r.p : l.p, price = +l.mult || 1, ev = p != null ? p * price - 1 : null;
+      return `<div class="tr-leg${r.app && !r.app.same ? ' bad' : ''}"><div><b>${esc(l.player)}</b> <span class="pkside ${l.side === 'over' ? 'o' : 'u'}">${l.side === 'over' ? '▲' : '▼'} ${hl(l.side)} ${l.line}</span> ${esc(l.stat)}<div class="dim">${esc(l.game)}${l.start ? ', ' + when(l.start) : ''} · hits <b>${P(p, 0)}</b>${r.n ? ` (${r.n} book${r.n === 1 ? '' : 's'})` : r.est ? ' (nearby est.)' : r.n === 0 ? ' (estimated from nearby numbers)' : ''} · needs ${P(1 / price, 0)}</div>${r.app && !r.app.same ? `<div class="tr-up">Underdog now shows ${r.app.line}${r.app.mult != null ? ` at x${(+r.app.mult).toFixed(2)}` : ''} <button class="btn sm" data-e="supd" data-i="${i}">Update</button></div>` : ''}</div>
+        <label class="dim">price x<input class="field" data-sm="${i}" type="number" step="0.01" min="1.01" value="${price.toFixed(2)}"></label><label class="dim">$<input class="field" data-ss="${i}" type="number" step="1" min="1" value="${l.stake}"></label>
+        <span class="mono" title="wins $${(l.stake * price).toFixed(2)}">${ev == null ? '—' : `<span class="${C(ev)}">${SG(ev)}</span>`}<div class="dim">wins $${(l.stake * price).toFixed(2)}</div></span><button class="x" data-e="srm" data-i="${i}" aria-label="Remove">×</button></div>`;
+    }).join('');
+  }
+  function singlesSum() {
+    let st = 0, exp = 0, ok = true;
+    T.singles.forEach((l, i) => { const p = (PRS[i] && PRS[i].p != null) ? PRS[i].p : l.p; st += +l.stake || 0; if (p == null) ok = false; else exp += (+l.stake || 0) * (p * (+l.mult || 1) - 1); });
+    return {st, exp: ok ? exp : null};
+  }
   function add(l) {
     if (has(l)) return remove(id(l));
     if (T.legs.length && T.legs[0].app !== l.app) {
@@ -49,6 +79,11 @@ const Entry = (function () {
     const ok = n >= 2 && ps.every(x => x != null), ch = ok ? ps.reduce((a, x) => a * x, 1) : null;
     return {n, ps, mult, pay, product, ch, ev: ok && pay > 1 ? pay * ch - 1 : null};
   }
+  function dist(ps) {                                   // chance of exactly k hits, k = 0..n
+    let d = [1];
+    for (const p of ps) { const nd = new Array(d.length + 1).fill(0); d.forEach((v, k) => { nd[k] += v * (1 - p); nd[k + 1] += v * p; }); d = nd; }
+    return d;
+  }
   function warns(N) {
     const w = [], games = T.legs.map(l => l.game), pls = T.legs.map(l => l.player);
     if (new Set(pls).size < pls.length) w.push('The same player is in twice; most apps don\'t allow it.');
@@ -68,15 +103,18 @@ const Entry = (function () {
     const el = $('tray'); if (!el) return;
     const N = numbers(), w = warns(N), f = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : null;
     el.classList.toggle('shut', !T.open);
-    const head = `<button class="tr-head" data-e="toggle"><span><b>${APPN[T.app]} entry</b> <span class="dim">${N.n ? N.n + ' pick' + (N.n > 1 ? 's' : '') : 'empty'}</span></span><span class="tr-big ${C(N.ev)}">${N.ev == null ? (N.n === 1 ? 'add one more' : N.n ? 'pricing…' : '') : SG(N.ev) + ' EV'}</span><span class="dim">${T.open ? 'Hide' : 'Show'}</span></button>`;
+    const SS = singlesSum();
+    const head = `<button class="tr-head" data-e="toggle"><span><b>${APPN[T.app]} entry</b> <span class="dim">${N.n ? N.n + ' pick' + (N.n > 1 ? 's' : '') : 'empty'}${N.ch != null ? ' · hits ' + P(N.ch, 0) : ''}</span>${T.singles.length ? ` <span class="dim">· <b>${T.singles.length} single${T.singles.length > 1 ? 's' : ''}</b> $${SS.st.toFixed(0)}${SS.exp != null ? `, expected ${SS.exp >= 0 ? '+' : '−'}$${Math.abs(SS.exp).toFixed(2)}` : ''}</span>` : ''}</span><span class="tr-big ${C(N.ev)}">${N.ev == null ? (N.n === 1 ? 'add one more' : N.n ? 'pricing…' : '') : SG(N.ev) + ' EV'}</span><span class="dim">${T.open ? 'Hide' : 'Show'}</span></button>`;
+    const singles = T.singles.length ? `<div class="tr-sec"><div class="tr-st"><b>Singles</b> <span class="dim">each pick on its own at its price · Underdog own-price lines</span><span class="sp"></span><button class="btn sm" data-e="sclear">Clear</button><button class="btn sm primary" data-e="splaced">I placed ${T.singles.length > 1 ? 'these' : 'it'}</button></div>${singleRows()}
+      <div class="tr-sum"><span>Total <b class="mono">$${SS.st.toFixed(2)}</b></span><span>Expected <b class="mono ${C(SS.exp)}">${SS.exp == null ? '—' : (SS.exp >= 0 ? '+' : '−') + '$' + Math.abs(SS.exp).toFixed(2)}</b></span><span class="dim">chance at least one hits ${(() => { let q = 1, ok = true; T.singles.forEach((l, i) => { const p = (PRS[i] && PRS[i].p != null) ? PRS[i].p : l.p; if (p == null) ok = false; else q *= 1 - p; }); return ok ? P(1 - q, 0) : '—'; })()}</span></div></div>` : '';
     const legs = T.legs.map((l, i) => {
       const r = PR[i] || {}, nd = need(T.app, Math.max(2, N.n), l.mult), e = r.p != null && nd ? r.p / nd - 1 : null;
-      return `<div class="tr-leg${r.app && !r.app.same ? ' bad' : ''}"><div><b>${esc(l.player)}</b> <span class="pkside ${l.side === 'over' ? 'o' : 'u'}">${l.side === 'over' ? '▲' : '▼'} ${hl(l.side)} ${l.line}</span> ${esc(l.stat)}${l.live ? ' <span class="tag live">live</span>' : ''}<div class="dim">${esc(l.game)}${l.start && !l.live ? ', ' + when(l.start) : ''} · ${r.p == null ? '—' : `${P(r.p)} (${r.n} book${r.n === 1 ? '' : 's'}${r.age != null ? ', ' + sec(r.age) + ' old' : ''})`}</div>${r.app && !r.app.same ? `<div class="tr-up">${APPN[l.app]} now shows ${r.app.line}${r.app.mult != null ? ` paying x${(+r.app.mult).toFixed(2)}` : ''} <button class="btn sm" data-e="upd" data-i="${i}">Update</button></div>` : ''}</div>
+      return `<div class="tr-leg${r.app && !r.app.same ? ' bad' : ''}"><div><b>${esc(l.player)}</b> <span class="pkside ${l.side === 'over' ? 'o' : 'u'}">${l.side === 'over' ? '▲' : '▼'} ${hl(l.side)} ${l.line}</span> ${esc(l.stat)}${l.live ? ' <span class="tag live">live</span>' : ''}<div class="dim">${esc(l.game)}${l.start && !l.live ? ', ' + when(l.start) : ''} · ${r.p == null ? '—' : `hits ${P(r.p)} (${r.n} book${r.n === 1 ? '' : 's'}${r.est ? ', nearby est.' : ''}${r.age != null ? ', ' + sec(r.age) + ' old' : ''})`}</div>${r.app && !r.app.same ? `<div class="tr-up">${APPN[l.app]} now shows ${r.app.line}${r.app.mult != null ? ` paying x${(+r.app.mult).toFixed(2)}` : ''} <button class="btn sm" data-e="upd" data-i="${i}">Update</button></div>` : ''}</div>
         <label class="dim">pays x<input class="field" data-m="${i}" id="m${i}" type="number" step="0.01" min="0.1" value="${(+l.mult || 1).toFixed(2)}"></label><span class="mono ${C(e)}">${e == null ? '—' : SG(e)}</span><button class="x" data-e="rm" data-id="${esc(id(l))}" aria-label="Remove">×</button></div>`;
     }).join('');
-    el.innerHTML = head + (T.open ? `<div class="tr-body">${legs || `<p class="dim">Press <b>+ Add</b> on any pick, or let it build one: ${['underdog_std', 'sleeper', 'pick6'].map(a => `<button class="btn sm" data-e="app" data-a="${a}">${T.app === a ? '● ' : ''}${APPN[a]}</button>`).join(' ')}</p>`}
+    el.innerHTML = head + (T.open ? `<div class="tr-body">${singles}${T.singles.length ? '<div class="tr-st"><b>Entry</b></div>' : ''}${legs || `<p class="dim">Press <b>+ Entry</b> on any pick, or let it build one: ${['underdog_std', 'sleeper', 'pick6'].map(a => `<button class="btn sm" data-e="app" data-a="${a}">${T.app === a ? '● ' : ''}${APPN[a]}</button>`).join(' ')}</p>`}
       ${N.n ? `<div class="tr-sum">${MULTIPLY.has(T.app) ? `<span class="dim">picks multiplied = ${N.product.toFixed(2)}x</span><label>Underdog shows <input class="field" id="tApp" type="number" step="0.01" min="1" placeholder="${N.product.toFixed(2)}" value="${T.appPay || ''}">x</label>${T.appPay ? `<span class="dim">${SG(T.appPay / N.product - 1)} vs the product</span>` : ''}` : `<label>Pays <input class="field" id="tPay" type="number" step="0.1" min="1" value="${basePay() || ''}">x</label>${Math.abs(N.mult - 1) > .004 ? `<span class="dim">x ${N.mult.toFixed(2)} for the picks = ${N.pay.toFixed(2)}x</span>` : ''}`}
-        <label>Amount $<input class="field" id="tStake" type="number" step="1" min="1" value="${T.stake}"></label><span>Wins <b class="mono">$${(T.stake * N.pay).toFixed(2)}</b></span><span>Hits <b class="mono">${P(N.ch)}</b>${N.pay > 1 ? ` <span class="dim">needs ${P(1 / N.pay)}</span>` : ''}</span></div>` : ''}
+        <label>Amount $<input class="field" id="tStake" type="number" step="1" min="1" value="${T.stake}"></label><span>Wins <b class="mono">$${(T.stake * N.pay).toFixed(2)}</b></span><span>All ${N.n} hit <b class="mono">${P(N.ch)}</b>${N.pay > 1 ? ` <span class="dim">needs ${P(1 / N.pay)}</span>` : ''}</span>${N.ch != null && N.n >= 2 ? `<span class="dim" title="Chance of exactly that many picks hitting (picks from different games)">${dist(N.ps).map((v, k) => `${k} hit ${P(v, 0)}`).reverse().join(' · ')}</span>` : ''}</div>` : ''}
       ${w.length ? `<ul class="tr-warn">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <div class="tr-act"><button class="btn sm" data-e="auto">Fill with the best picks</button><span class="seg">${[2, 3, 4, 5].map(k => `<button data-e="n" data-n="${k}" class="${T.n === k ? 'on' : ''}">${k}</button>`).join('')}</span><span class="sp"></span>
         ${N.n ? `<button class="btn sm" data-e="clear">Clear</button><button class="btn sm" data-e="copy">Copy</button><a class="btn sm" href="${OPENURL[T.app]}" target="_blank" rel="noopener">Open ${APPN[T.app]} ↗</a><button class="btn sm primary" data-e="placed" ${N.n < 2 ? 'disabled' : ''}>I placed it</button>` : ''}</div></div>` : '');
@@ -124,7 +162,7 @@ const Entry = (function () {
     const side = s => {
       const v = c.r && c.r[s === 'over' ? 0 : 1], nd = need(c.app, n, c.mult[s]), e = v && v.p != null && nd ? v.p / nd - 1 : null, l = leg(s);
       return `<div class="ck-side ${e != null && e > 0 ? 'good' : ''}"><div class="pkside ${s === 'over' ? 'o' : 'u'}">${s === 'over' ? '▲' : '▼'} ${hl(s)} ${c.line}</div><div class="ck-p">${v && v.p != null ? P(v.p) : '—'}</div><div class="dim">needs ${P(nd)} ${n > 2 ? `(${n} picks)` : ''}</div><div class="mono ${C(e)}">${e == null ? '' : SG(e) + ' edge'}</div>
-        <label class="dim">pick pays x<input class="field" id="ckm_${s}" data-cm="${s}" type="number" step="0.01" min="0.1" value="${c.mult[s]}"></label><button class="btn sm ${has(l) ? 'on' : ''}" data-e="ckadd" data-s="${s}">${has(l) ? '✓ Added' : '+ Add ' + hl(s)}</button></div>`;
+        <label class="dim">pick pays x<input class="field" id="ckm_${s}" data-cm="${s}" type="number" step="0.01" min="0.1" value="${c.mult[s]}"></label><button class="btn sm ${has(l) ? 'on' : ''}" data-e="ckadd" data-s="${s}">${has(l) ? '✓ Entry' : '+ Entry'}</button>${c.app === 'underdog' ? `<button class="btn sm ${hasSingle(l) ? 'on' : ''}" data-e="ckone" data-s="${s}">${hasSingle(l) ? '✓ Single' : '+ Single'}</button>` : ''}</div>`;
     };
     const bk = r ? r.books.slice(0, 14).map(b => `<tr class="${b.at ? '' : 'off'}"><td>${esc(b.name)}${b.sharp ? ' <span class="tag">sharp</span>' : ''}</td><td class="r mono">${b.line}</td><td class="r mono">${P(b.p)}</td><td class="r mono">${P(1 - b.p)}</td><td class="r dim">${sec(b.age)}</td></tr>`).join('') : '';
     const msg = !r ? 'Reading the books…' : r.gone ? 'No book prices this right now.' : r.p == null ? `No ${c.live ? 'live ' : ''}book is at ${c.line}.${r.number != null ? ` The books' number is <b>${r.number}</b>${r.number !== c.line ? `, so ${r.number > c.line ? 'Higher' : 'Lower'} is the easier side, but there's no exact chance.` : '.'}` : ''}` : r.est ? 'No book at this exact number; estimated from nearby numbers, so treat it carefully.' : `${r.n} book${r.n === 1 ? '' : 's'} at this number${r.n_sharp ? `, ${r.n_sharp} sharp` : ''}${r.spread != null ? `, within ${(100 * r.spread).toFixed(1)} points` : ''}${r.age != null ? `, newest ${sec(r.age)} old` : ''}.${r.n === 1 ? ' One book only, so don\'t lean on it.' : ''}${c.live && r.age > 30 ? ' Live prices over 30 seconds old can be wrong.' : ''}`;
@@ -157,9 +195,9 @@ const Entry = (function () {
   function placedTab() {
     const el = $('pkPlaced'); if (!el || !PL) return;
     const d = PL.returned - PL.staked;
-    el.innerHTML = `<h3>Entries you placed</h3><p class="dim">Saved with "I placed it". Each pick is graded from the box score, and the chance at the start shows whether the price held up.</p>
+    el.innerHTML = `<h3>Entries and singles you placed</h3><p class="dim">Saved with "I placed it". Each pick is graded from the box score, and the chance at the start shows whether the price held up.</p>
       ${PL.done ? `<p><b>${PL.won}-${PL.done - PL.won}</b>, <span class="${C(d)}">${d >= 0 ? '+' : '-'}$${Math.abs(d).toFixed(2)}</span> on $${PL.staked.toFixed(0)}</p>` : ''}
-      ${PL.entries.length ? PL.entries.map(e => `<div class="pl"><div><b>${APPN[e.app] || e.app}</b> $${e.stake.toFixed(2)} at ${e.payout.toFixed(2)}x${e.live ? ' <span class="tag live">live</span>' : ''} <span class="dim">${new Date(1000 * e.ts).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</span> <span class="${e.result === 'won' ? 'pos' : e.result === 'lost' ? 'neg' : 'dim'}">${e.result === 'won' ? 'Won $' + e.won.toFixed(2) : e.result === 'lost' ? 'Lost' : e.result === 'check' ? 'A pick pushed, check the app' : 'Open'}</span><button class="x" data-e="pdel" data-id="${e.id}" aria-label="Delete">×</button></div>
+      ${PL.entries.length ? PL.entries.map(e => `<div class="pl"><div><b>${e.legs.length === 1 ? 'Underdog single' : (APPN[e.app] || e.app)}</b> $${e.stake.toFixed(2)} at ${e.payout.toFixed(2)}x${e.live ? ' <span class="tag live">live</span>' : ''} <span class="dim">${new Date(1000 * e.ts).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</span> <span class="${e.result === 'won' ? 'pos' : e.result === 'lost' ? 'neg' : 'dim'}">${e.result === 'won' ? 'Won $' + e.won.toFixed(2) : e.result === 'lost' ? 'Lost' : e.result === 'check' ? 'A pick pushed, check the app' : 'Open'}</span><button class="x" data-e="pdel" data-id="${e.id}" aria-label="Delete">×</button></div>
         <div class="dim">EV when placed ${e.chance ? SG(e.payout * e.chance - 1) : '—'}${e.close_chance ? `, at the start ${SG(e.payout * e.close_chance - 1)}` : ''}</div><ul>${e.legs.map(l => `<li>${esc(l.player)} ${hl(l.side)} ${l.line} ${esc(l.stat)} <span class="dim">${P(l.p)}${l.close_p ? ' → ' + P(l.close_p) : ''}</span> ${l.result ? `<b class="${l.result === 'win' ? 'pos' : l.result === 'loss' ? 'neg' : ''}">${l.result} (${l.actual})</b>` : ''}</li>`).join('')}</ul></div>`).join('') : '<p class="dim">None yet.</p>'}`;
   }
 
@@ -184,6 +222,19 @@ const Entry = (function () {
     const d = b.dataset;
     switch (d.e) {
       case 'toggle': T.open = !T.open; save(); tray(); break;
+      case 'srm': T.singles.splice(+d.i, 1); PRS.splice(+d.i, 1); save(); tray(); if (typeof renderList === 'function') renderList(); break;
+      case 'sclear': T.singles = []; PRS = []; save(); tray(); if (typeof renderList === 'function') renderList(); break;
+      case 'supd': { const a = PRS[+d.i] && PRS[+d.i].app; if (a) { T.singles[+d.i].line = a.line; if (a.mult != null) T.singles[+d.i].mult = a.mult; save(); tray(); repriceSingles(); } break; }
+      case 'splaced': {
+        let bad = 0;
+        for (const [i, l] of T.singles.entries()) {
+          const r = await post('/api/entry/placed', {app: 'underdog', stake: +l.stake, payout: +l.mult, product: +l.mult, legs: [{...l, p: PRS[i] && PRS[i].p != null ? PRS[i].p : l.p}]});
+          if (r.error) { bad++; toast(r.error); }
+        }
+        if (!bad) { T.singles = []; PRS = []; save(); tray(); toast('Saved. They\'re under Placed'); loadPlaced(); if (typeof renderList === 'function') renderList(); }
+        break;
+      }
+      case 'ckone': { const l = leg(d.s); addSingle({...l, app: 'underdog'}); ckDraw(); break; }
       case 'rm': remove(d.id); break;
       case 'upd': { const a = PR[+d.i] && PR[+d.i].app; if (a) { T.legs[+d.i].line = a.line; if (a.mult != null) T.legs[+d.i].mult = a.mult; save(); tray(); reprice(); } break; }
       case 'app': T.app = d.a; T.legs = []; save(); tray(); break;
@@ -213,6 +264,8 @@ const Entry = (function () {
     if (t.id === 'tPay') { T.pay = +t.value || null; save(); sum(); }
     else if (t.id === 'tApp') { T.appPay = +t.value > 1 ? +t.value : null; save(); sum(); }
     else if (t.id === 'tStake') { T.stake = +t.value || 0; save(); sum(); }
+    else if (t.dataset && t.dataset.sm != null) { T.singles[+t.dataset.sm].mult = +t.value || 1; save(); sum(); }
+    else if (t.dataset && t.dataset.ss != null) { T.singles[+t.dataset.ss].stake = +t.value || 0; T.sStake = +t.value || T.sStake; save(); sum(); }
     else if (t.dataset && t.dataset.m != null) { T.legs[+t.dataset.m].mult = +t.value || 1; save(); sum(); }
     else if (t.id === 'ckLine') { const v = +t.value; if (v > 0) { CK.line = v; clearTimeout(ckT); ckT = setTimeout(ckPrice, 350); } }
     else if (t.dataset && t.dataset.cm) { CK.own[t.dataset.cm] = true; CK.mult[t.dataset.cm] = +t.value || 1; clearTimeout(ckT); ckT = setTimeout(() => ckDraw(true), 500); }
@@ -221,8 +274,11 @@ const Entry = (function () {
   const sum = () => { clearTimeout(sumT); sumT = setTimeout(tray, 600); };
   function start() {
     tray(); reprice(); renderTab(); loadPlaced();
-    setInterval(() => { if (!document.hidden) reprice(); }, 6000);
+    repriceSingles();
+    setInterval(() => { if (!document.hidden) { reprice(); repriceSingles(); } }, 6000);
     setInterval(() => { if (document.hidden || typeof S === 'undefined') return; if (S.pkTab === 'live') loadLive(); if (S.pkTab === 'check' && CK) ckPrice(); }, 5000);
   }
-  return {start, renderTab, add, has, get legs() { return T.legs; }, get app() { return T.app; }, ev: () => numbers().ev, rowLeg: x => ({key: `${x.event_id}|${x.odd_id}`, app: x.book, player: x.player, stat: x.stat + (x.period ? ' ' + x.period : ''), game: x.event, live: x.live, start: x.start_ts, line: x.line, side: x.side, mult: x.mult, p: x.p})};
+  const hit = () => numbers().ch;
+  const placedSum = () => PL ? {done: PL.done, won: PL.won, staked: PL.staked, net: PL.returned - PL.staked} : null;
+  return {start, renderTab, add, has, addSingle, hasSingle, hit, placedSum, get singles() { return T.singles; }, get legs() { return T.legs; }, get app() { return T.app; }, ev: () => numbers().ev, rowLeg: x => ({key: `${x.event_id}|${x.odd_id}`, app: x.book, player: x.player, stat: x.stat + (x.period ? ' ' + x.period : ''), game: x.event, live: x.live, start: x.start_ts, line: x.line, side: x.side, mult: x.mult, p: x.p})};
 })();

@@ -6344,3 +6344,16 @@ those legs, score prod(1+F)-1, monthly bonus credit. Estimate from combo_watch's
 (requests seen vs recorded), combo fee ASSUMED 0.07xPx(1-P). First read (sample only, unscaled): ~$250/day pool; reward per maker
 contract ~0 overall (leg volume dwarfs the pool); 325 eligible legs had no trades at all. Refreshed hourly by combo_watch; both
 are cards 05/06 on /questions.
+
+**Pick'em page reorganized, singles, refit nearby estimate - 2026-12-04** (Michael: "theres so much info. organize it.
+also allow me to place single bets too. in addition give odds of stuff hitting as well as more accurate for estimate
+line"). Picks table = Pick | App · pays | Hits (real chance + odds + what it's based on) | Needs | Edge (bar ✓/✗,
+exchange tag) | + Entry / + Single; lines and time on board moved into the row detail; view options folded into
+"View"; a "How these picks have done" panel on top (entries / singles with the exchange filter, nearby estimates -
+same numbers as /questions). Singles: Underdog own-price lines, kept in the tray beside the entry (stake, price, hits,
+expected $, "I placed these" -> one 1-leg `entries` row each, app "underdog"; entry.save allows 1 leg only for that
+app). The entry shows the chance all picks hit and of exactly k hits. Nearby estimate refit (`tools/nearby_fit.py`,
+789 graded lab lines with no book at the number, 25 games): the old pull toward 50% was too strong on lines 6+ (said
+56%, hit 62%), so `ev_screener.nearby_trust` now returns (keep, bar, cap): lines 6+ keep x1.0 (x0.85 for 20+ pt jumps),
+bar 4-5%; lines 2-6 x0.9, cap 75%; lines < 2 x0.6, cap 70%, bar 8%. `nearby_estimate()` is shared by the board and
+the tray / Check a line (entry.price used to average nearby books with no trust rule). Small sample - re-run the tool.
