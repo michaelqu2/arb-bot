@@ -44,16 +44,29 @@ def band(e: float) -> str:
     return next(n for lo, hi, n in EDGE_BANDS if lo <= e < hi)
 
 
+def broad(p: dict) -> bool:
+    """The page's "Broader" agreement check (2026-12-04). Pure."""
+    if p["edge"] < .02 or p["n_best"] < 2:
+        return False
+    dk = (p.get("books") or {}).get("draftkings")
+    ex = p["p_exch"] is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= .02
+    return ex or (dk is not None and dk * p["mult"] / p["be"] - 1 >= .02) or (p["n_best"] >= 3 and (p.get("spread") or 1) <= .03)
+
+
 def load(db: str | None = None) -> list[dict]:
     c = sqlite3.connect(f"file:{db or bt.DB}?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
     rows = [dict(r) for r in c.execute(
-        "SELECT ts, app, bkey, event_id, league, start, line, side, mult, be, p_best, p_exch, n_best, edge, close_p, close_done, result "
+        "SELECT ts, app, bkey, event_id, league, start, line, side, mult, be, p_best, p_exch, n_best, spread, edge, close_p, close_done, result, detail "
         "FROM picks WHERE edge IS NOT NULL AND edge >= 0 AND p_best IS NOT NULL ORDER BY ts")]
     c.close()
     first = {}
     for r in rows:
         if r["app"] in APPS and r["bkey"] not in first:
+            try:
+                r["books"] = (json.loads(r.pop("detail") or "{}") or {}).get("books") or {}
+            except ValueError:
+                r["books"] = {}
             first[r["bkey"]] = r
     return list(first.values())
 
@@ -83,6 +96,7 @@ FILTERS = [
     ("bar_exch", "Clears its bar + exchange agrees (page default)", lambda p: p["edge"] >= bar(p) and p["p_exch"] is not None
      and p["p_exch"] * p["mult"] / p["be"] - 1 >= .02),
     ("b3", "3+ books, 2%+", lambda p: p["n_best"] >= 3 and p["edge"] >= .02),
+    ("broad", "Broader agreement (2+ books; exchange or DraftKings 2%+ or books within 3 pts)", lambda p: broad(p)),
 ]
 
 

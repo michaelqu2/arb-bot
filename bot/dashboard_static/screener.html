@@ -557,8 +557,9 @@
         <div class="help"><b>Any</b> includes picks priced from a nearby number (no book at the app's number).</div></div>
       <label class="chk"><input type="checkbox" id="fPkBar"> Safety bar: each pick must clear the edge its price deserves</label>
       <div class="help">3+ books at the number: 2%+ · 1-2 books: 4%+ · nearby number only: 5%+ (8%+ for lines under 2 or big jumps). Covers the measured error of each kind of price.</div>
-      <label class="chk"><input type="checkbox" id="fPkExch"> A betting exchange agrees: its own price at the app's number says 2%+</label>
-      <div class="help">The one filter that held up (pick test, Dec 3): on Underdog entries, picks where Novig / ProphetX / Kalshi / Polymarket / Crypto.com at the same number also said 2%+ kept their value to kickoff (+1.4%, range +0.3 to +2.5, 95 graded, 53 games). Every other +EV pick lost value by kickoff (-0.9%): small edges from a split set of books mostly disappear. Untick to see everything; every pick is still recorded either way.</div>
+      <div class="ctl"><div class="lab">Agreement check</div><div class="seg" id="sPkAgree"><button data-v="exch">Exchange agrees</button><button data-v="broad">Broader</button><button data-v="off">Off</button></div>
+        <div class="help"><b>Exchange agrees</b> (strictest): a betting exchange's own price at the app's number also says 2%+. <b>Broader</b> (about twice the picks): 2%+ with 2+ books at the number, and an exchange OR DraftKings agrees 2%+ OR 3+ books are within 3 pts of each other - in past picks +2.3% at kickoff (+0.5 to +4.1, 163 picks), found by looking at the data so it's tracked as its own test from Dec 4. <b>Off</b>: everything that clears the bar - those were -2.8% at kickoff.</div></div>
+      <div class="help" hidden>The one filter that held up (pick test, Dec 3): on Underdog entries, picks where Novig / ProphetX / Kalshi / Polymarket / Crypto.com at the same number also said 2%+ kept their value to kickoff (+1.4%, range +0.3 to +2.5, 95 graded, 53 games). Every other +EV pick lost value by kickoff (-0.9%): small edges from a split set of books mostly disappear. Untick to see everything; every pick is still recorded either way.</div>
       <label class="chk"><input type="checkbox" id="fPkEst"> Also use sharp books at a nearby line (estimated)</label>
       <div class="help">Not recommended: in the same test, a price moved from another number was worse than a coin flip. Marked "est.".</div>
       <div id="sharpBoxPk" style="margin-top:8px"></div>
@@ -710,7 +711,7 @@ const DEF = {bank: 1000, kelly: 0.25, max: 100, round: 1, alert: 3, alertArb: 1,
 const KEEP = ['region', 'bank', 'kelly', 'max', 'round', 'alert', 'alertArb', 'arbStake', 'arbMode', 'books', 'copy', 'both', 'density', 'limit', 'demo',
               'udN', 'udM', 'ppBe', 'slBe', 'otBe', 'pkApps', 'slip', 'slipM', 'bApp', 'bN', 'slipAuto'];
 let S = {...DEF};
-try { S = {...S, ...JSON.parse(localStorage.getItem('evScreener') || '{}')}; if (!S.pkV2) { S.pkV2 = 1; S.pkFair = 'best'; S.pkEst = false; } if (!S.pkV3) { S.pkV3 = 1; S.pkMin = 0; S.pkBar = true; } if (!S.pkV4) { S.pkV4 = 1; S.pkExch = true; } } catch (e) { /* defaults */ }
+try { S = {...S, ...JSON.parse(localStorage.getItem('evScreener') || '{}')}; if (!S.pkV2) { S.pkV2 = 1; S.pkFair = 'best'; S.pkEst = false; } if (!S.pkV3) { S.pkV3 = 1; S.pkMin = 0; S.pkBar = true; } if (!S.pkV4) { S.pkV4 = 1; S.pkExch = true; } if (!S.pkAgree) S.pkAgree = S.pkExch === false ? 'off' : 'exch'; } catch (e) { /* defaults */ }
 if (typeof S.demo !== 'boolean') S.demo = true;
 // v2 (first live data, 2026-11-26): default ceilings, since the very top of
 // both boards was always a wrong or stale price (e.g. +3995 on a 2nd-half line).
@@ -959,6 +960,13 @@ function pkAll() {
   }
   return out;
 }
+// "Broader" agreement (2026-12-04, bot/pick_test.py strategy "broad"): 2%+, 2+ books at the number, and an exchange OR
+// DraftKings says 2%+ OR 3+ books within 3 pts of each other.
+function broadOk(x) {
+  if (x.edge < 0.02 || x.fsrc !== 'best' || (x.fnm || 0) < 2) return false;
+  const dk = (x.best_books || {}).draftkings, dkEdge = dk == null ? null : (x.side === 'over' ? dk : 1 - dk) * x.mult / x.be - 1;
+  return (x.exEdge != null && x.exEdge >= 0.02) || (dkEdge != null && dkEdge >= 0.02) || (x.fnm >= 3 && x.spread_best != null && x.spread_best <= 0.03);
+}
 function pkPasses(x) {
   if (x.edge * 100 < (S.pkEdge === '' ? -1e9 : +S.pkEdge)) return false;
   if (S.pkBar && x.bar != null && x.edge < x.bar) return false;      // its own safety bar (2% / 4% / 5%)
@@ -966,7 +974,8 @@ function pkPasses(x) {
   if (!appOk(x.book)) return false;
   if (x.fsrc !== 'mkt' && x.fsrc !== 'best' && x.fn < (S.sharp || 1)) return false;
   if (S.pkWarn && x.warn) return false;
-  if (S.pkExch && !(x.exEdge != null && x.exEdge >= 0.02)) return false;   // 2026-12-03: the one filter that held its value to kickoff
+  if (S.pkAgree === 'exch' && !(x.exEdge != null && x.exEdge >= 0.02)) return false;   // 2026-12-03: the one filter that held its value to kickoff
+  if (S.pkAgree === 'broad' && !broadOk(x)) return false;                               // 2026-12-04: ~2x the picks, tracked as its own test
   if (S.pkPart === 'game' && x.period) return false;
   if (S.pkPart === 'part' && !x.period) return false;
   if (!common(x)) return false;
@@ -1001,12 +1010,12 @@ const PKHOW = `<b>Hits</b> is the real chance the pick wins: the sportsbooks at 
     <b>Edge</b> = Hits ÷ Needs − 1. Each kind of price has a bar it should clear (3+ books 2%, 1-2 books 4%, nearby 4-8%); a ✓ means it does.
     <b>+ Entry</b> adds the pick to a multi-pick entry; <b>+ Single</b> (Underdog own-price lines) plays it on its own at its price. Click a row for every book's price on both sides.`;
 // Which accuracy group a pick belongs to, matching the page's filters (bot/pick_accuracy.py FILTERS).
-const accKey = () => S.pkBar && S.pkExch ? 'bar_exch' : S.pkBar ? 'bar' : 'all';
+const accKey = () => S.pkAgree === 'broad' ? 'broad' : S.pkBar && S.pkAgree === 'exch' ? 'bar_exch' : S.pkBar ? 'bar' : 'all';
 const accBand = e => e < .02 ? '0-2%' : e < .04 ? '2-4%' : e < .06 ? '4-6%' : e < .10 ? '6-10%' : '10%+';
 function accOf(x) {        // past picks like this one: same filter group, same shown-edge range
   if (!PKA || !PKA.by_edge || x.basis === 'nearby') return null;   // no book at the number at kickoff either: judged by results only (the nearby card)
   const ok = x.bar == null || x.edge >= x.bar, ex = x.exEdge != null && x.exEdge >= .02;
-  const k = ok && ex ? 'bar_exch' : ok ? 'bar' : 'all';
+  const k = ok && ex ? 'bar_exch' : broadOk(x) ? 'broad' : ok ? 'bar' : 'all';
   const r = (PKA.by_edge[k] || []).find(b => b.band === accBand(x.edge));
   return r && r.kick && r.kick.n >= 15 ? {...r, group: k} : null;
 }
@@ -1055,7 +1064,7 @@ function nearbyFrom(x) {
 function accTable() {
   if (!PKA || !PKA.by_edge) return '';
   const k = accKey(), f = (PKA.filters || []).find(r => r.key === k) || {}, rows = (PKA.by_edge[k] || []).filter(r => r.n);
-  const name = {all: 'every pick at 0%+', bar: 'picks clearing their bar', bar_exch: 'picks clearing their bar with an exchange agreeing'}[k];
+  const name = {all: 'every pick at 0%+', bar: 'picks clearing their bar', bar_exch: 'picks clearing their bar with an exchange agreeing', broad: 'picks passing the broader agreement check'}[k];
   const cell = j => j ? `<td class="r m ${cls(j.m)}">${sgn(j.m)}%</td><td class="r dim">${rng95(j)}</td>` : '<td class="r">—</td><td></td>';
   const tr = (lbl, r) => `<tr><td>${lbl}</td><td class="r m">${r.n}</td><td class="r m">${sgn(r.shown)}%</td>${cell(r.kick)}<td class="r m">${r.kept == null ? '—' : Math.round(100 * Math.max(-9.99, r.kept)) + '%'}</td>${cell(r.result)}<td class="r m">${r.said == null ? '—' : pct(r.said, 1) + ' → ' + pct(r.hit, 1)}</td></tr>`;
   return `<div class="acc"><div class="pr-h"><b>How accurate is the Edge number?</b> ${tip('For each range of shown edge: the edge the same books gave at the same number <b>at kickoff</b> (the main check: if the shown edge was real, it should still be there), the <b>actual result</b> per $1 (noisy - a pick is close to a coin flip), and the chance the page said vs how often it hit. Ranges are 95%, counted by game. "Kept" = kickoff edge ÷ shown edge. Picks recorded since Dec 1 on Underdog, Sleeper and Pick6 (real payouts).')} <span class="dim">${name} · ${(PKA.n || 0).toLocaleString()} picks</span></div>
@@ -1708,11 +1717,11 @@ function renderNotify() {
 }
 
 // --- side bar ----------------------------------------------------------------------
-const SEGS = {sPkFair: 'pkFair', sPkMin: 'pkMin', sRegion: 'region', fWindow: 'window', fSharp: 'sharp', sStale: 'stale', sKelly: 'kelly', sRound: 'round', sArbMode: 'arbMode', sDensity: 'density', sLimit: 'limit'};
+const SEGS = {sPkAgree: 'pkAgree', sPkFair: 'pkFair', sPkMin: 'pkMin', sRegion: 'region', fWindow: 'window', fSharp: 'sharp', sStale: 'stale', sKelly: 'kelly', sRound: 'round', sArbMode: 'arbMode', sDensity: 'density', sLimit: 'limit'};
 const NUMS = [['fMinEv', 'minEv', 0], ['fMaxEv', 'maxEv', ''], ['fMinArb', 'minArb', 0], ['fMaxArb', 'maxArb', ''], ['fMinOdds', 'minOdds', ''],
               ['fMaxOdds', 'maxOdds', ''], ['sBank', 'bank', 0], ['sMax', 'max', 0], ['sArb', 'arbStake', 0], ['sAlert', 'alert', 0], ['sAlertArb', 'alertArb', 0],
               ['fPkEdge', 'pkEdge', ''], ['fPkMaxEdge', 'pkMaxEdge', ''], ['sUdN', 'udN', 2], ['sUdM', 'udM', 3.5], ['sPpBe', 'ppBe', 54.2], ['sSlBe', 'slBe', 54.2], ['sOtBe', 'otBe', 54.2]];
-const FLAGS = {fCheck: 'hideCheck', fPkGroup: 'pkGroup', fPkEst: 'pkEst', fPkBar: 'pkBar', fPkExch: 'pkExch', fPkOne: 'pkOne', fPkWarn: 'pkWarn', fStale: 'hideStale', fLive: 'hideLive', fBest: 'best', fNoEx: 'noEx', fSameBook: 'diffBook', sCopy: 'copy', sBoth: 'both', sDemo: 'demo'};
+const FLAGS = {fCheck: 'hideCheck', fPkGroup: 'pkGroup', fPkEst: 'pkEst', fPkBar: 'pkBar', fPkOne: 'pkOne', fPkWarn: 'pkWarn', fStale: 'hideStale', fLive: 'hideLive', fBest: 'best', fNoEx: 'noEx', fSameBook: 'diffBook', sCopy: 'copy', sBoth: 'both', sDemo: 'demo'};
 function syncSide() {
   for (const [id, key] of Object.entries(SEGS))
     for (const b of $(id).children) b.classList.toggle('on', String(b.dataset.v) === String(S[key]));

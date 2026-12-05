@@ -6386,3 +6386,13 @@ the pick test, 0.5 lines priced by ONE book at 2%+ were -14.5% at kickoff (82 pi
 text; a few become underlined hover text (`tip(html, label)`), e.g. a nearby row's "from DraftKings 2.5...".
 Polymarket US prop prices were thin that evening (~40 streamed markets vs ~480) - its market list comes through Owls,
 slowed near the end of the MVP budget; should recover on Hall of Fame.
+Same day, "Broader" agreement and low-yards estimates (Michael: "theres 4 bets right now which is so little", then on
+Bryce Young over 1.5 rush yards priced from FanDuel + DraftKings at 2.5: "if multiple books agree ... can it still be right").
+Pick'em sidebar "Agreement" = Exchange agrees (default, was the checkbox) / Broader / Off. Broader = 2%+ edge priced by 2+
+books at the number, and an exchange at 2%+, OR DraftKings alone at 2%+, OR 3+ books within 3 pts. Past picks (pick_accuracy
+filter "broad"): 163 picks, shown +5.0% -> +2.3% at kickoff (0..+4%, 33 games) vs exchange-only 84 picks +2.9%. Its own
+pick-test strategy "broad" counts only from 2026-12-04 17:50 PT. Nearby estimates: books agreeing at another number confirm
+THEIR price, not the step to the app's number. In the lab, lines estimated from 2+ agreeing books held (said 63%, hit 68%,
+334 lines / 25 games, mostly NBA); NFL low-number rush yards had 3 graded lines. `ev_screener.nearby_ok()`: no nearby
+estimate for a yards stat under 10 (a QB's yards can be negative / cluster at 0; the fitted shape gave +18 pts for one yard,
+50% at 2.5 -> 68% at 1.5), on the board and in the tray.

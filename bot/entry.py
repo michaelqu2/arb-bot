@@ -93,7 +93,7 @@ def price(p: dict, line: float, side: str, now: float) -> dict:
     mean = lambda d: sum(d.values()) / len(d)  # noqa: E731
     chance = 0.5 * mean(sharp) + 0.5 * mean(rest) if sharp and rest else mean(at) if at else None
     est = False
-    if chance is None and not live and p.get("ls_stat"):
+    if chance is None and not live and p.get("ls_stat") and es.nearby_ok(p["ls_stat"], line):
         mv = [(x, abs(x - v[1])) for k, v in q.items() if abs(v[0] - line) <= max(1.0, .2 * line)
               and (x := line_shift.prob_at_line(v[1], v[0], line, "higher", p["ls_stat"])) is not None and .05 <= x <= .95]
         # the same trust rule as the board (ev_screener.nearby_estimate, refit 2026-12-04 on graded lab lines)

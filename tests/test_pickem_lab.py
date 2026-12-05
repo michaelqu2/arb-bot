@@ -117,3 +117,12 @@ def test_half_lines_need_two_books_and_no_nearby():
     two_u = _side({"fanduel": ("-180", .5), "draftkings": ("-175", .5)})
     assert es.pickem_fair(two_o, two_u, .5, "points", True)["p_over_best"] is not None
     assert es.nearby_trust(.05, .5) is None
+
+
+def test_no_nearby_estimate_for_low_yards_lines():
+    from bot import ev_screener as es
+    assert not es.nearby_ok("rushing_yds", 1.5)
+    assert not es.nearby_ok("receiving_yds", 9.5)
+    assert es.nearby_ok("rushing_yds", 45.5)
+    assert es.nearby_ok("rushing_att", 1.5)
+    assert es.nearby_ok(None, 1.5)

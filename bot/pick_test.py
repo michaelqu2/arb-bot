@@ -345,6 +345,7 @@ def _pay(p: dict) -> str:
     return "Standard payout" if abs(m - 1) < .005 else "Reduced payout" if m < 1 else "Boosted payout"
 
 
+BROAD_TS = 1796435400.0      # 2026-12-04 17:30 PT: the "broad" agreement rule is judged only from here on
 STRATEGIES = [
     ("all", "Every +EV pick", "Books at the app's number say 0%+", lambda p: p["n_best"] >= 2 and _ge(p, "p_best", 0)),
     ("e2", "2%+ edge", "Books at the app's number say 2%+", lambda p: p["n_best"] >= 2 and _ge(p, "p_best", .02)),
@@ -352,6 +353,11 @@ STRATEGIES = [
     ("sharp", "Sharp books, 2%+", "Pinnacle and the other sharps at the app's number say 2%+", lambda p: _ge(p, "p_sharp", .02)),
     ("every", "Every book agrees", "4+ books at the app's number and every one says +EV", lambda p: p["n_best"] >= 4 and p["n_agree"] == p["n_best"]),
     ("exch", "Betting exchanges, 2%+", "Novig, ProphetX and similar at the app's number say 2%+", lambda p: _ge(p, "p_exch", .02)),
+    # 2026-12-04 (Michael: "theres 4 bets right now which is so little"): found by looking at past picks (+2.3% at kickoff,
+    # 163 picks), so judged only on picks from BROAD_TS on - see pick_accuracy.broad
+    ("broad", "Broader agreement (from Dec 4)", "2%+ with 2+ books at the number, and an exchange or DraftKings 2%+ or 3+ books within 3 pts",
+     lambda p: p["ts"] >= BROAD_TS and p["n_best"] >= 2 and _ge(p, "p_best", .02)
+     and (_ge(p, "p_exch", .02) or _book_ge(p, "draftkings", .02) or (p["n_best"] >= 3 and (p["spread"] or 1) <= .03))),
     ("fresh", "2%+ on fresh prices", "2%+ with 3+ books updated in the last 5 minutes", lambda p: p["n_best"] >= 2 and _ge(p, "p_best", .02) and p["n_fresh"] >= 3),
     ("moved", "Books moved, app didn't", "4+ books all moved to a better number; the app still has the old one", lambda p: _ge(p, "p_moved", .02)),
     # 2026-12-02 (Michael: "keep tracking which ways to find the +EV odds are the most profitable")

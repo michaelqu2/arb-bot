@@ -600,6 +600,20 @@ def nearby_trust(jump: float, line: float):
     return (PICKEM_NEARBY_SHRINK, 0.04, 0.85) if jump < 0.20 else (0.85, 0.05, 0.80)
 
 
+NEARBY_YARDS_MIN_LINE = 10.0
+
+
+def nearby_ok(ls_stat: str | None, line: float) -> bool:
+    """No nearby estimate for a yards stat under 10 (2026-12-04, Michael on Bryce Young over 1.5 rush yards, priced from
+    FanDuel + DraftKings at 2.5: "are you sure the line still good"). The yards shapes in bot/line_shift.py were fitted on
+    running backs' / receivers' ladders (whole, non-negative counts). A quarterback's or a seldom-used player's yards
+    can be negative (kneel-downs, losses) and pile up near 0, so one yard at 1.5-2.5 isn't the ~18-pt step the shape
+    gives. Untested: 3 graded NFL low-number rush-yard lines in the lab. Agreement between books checks their own price
+    at THEIR number, not the step to the app's number. Pure."""
+    s = (ls_stat or "").lower()
+    return not (("yds" in s or "yard" in s) and line < NEARBY_YARDS_MIN_LINE)
+
+
 def nearby_estimate(raw: float, jump: float, line: float):
     """(over chance, edge to demand) from the raw converted nearby estimate, or None. Pure."""
     t = nearby_trust(jump, line)
@@ -713,7 +727,7 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
             best = single_book_adjust(best)
         basis = "3+" if len(at) >= 3 else "1-2"
     nearby = None
-    if not at and moved and is_player:
+    if not at and moved and is_player and nearby_ok(ls_stat, ln):
         nearby = nearby_trust(sum(jumps.values()) / len(jumps), ln)
         if nearby:
             best = nearby_estimate(sum(moved.values()) / len(moved), sum(jumps.values()) / len(jumps), ln)[0]
