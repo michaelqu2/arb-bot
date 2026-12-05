@@ -6396,3 +6396,20 @@ THEIR price, not the step to the app's number. In the lab, lines estimated from 
 334 lines / 25 games, mostly NBA); NFL low-number rush yards had 3 graded lines. `ev_screener.nearby_ok()`: no nearby
 estimate for a yards stat under 10 (a QB's yards can be negative / cluster at 0; the fitted shape gave +18 pts for one yard,
 50% at 2.5 -> 68% at 1.5), on the board and in the tray.
+**NHL grading + NHL / QB nearby rules — 2026-12-04** (Michael: "how abt nhl", "yes"). Owls' graded player stats return 0 players
+for every NHL game, so none of ~10,600 NHL pick'em lab lines (or any NHL pick-test pick) had ever been graded.
+`bot/nhl_stats.py`: the NHL's own public site (api-web.nhle.com, no key): /v1/score/<date> -> the one game matching both
+team nicknames within 3 h of the start, /gamecenter/<id>/boxscore stats + /play-by-play full names; goals, assists, points,
+shots on goal, blocked shots, goalie saves (power-play points aren't in the box score: ungraded); name spellings with
+hyphens/periods both ways (`name_ids`); a duplicate id drops both players. Called from `owls_feed.fetch_finished()` for NHL,
+so lab, pick test, entries and simulation all grade. Re-opened 860 "unresolvable" NHL lab lines: 8,644 lab lines + 1,004
+pick-test picks graded; 97% of lines find their player (misses = didn't dress, nicknames like Freddy/Frederick, PPP).
+Check: books at the number vs what happened match (goals 20.8% / 19.9%, points 47.1 / 47.5, assists 33.3 / 31.9; 29 games).
+Finding: the NBA-fitted nearby rule (pull toward 50%, cap 70-75%) turned NHL's lopsided lines into fake long-shot edges -
+the page's NHL nearby picks said 35%, hit 26%, ~-20% (70 picks); the plain conversion matched results (points said 85%
+hit 90%, shots 72 -> 75). `nearby_trust(..., league)`: NHL keeps the whole conversion, cap 97%, bar 5%, jump < 45 pts;
+`pickem_fair(..., league=, is_qb=)` (league from the event; `pickem_board` and `entry.price` pass it too).
+QB rush yards under 10 (`qb_rush_nearby`, `passers(event)` = players with passing props): flat 4.5 pts per yard from a book
+at most 2 yards away, bar 5%, 15-85% - measured on 160 past NFL QB games (each yard -3..15 ~5% of games, 11% negative;
+the fitted shape gave +18 pts at 2.5 -> 1.5). Non-QB low yards stay unpriced (+1.1 pts/yard, 88 games); the tray
+doesn't know positions, so it never estimates low yards.

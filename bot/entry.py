@@ -97,7 +97,7 @@ def price(p: dict, line: float, side: str, now: float) -> dict:
         mv = [(x, abs(x - v[1])) for k, v in q.items() if abs(v[0] - line) <= max(1.0, .2 * line)
               and (x := line_shift.prob_at_line(v[1], v[0], line, "higher", p["ls_stat"])) is not None and .05 <= x <= .95]
         # the same trust rule as the board (ev_screener.nearby_estimate, refit 2026-12-04 on graded lab lines)
-        ne = es.nearby_estimate(sum(x for x, _ in mv) / len(mv), sum(j for _, j in mv) / len(mv), line) if len(mv) >= 2 else None
+        ne = es.nearby_estimate(sum(x for x, _ in mv) / len(mv), sum(j for _, j in mv) / len(mv), line, p.get("league") or "") if len(mv) >= 2 else None
         if ne:
             chance, est = ne[0], True
     books = sorted(({"book": k, "name": es.book_name(k), "line": v[0], "p": round(f(v[1]), 4), "age": round(now - v[2]), "at": k in at, "sharp": k in es.SHARP_BOOKS}

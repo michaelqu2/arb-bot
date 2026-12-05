@@ -126,3 +126,35 @@ def test_no_nearby_estimate_for_low_yards_lines():
     assert es.nearby_ok("rushing_yds", 45.5)
     assert es.nearby_ok("rushing_att", 1.5)
     assert es.nearby_ok(None, 1.5)
+
+
+def test_nhl_nearby_keeps_the_whole_conversion():
+    from bot import ev_screener as es
+    assert es.nearby_trust(0.30, 1.5, "NHL") == (1.0, 0.05, 0.97)       # NBA rule would cap at 70% / give None
+    assert es.nearby_estimate(0.92, 0.30, 1.5, "NHL") == (0.92, 0.05)
+    assert es.nearby_estimate(0.92, 0.30, 1.5)[0] == 0.70                # other leagues unchanged
+    assert es.nearby_trust(0.50, 1.5, "NHL") is None
+    assert es.nearby_trust(0.10, 0.5, "NHL") is None
+
+
+def _ou(book_lines):
+    """over/under entries: {book: (line, over_american, under_american)}"""
+    ov = {"byBookmaker": {b: {"odds": str(o), "overUnder": str(l), "available": True} for b, (l, o, u) in book_lines.items()}}
+    un = {"byBookmaker": {b: {"odds": str(u), "overUnder": str(l), "available": True} for b, (l, o, u) in book_lines.items()}}
+    return ov, un
+
+
+def test_qb_rush_yards_step_per_yard():
+    from bot import ev_screener as es
+    ov, un = _ou({"fanduel": (2.5, -105, -115), "draftkings": (2.5, -105, -115)})
+    f = es.pickem_fair(ov, un, 1.5, "rushing_yds", True, league="NFL", is_qb=True)
+    assert f["fair_basis"] == "nearby"
+    p25 = f["p_over_best"] - es.QB_RUSH_STEP
+    assert 0.48 < p25 < 0.53                                   # the books' own ~51% at 2.5, plus 4.5 pts
+    assert es.pickem_fair(ov, un, 1.5, "rushing_yds", True, league="NFL", is_qb=False)["p_over_best"] is None
+
+
+def test_passers_are_players_with_passing_props():
+    from bot import ev_screener as es
+    ev = {"odds": {"passing_yards-BRYCE_YOUNG_1_NFL-game-ou-over": {}, "rushing_yards-CHUBA_HUBBARD_1_NFL-game-ou-over": {}}}
+    assert es.passers(ev) == {"BRYCE_YOUNG_1_NFL"}

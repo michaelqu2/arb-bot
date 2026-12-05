@@ -578,7 +578,10 @@ PICKEM_NEED_EDGE = {"3+": 0.02, "1-2": 0.04, "nearby": 0.05}   # edge to demand 
 PICKEM_NEARBY_SHRINK = 1.0   # lines 6+, small jump: no pull (refit 2026-12-04, see nearby_trust)
 
 
-def nearby_trust(jump: float, line: float):
+NHL_NEARBY = (0.05, 0.97, 0.45)    # (edge bar, highest chance, largest jump) for NHL nearby estimates - see nearby_trust
+
+
+def nearby_trust(jump: float, line: float, league: str = ""):
     """(how much of the converted move away from 50% to keep, edge to demand, highest chance allowed) for a price
     moved from a nearby number, or None to not use it.
 
@@ -591,6 +594,15 @@ def nearby_trust(jump: float, line: float):
       - lines under 2: too confident (said 75%, hit 67%; 83% -> 71%): x0.6, capped at 70% - a count of 0-2 depends
         on playing time more than any shape captures.
     Still a small sample; re-run tools/nearby_fit.py as the lab grows. Pure."""
+    if league.upper() == "NHL":
+        # NHL (2026-12-04, first graded NHL lines via bot/nhl_stats.py, 27 games): the plain conversion (Poisson-like
+        # counts) matched what happened - points said 85% hit 90%, shots 72% -> 75%, and the books at the number within
+        # ~2 pts. The NBA-fitted pull toward 50% and the 70-75% cap below made NHL's lopsided lines (assists 1.5 when books
+        # sit at 0.5) look like 30% long shots that were really ~5-10%: the page's NHL nearby picks said 35%, hit 26%,
+        # returned ~-20% (70 picks). So NHL keeps the whole conversion; long-shot sides still read slightly high, hence
+        # the 5% bar.
+        bar, cap, max_jump = NHL_NEARBY
+        return (1.0, bar, cap) if jump < max_jump and line >= 1 else None
     if jump >= 0.35 or line < 1:          # 0.5 lines: never from a nearby number (2026-12-04, see pickem_fair)
         return None
     if line < 2:
@@ -601,6 +613,23 @@ def nearby_trust(jump: float, line: float):
 
 
 NEARBY_YARDS_MIN_LINE = 10.0
+QB_RUSH_STEP = 0.045    # a quarterback's rush yards at low numbers: chance per yard (see qb_rush_nearby)
+
+
+def passers(event: dict) -> set[str]:
+    """Player ids the books list passing props for = the game's quarterbacks. Pure."""
+    return {k.split("-")[1] for k in (event.get("odds") or {}) if k.split("-")[0].startswith("passing") and k.count("-") >= 3}
+
+
+def qb_rush_nearby(ls_stat: str | None, line: float, qb: bool) -> bool:
+    """Price a quarterback's rush yards under 10 from a nearby number with a flat step per yard instead of
+    bot/line_shift.py's shape (2026-12-04, Michael: "yes" after the Bryce Young check). In 160 past NFL games with a
+    QB rush-yards line at 12.5 or lower (Owls history, tools in the scratchpad), each single yard from about -3 to 15
+    happened in ~5% of games (11% ended negative, from kneel-downs), so one yard moved the chance +5.0 pts; the fitted
+    shape gave +8.7 on average and +18 at 2.5 -> 1.5. Used at 4.5 pts (cautious), at most 2 yards away. Non-QBs at low
+    numbers moved only +1.1 per yard (88 games) - they stay unpriced. Pure."""
+    s = (ls_stat or "").lower()
+    return qb and "rush" in s and ("yds" in s or "yard" in s) and line < NEARBY_YARDS_MIN_LINE
 
 
 def nearby_ok(ls_stat: str | None, line: float) -> bool:
@@ -614,9 +643,9 @@ def nearby_ok(ls_stat: str | None, line: float) -> bool:
     return not (("yds" in s or "yard" in s) and line < NEARBY_YARDS_MIN_LINE)
 
 
-def nearby_estimate(raw: float, jump: float, line: float):
+def nearby_estimate(raw: float, jump: float, line: float, league: str = ""):
     """(over chance, edge to demand) from the raw converted nearby estimate, or None. Pure."""
-    t = nearby_trust(jump, line)
+    t = nearby_trust(jump, line, league)
     if not t:
         return None
     keep, bar, cap = t
@@ -645,7 +674,7 @@ def single_book_adjust(p_over: float) -> float:
 
 
 def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_player: bool,
-                sharp_books=None, weights=None) -> dict:
+                sharp_books=None, weights=None, league: str = "", is_qb: bool = False) -> dict:
     """Fair chance of OVER `ln` for one SportsGameOdds over/under pair:
       1. sharp books quoting that exact line (devigged, weighted average);
       2. else sharp books at another line, moved to `ln` with
@@ -681,7 +710,15 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
     fairs, dropped, chk = sharp_check(fairs, holds, mkt) if fairs else ({}, {}, {"flags": []})
     # every book quoting ANOTHER number, its price moved to `ln` (small moves only)
     moved, jumps = {}, {}
-    if ls_stat and is_player:
+    qb_rush = is_player and qb_rush_nearby(ls_stat, ln, is_qb)
+    if qb_rush:
+        for k, (l2, p2) in {**sharp_at, **others}.items():
+            if l2 != ln and abs(l2 - ln) <= 2.0:
+                q = p2 + QB_RUSH_STEP * (l2 - ln)
+                if 0.05 <= q <= 0.95:
+                    moved[k] = q
+                    jumps[k] = abs(q - p2)
+    elif ls_stat and is_player:
         for k, (l2, p2) in {**sharp_at, **others}.items():
             if l2 != ln and abs(l2 - ln) <= max(1.0, 0.2 * ln):
                 q = line_shift.prob_at_line(p2, l2, ln, "higher", ls_stat)
@@ -689,7 +726,7 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
                     moved[k] = q
                     jumps[k] = abs(q - p2)          # how far the conversion moved this book's chance
     estimated = False
-    if not fairs and ls_stat and is_player:
+    if not fairs and ls_stat and is_player and not qb_rush and nearby_ok(ls_stat, ln):
         for k, (l2, p2) in sharp_at.items():
             # small moves only: on live data (2026-11-27) bigger ones, mostly
             # from one book's alternate lines, produced 85-100% "fair" chances
@@ -727,10 +764,14 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
             best = single_book_adjust(best)
         basis = "3+" if len(at) >= 3 else "1-2"
     nearby = None
-    if not at and moved and is_player and nearby_ok(ls_stat, ln):
-        nearby = nearby_trust(sum(jumps.values()) / len(jumps), ln)
+    if not at and moved and qb_rush:
+        nearby = (1.0, PICKEM_NEED_EDGE.get("nearby_qb", 0.05), 0.85)
+        best = min(max(sum(moved.values()) / len(moved), 0.15), 0.85)
+        basis = "nearby"
+    elif not at and moved and is_player and nearby_ok(ls_stat, ln):
+        nearby = nearby_trust(sum(jumps.values()) / len(jumps), ln, league)
         if nearby:
-            best = nearby_estimate(sum(moved.values()) / len(moved), sum(jumps.values()) / len(jumps), ln)[0]
+            best = nearby_estimate(sum(moved.values()) / len(moved), sum(jumps.values()) / len(jumps), ln, league)[0]
             basis = "nearby"
     return {"p_over_best": best, "n_best": len(at), "best_books": at,
             "fair_basis": basis, "need_edge": nearby[1] if basis == "nearby" else PICKEM_NEED_EDGE.get(basis),
@@ -794,6 +835,7 @@ def scan_pickem(event: dict, sharp_books=None, now: float | None = None, weights
     sport_stats = PICKEM_STATS.get(_SPORT_OF.get(info["league"], ""), {})
     links = event_links(event)
     out = []
+    qbs = passers(event)
     for odd_id, entry, under, stat, period, entity in _ou_pairs(event):
         bb_o, bb_u = entry.get("byBookmaker") or {}, under.get("byBookmaker") or {}
         apps = {}
@@ -810,7 +852,8 @@ def scan_pickem(event: dict, sharp_books=None, now: float | None = None, weights
         for app, (ln, x, has_over, has_under) in apps.items():
             if app in skip_apps:
                 continue
-            fair = pickem_fair(entry, under, ln, ls_stat, is_player, sharp_books, weights)
+            fair = pickem_fair(entry, under, ln, ls_stat, is_player, sharp_books, weights, league=event.get("leagueID") or "",
+                               is_qb=entity in qbs)
             if fair["p_over"] is None and fair["p_over_mkt"] is None:
                 continue
             market, _ = describe(event, odd_id, entry, ln)

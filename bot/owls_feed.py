@@ -546,6 +546,12 @@ def fetch_finished(event_ids: list[str]) -> list[dict]:
                                 add_prop_scores(ev, sport, res if isinstance(res, list) else [])
                             except Exception as e:  # noqa: BLE001 - game lines still grade
                                 log.warning("owls prop results %s: %s", g.get("eventId"), e)
+                        if sport == "nhl":                 # Owls has no NHL player stats: the NHL's own box score
+                            try:
+                                from . import nhl_stats
+                                nhl_stats.add_scores(ev, g)
+                            except Exception as e:  # noqa: BLE001 - game lines still grade
+                                log.warning("nhl box score %s: %s", g.get("eventId"), e)
                         out.append(ev)
             if not (d.get("pagination") or {}).get("hasMore"):
                 break

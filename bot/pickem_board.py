@@ -255,7 +255,8 @@ def match_rows(picks: list[dict], idx: dict, app: str, app_name: str, source: st
             continue
         ls_stat = pk.get("ls_stat") or ev_screener.PICKEM_STATS.get(ev_screener._SPORT_OF.get(league, ""), {}).get(target[0])
         ls_stat = ls_stat if target[1] == "game" else None
-        fair = ev_screener.pickem_fair(entry, under, pk["line"], ls_stat, True)
+        fair = ev_screener.pickem_fair(entry, under, pk["line"], ls_stat, True, league=ev.get("leagueID") or league or "",
+                                       is_qb=odd_id.split("-")[1] in ev_screener.passers(ev))
         if fair["p_over"] is None and fair["p_over_best"] is None:
             continue
         market, _ = ev_screener.describe(ev, odd_id, entry, pk["line"])
