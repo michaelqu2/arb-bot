@@ -191,7 +191,7 @@ def conn():
     c.execute("CREATE TABLE IF NOT EXISTS seen_rate (ts REAL, seen INT, recorded INT)")
     cols = {r[1] for r in c.execute("PRAGMA table_info(rfq)")}
     for col, typ in (("sharp_legs", "INT"), ("indep_sharp", "REAL"), ("sharp_min_books", "INT"),
-                     ("any_live", "INT")):
+                     ("any_live", "INT"), ("fill_legs", "TEXT"), ("fill_mid", "REAL"), ("fill_mid_after", "REAL")):
         if col not in cols:
             c.execute(f"ALTER TABLE rfq ADD COLUMN {col} {typ}")
     return c
@@ -269,6 +269,71 @@ def record(c, r) -> bool:
     return True
 
 
+# Leg prices at the FILL, not just at the request (2026-12-04, Michael: "do this too" - the fill comes ~27 s (up to 3 min)
+# after the request; if a maker prices a combo low because a leg moved since, the "fair" from request-time leg prices is
+# out of date). From Kalshi's 1-minute candles: "before" = the last minute closed at or before the fill (what the maker
+# saw), "after" = the minute the fill happened in. A minute with no candle had no change, so the price carries forward;
+# no candle since the request = the request-time price still stood.
+def fill_leg_prices(legs: list[dict], req_ts: float, fill_ts: float, candles: dict | None = None) -> list[dict] | None:
+    if candles is None:
+        d = get("/markets/candlesticks", market_tickers=",".join(lg["ticker"] for lg in legs),
+                start_ts=int(req_ts) - 3600, end_ts=int(fill_ts) + 120, period_interval=1)
+        if d is None:
+            return None
+        candles = {(m.get("market_ticker") or m.get("ticker")): m.get("candlesticks") or [] for m in d.get("markets") or []}
+    out = []
+    for lg in legs:
+        rows = []
+        for cd in candles.get(lg["ticker"]) or []:
+            b, a = _num((cd.get("yes_bid") or {}).get("close_dollars")), _num((cd.get("yes_ask") or {}).get("close_dollars"))
+            if b is not None and a is not None and 0 < a < 1 and a >= b:
+                rows.append((cd["end_period_ts"], b, a))
+        rows.sort()
+        before = [x for x in rows if x[0] <= fill_ts]
+        if before and before[-1][0] >= req_ts - 60:
+            b0 = before[-1]
+        elif before:
+            b0 = before[-1]                                   # last change was before the request: still the price
+        else:
+            b0 = (req_ts, lg["yes_bid"], lg["yes_ask"])
+        after = [x for x in rows if fill_ts < x[0] <= fill_ts + 120]
+        a0 = after[0] if after else b0
+        out.append({"b": b0[1], "a": b0[2], "b2": a0[1], "a2": a0[2]})
+    return out
+
+
+def _fill_mids(legs, fl):
+    pre = math.prod(leg_p({**lg, "yes_bid": f["b"], "yes_ask": f["a"]}) for lg, f in zip(legs, fl))
+    post = math.prod(leg_p({**lg, "yes_bid": f["b2"], "yes_ask": f["a2"]}) for lg, f in zip(legs, fl))
+    return pre, post
+
+
+def store_fill_prices(c, rid, legs, req_ts, fill_ts) -> bool:
+    fl = fill_leg_prices(legs, req_ts, fill_ts)
+    if not fl:
+        return False
+    pre, post = _fill_mids(legs, fl)
+    c.execute("UPDATE rfq SET fill_legs=?, fill_mid=?, fill_mid_after=? WHERE id=?", (json.dumps(fl), pre, post, rid))
+    return True
+
+
+def backfill_fill_prices(since: float, pace_s: float = 0.25, limit: int | None = None) -> int:
+    """Fill-time leg prices for fills already on file (one candle request per combo, paced)."""
+    c = conn()
+    rows = c.execute("SELECT id, ts, legs, fill_ts FROM rfq WHERE fill_ts IS NOT NULL AND fill_legs IS NULL AND ts >= ? ORDER BY ts",
+                     (since,)).fetchall()
+    n = 0
+    for rid, ts, legs, fts in rows[:limit]:
+        try:
+            n += store_fill_prices(c, rid, json.loads(legs), ts, fts)
+            c.commit()                   # every row: never hold the write lock the live recorder needs
+        except Exception as e:  # noqa: BLE001
+            log.warning("backfill %s: %s", rid, e)
+        time.sleep(pace_s)
+    c.commit()
+    return n
+
+
 def check_fills(c, now):
     rows = c.execute("SELECT id, ts, ticker, contracts FROM rfq WHERE fill_checked=0 AND ts < ?",
                      (now - FILL_WINDOW_S - 10,)).fetchall()
@@ -290,6 +355,11 @@ def check_fills(c, now):
             c.execute("UPDATE rfq SET fill_checked=1, fill_price=?, fill_count=?, fill_ts=?, fill_match=? WHERE id=?",
                       (_num(pick["yes_price_dollars"]), _num(pick.get("count_fp")),
                        parse_ts(pick["created_time"]), how, rid))
+            try:
+                lg = c.execute("SELECT legs FROM rfq WHERE id=?", (rid,)).fetchone()
+                store_fill_prices(c, rid, json.loads(lg[0]), ts, parse_ts(pick["created_time"]))
+            except Exception as e:  # noqa: BLE001 - the fill itself is already saved
+                log.warning("fill prices %s: %s", rid, e)
         else:
             c.execute("UPDATE rfq SET fill_checked=1 WHERE id=?", (rid,))
     c.commit()
@@ -405,6 +475,27 @@ def _kind(ticker: str) -> str:
     return "other"
 
 
+def fill_view(rows):
+    """Test 2 diagnostic (not a new test - the registered rule is unchanged): was the combo still below fair at the
+    FILL, with each leg's price at that moment? Tells a stale request-time "fair" apart from bad luck."""
+    f = [r for r in rows if r.get("fill_mid")]
+    if not f:
+        print("    fill-time leg prices: none yet")
+        return
+    n = len(f)
+    print(f"    fill-time leg prices for {n} of {len(rows)}: fair at request {sum(r['indep_mid'] for r in f) / n:.3f}, "
+          f"at the fill {sum(r['fill_mid'] for r in f) / n:.3f}, paid {sum(r['fill_price'] for r in f) / n:.3f} (averages)")
+    st = [r for r in f if r["fill_mid"] / r["fill_price"] - 1 >= REG2_EDGE]
+    gone = [r for r in f if r["fill_mid"] / r["fill_price"] - 1 < REG2_EDGE]
+    print(f"    still {REG2_EDGE:.0%}+ below fair at the fill: {len(st)}; no longer: {len(gone)}")
+    for lbl, v in (("still below fair at the fill", st), ("no longer below fair at the fill", gone)):
+        if v and all(r.get("won") is not None for r in v):
+            e, w = sum(r["fill_mid"] for r in v), sum(r["won"] for r in v)
+            sd = math.sqrt(sum(r["fill_mid"] * (1 - r["fill_mid"]) for r in v)) or 1
+            print(f"      {lbl}: won {w} vs {e:.1f} expected at fill-time prices (z {(w - e) / sd:+.2f})")
+            _clustered_fee(v, "  " + lbl)
+
+
 def report():
     c = conn()
     c.row_factory = sqlite3.Row
@@ -421,6 +512,7 @@ def report():
     print(f"REGISTERED TEST 2 (from {datetime.fromtimestamp(REG2_TS):%b %d %H:%M}): different games, priced {REG2_EDGE:.0%}+ below the legs - "
           f"{len({r['first_game'] for r in reg2})} of {REG_GAMES} games")
     _clustered_fee(reg2, "registered +EV pattern")
+    fill_view(reg2)
     reg3 = [r for r in rows if registered_leg_edge(r)]
     print(f"REGISTERED TEST 3 (from {datetime.fromtimestamp(REG3_TS):%b %d %H:%M}): every leg underpriced per the sharp books, +EV after fee - "
           f"{len({r['first_game'] for r in reg3})} of {REG_GAMES} games")

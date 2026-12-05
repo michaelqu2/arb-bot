@@ -357,6 +357,20 @@ def combo_registered(_rows, view: dict) -> dict:
                       "Judged on new combos only, so it can't be fished out of old data."}
 
 
+def _fill_facts(reg: list, cw) -> list:
+    """Test 2 diagnostic (2026-12-04): each leg's price at the FILL, not just at the request. Same rule, same rows."""
+    f = [r for r in reg if r.get("fill_mid")]
+    if not f:
+        return []
+    st = [r for r in f if r["fill_mid"] / r["fill_price"] - 1 >= cw.REG2_EDGE]
+    pts = running(_combo_items(st))
+    n = len(f)
+    gap = sum(r["indep_mid"] / r["fill_price"] - 1 for r in f) / n, sum(r["fill_mid"] / r["fill_price"] - 1 for r in f) / n
+    return [("Below fair at the request (avg)", {"m": gap[0], "lo": None, "hi": None, "n": n}),
+            ("Below fair at the fill, legs re-priced (avg)", {"m": gap[1], "lo": None, "hi": None, "n": n}),
+            (f"Still {100 * cw.REG2_EDGE:.0f}%+ below at the fill ({len(st)} of {n}): buyer's return", pts[-1] if pts else None)]
+
+
 def combo_registered_ev(_rows, view: dict) -> dict:
     """Registered test 2: combos priced 3%+ below the legs' Kalshi prices multiplied, legs from different games."""
     from . import combo_watch as cw
@@ -374,7 +388,7 @@ def combo_registered_ev(_rows, view: dict) -> dict:
             "question": f"Registered Dec 4 before any of its data: buying combos priced {100 * cw.REG2_EDGE:.0f}%+ below their legs' own Kalshi prices multiplied "
                         "(legs from different games, so that product is the fair price; every leg's gap 4c or less). Does the buyer come out ahead?",
             "status": status(pts[-1] if pts else None, games, 50), "progress": {"have": games, "need": cw.REG_GAMES, "unit": "games"},
-            "facts": [("Buyer's return per $1, after fee", pts[-1] if pts else None)],
+            "facts": [("Buyer's return per $1, after fee", pts[-1] if pts else None)] + _fill_facts(reg, cw),
             "counts": f"{len(reg)} matching combos traded since registration, {len(items)} settled",
             "chart": {"label": "Buyer's return per $1 after the estimated fee (running)", "lines": [
                 {"name": "Priced 3%+ below fair (registered)", "pts": pts, "band": True, "main": True},

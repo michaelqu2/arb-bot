@@ -43,3 +43,15 @@ def test_leg_edge_registration_needs_every_leg_underpriced_and_ev_after_fee():
     bad = [dict(legs[0]), {**legs[1], "sharp_p_yes": .41}]                                # leg B not underpriced
     assert not cw.registered_leg_edge({**r, "legs": json.dumps(bad)})
     assert abs(cw.combo_fee(.5) - .0175) < 1e-12
+
+
+def test_fill_leg_prices_carry_forward_and_fall_back():
+    from bot import combo_watch as cw
+    legs = [{"ticker": "A", "side": "yes", "yes_bid": .40, "yes_ask": .42}, {"ticker": "B", "side": "no", "yes_bid": .30, "yes_ask": .32}]
+    cd = lambda t, b, a: {"end_period_ts": t, "yes_bid": {"close_dollars": str(b)}, "yes_ask": {"close_dollars": str(a)}}  # noqa: E731
+    candles = {"A": [cd(940, .41, .43), cd(1020, .30, .32), cd(1080, .25, .27)], "B": []}
+    fl = cw.fill_leg_prices(legs, req_ts=1000, fill_ts=1050, candles=candles)
+    assert (fl[0]["b"], fl[0]["a"]) == (.30, .32) and (fl[0]["b2"], fl[0]["a2"]) == (.25, .27)   # last minute before the fill / the fill's minute
+    assert (fl[1]["b"], fl[1]["a"]) == (.30, .32)                                                  # no candle: the request-time price stood
+    pre, post = cw._fill_mids(legs, fl)
+    assert abs(pre - .31 * .69) < 1e-9 and abs(post - .26 * .69) < 1e-9

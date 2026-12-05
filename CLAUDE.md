@@ -6365,3 +6365,10 @@ shown-edge range / filter / build / app. Shown on the pick'em page under "How th
 filters) and as "past: X% at kickoff" under each pick's edge (not for nearby picks). First read: every pick clearing its
 bar, shown +7.4% -> -2.8% at kickoff (-4.7..-0.8); with an exchange agreeing, shown +5.8% -> +2.9% (+0.6..+5.2), 84
 picks / 26 games - about half survives. Results per $1 are too noisy to judge yet.
+Same day, combo leg prices at the FILL (Michael: "do this too"): combo_watch now stores each leg's bid/ask at the fill
+(`fill_legs`, `fill_mid` = legs' mids multiplied just before the fill, `fill_mid_after` = in the fill's minute) from
+Kalshi's 1-minute candles (`fill_leg_prices`; no candle since the request = the request price stood). Back-filled for
+fills since Dec 3 (`backfill_fill_prices`, log logs/combo_fill_backfill.log). Test 2's rule is unchanged; the report and
+its card add a diagnostic split. First read (115 settled): fair 0.185 at the request -> 0.174 at the fill, paid 0.166;
+33 had lost their discount by the fill (leg prices moved) and won exactly as fill-time prices predicted (5 vs 4.9); the
+82 still 3%+ below at the fill won 7 vs 15.1 expected (z -2.5, -52% after fee).
