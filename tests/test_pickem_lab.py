@@ -89,6 +89,8 @@ def test_nearby_number_only_when_no_book_at_it():
     raw = sum(r["moved"].values()) / len(r["moved"])
     k, bar, cap = es.nearby_trust(r["nearby_jump"], 19.5)
     assert raw > .5 and abs(r["p_over_best"] - min(.5 + k * (raw - .5), cap)) < 1e-9 and r["need_edge"] == bar
+    assert set(r["nearby_src"]) == {"fanduel", "draftkings"} and r["nearby_src"]["fanduel"][0] == 20.5     # where it came from
+    assert abs(r["nearby_src"]["fanduel"][2] - r["moved"]["fanduel"]) < 1e-4
 
 
 def test_nearby_trust_depends_on_jump_and_line():

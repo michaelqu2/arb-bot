@@ -6372,3 +6372,8 @@ fills since Dec 3 (`backfill_fill_prices`, log logs/combo_fill_backfill.log). Te
 its card add a diagnostic split. First read (115 settled): fair 0.185 at the request -> 0.174 at the fill, paid 0.166;
 33 had lost their discount by the fill (leg prices moved) and won exactly as fill-time prices predicted (5 vs 4.9); the
 82 still 3%+ below at the fill won 7 vs 15.1 expected (z -2.5, -52% after fee).
+Same day, UI: nearby estimates carry their sources (`pickem_fair` -> `nearby_src`: book -> [its number, its over
+chance, converted to the app's number]); the row shows "est. from DraftKings 2.5, FanDuel 2.5 (!)" and the detail an
+"Estimated from" table. Long explanations became "!" hover tips (Michael: "add like ! ... pops up all the words when you
+hover"): `tip(html)` in screener.html + one floating #tipbox (hover / focus / tap); `tipify()` turns every sidebar
+`.help` into a "!" on its setting's label after each render - applies to the +EV and arbs pages too.

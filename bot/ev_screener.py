@@ -717,6 +717,10 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
             "fair_basis": basis, "need_edge": nearby[1] if basis == "nearby" else PICKEM_NEED_EDGE.get(basis),
             "nearby_jump": sum(jumps.values()) / len(jumps) if basis == "nearby" else None,
             "nearby_keep": nearby[0] if basis == "nearby" else None,
+            # which books a nearby estimate came from (2026-12-04, Michael: "shows the line estimated from such sportsbook"):
+            # book -> [its own number, its over chance there, that chance converted to the app's number]
+            "nearby_src": {k: [v[0], round(v[1], 4), round(moved[k], 4)] for k, v in {**sharp_at, **others}.items() if k in moved}
+                          if basis == "nearby" else None,
             "spread_best": max(at.values()) - min(at.values()) if len(at) >= 2 else None,
             "best_upd": {k: round(min(qa[k][3] or 0, qb[k][3] or 0)) for k in at if k in qa and k in qb},
             "p_over": p_over, "n_sharp": len(fairs), "estimated": estimated, "sharp_books": fairs,

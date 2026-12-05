@@ -209,7 +209,15 @@
   .pr-st { font: 600 11px var(--mono); padding: 2px 8px; border-radius: 999px; background: var(--border); }
   .pr-st.holding { background: color-mix(in srgb, var(--ev) 18%, transparent); color: var(--ev); } .pr-st.failing { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
   .c-hit .hit { font: 700 18px var(--sans); font-variant-numeric: tabular-nums; } .tag.ok { color: var(--ev); border-color: color-mix(in srgb, var(--ev) 40%, transparent); }
-  .cz-lines { margin-top: 8px; font-size: 12.5px; }
+  .pkhowt { font: 500 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .cz-lines { margin-top: 8px; font-size: 12.5px; } .nbf { white-space: nowrap; }
+  .tip { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; padding: 0; margin: 0 2px; border-radius: 50%;
+    border: 1px solid var(--border-2); background: var(--panel); color: var(--muted); font: 700 11px var(--sans); cursor: help; vertical-align: middle; line-height: 1; }
+  .tip:hover, .tip:focus { color: var(--fg, inherit); border-color: var(--muted); outline: none; }
+  .help.tiponly { margin: 0 !important; display: inline; }
+  #tipbox { position: fixed; z-index: 100; background: var(--panel); border: 1px solid var(--border-2); border-radius: 10px; padding: 10px 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.22); font: 400 12.5px/1.5 var(--sans); color: inherit; text-transform: none; letter-spacing: 0; }
+  #tipbox table { font-size: 12px; } #tipbox td, #tipbox th { padding: 2px 8px 2px 0; text-align: left; }
   .acc { margin-top: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--panel); }
   .acc p { font-size: 12px; margin: 4px 0 8px; line-height: 1.45; max-width: 130ch; } .acc table { font-size: 13px; }
   @media (max-width: 900px) { .pr { grid-template-columns: 1fr; } }
@@ -628,18 +636,14 @@
   <details class="botbox" data-only="ev" id="botBox" hidden></details>
   <div class="pkbar" data-only="pickem">
     <div class="seg pktabs" id="pkTabs"><button data-v="picks">Picks <span class="cnt" id="pkTabN"></span></button><button data-v="live">Live</button><button data-v="check">Check a line</button><button data-v="placed">Placed</button></div>
-    <div class="seg" id="pkSortSeg"><button data-v="edge">Best edge first</button><button data-v="start">Starting soonest</button></div>
+    <div class="seg" id="pkSortSeg"><button data-v="edge">Best edge first</button><button data-v="start">Starting soonest</button></div><span class="pkhowt">How to read a row <span id="pkHowTip"></span></span>
     <details class="pkopt" id="pkOpt"><summary>View</summary><div>
       <label class="chk"><input type="checkbox" id="fPkGroup"> Group by game</label>
       <label class="chk" title="The same player and stat on several apps (often at different numbers) all lean on one fair price - if it's off, they're all off. One row shows the best; the others are listed under it."><input type="checkbox" id="fPkOne"> One row per player &amp; stat</label>
     </div></details>
   </div>
   <section class="pkres" id="pkRes" data-only="pickem"></section>
-  <details class="pkhow" data-only="pickem"><summary>How to read a row</summary><div>
-    <b>Hits</b> is the real chance the pick wins: the sportsbooks at the app's exact number with their margin removed, averaged (or, if no book has that number, books at a nearby number converted to it - marked "nearby est.").
-    <b>Needs</b> is the chance the pick must have to break even at the app's payout (Underdog standard entry: 53.5% a pick; an own-price pick ×1.90 needs 52.6%).
-    <b>Edge</b> = Hits ÷ Needs − 1. Each kind of price has a bar it should clear (3+ books 2%, 1-2 books 4%, nearby 4-8%); a ✓ means it does.
-    <b>+ Entry</b> adds the pick to a multi-pick entry; <b>+ Single</b> (Underdog own-price lines) plays it on its own at its price. Click a row for every book's price on both sides.</div></details>
+
   <div class="pklive" data-only="pickem" id="pkLiveNote"></div>
   <section class="rdy" id="rdy" data-only="pickem"></section>
   <div class="tray" id="tray" data-only="pickem"></div>
@@ -990,6 +994,10 @@ function pkRows() {
 // How pick'em has done so far (2026-12-04, Michael: "hows the result... organize it"): the same numbers as the
 // Open questions page, entries and single picks, refreshed every 10 min.
 let PKQ = null, PKQT = 0, PKA = null;
+const PKHOW = `<b>Hits</b> is the real chance the pick wins: the sportsbooks at the app's exact number with their margin removed, averaged (or, if no book has that number, books at a nearby number converted to it - marked "nearby est.").
+    <b>Needs</b> is the chance the pick must have to break even at the app's payout (Underdog standard entry: 53.5% a pick; an own-price pick ×1.90 needs 52.6%).
+    <b>Edge</b> = Hits ÷ Needs − 1. Each kind of price has a bar it should clear (3+ books 2%, 1-2 books 4%, nearby 4-8%); a ✓ means it does.
+    <b>+ Entry</b> adds the pick to a multi-pick entry; <b>+ Single</b> (Underdog own-price lines) plays it on its own at its price. Click a row for every book's price on both sides.`;
 // Which accuracy group a pick belongs to, matching the page's filters (bot/pick_accuracy.py FILTERS).
 const accKey = () => S.pkBar && S.pkExch ? 'bar_exch' : S.pkBar ? 'bar' : 'all';
 const accBand = e => e < .02 ? '0-2%' : e < .04 ? '2-4%' : e < .06 ? '4-6%' : e < .10 ? '6-10%' : '10%+';
@@ -1019,13 +1027,28 @@ function renderPkRes() {
   const rng = v => v && v.lo != null ? `<span class="dim">${sgn(v.lo)} to ${sgn(v.hi)}%</span>` : '<span class="dim">too few to call</span>';
   const one = (v, lbl) => v ? `<div><div class="pr-l">${lbl}</div><div class="pr-v ${cls(v.m)}">${sgn(v.m)}%</div>${rng(v)}<div class="dim">${v.n} picks · ${v.games} games</div></div>` : `<div><div class="pr-l">${lbl}</div><div class="pr-v">—</div></div>`;
   const st = q => q ? `<span class="pr-st ${q.status}">${{holding: 'holding up', failing: 'not working', early: 'too early', unclear: 'unclear'}[q.status] || q.status}</span> <span class="dim">${q.progress ? `${q.progress.have} of ${q.progress.need} ${q.progress.unit}` : ''}</span>` : '';
-  const block = (q, title, why) => `<div class="pr-b"><div class="pr-h"><b>${title}</b> ${st(q)}</div><p class="dim">${why}</p><div class="pr-g">${one(f(q, 0), q && q.key === 'nearby' ? 'Actual result per $1' : 'Price moved your way by kickoff')}${one(f(q, 1), q && q.key === 'nearby' ? '+EV the page showed' : 'Actual result per $1 (noisy)')}</div></div>`;
-  el.innerHTML = `<details ${S.pkResOpen === false ? '' : 'open'} id="pkResD"><summary>How these picks have done <span class="dim">· last 30 days, paper test of every pick shown · <a href="/questions" data-stop="1">all charts ›</a></span></summary><div class="pr">
+  const block = (q, title, why) => `<div class="pr-b"><div class="pr-h"><b>${title}</b> ${tip(why)} ${st(q)}</div><div class="pr-g">${one(f(q, 0), q && q.key === 'nearby' ? 'Actual result per $1' : 'Price moved your way by kickoff')}${one(f(q, 1), q && q.key === 'nearby' ? '+EV the page showed' : 'Actual result per $1 (noisy)')}</div></div>`;
+  el.innerHTML = `<details ${S.pkResOpen === false ? '' : 'open'} id="pkResD"><summary>How these picks have done ${tip('Last 30 days. Every pick the page shows is recorded as a paper bet and judged at kickoff and by the result.')} <span class="dim">· <a href="/questions" data-stop="1">all charts ›</a></span></summary><div class="pr">
     ${block(PKQ.ent, 'Entries, exchange agrees', 'Underdog standard-entry picks where a betting exchange at the same number also says 2%+. The "price moved" number is the main test: it isn\'t luck-dependent like wins and losses.')}
     ${block(PKQ.sgl, 'Single picks, exchange agrees', 'Underdog own-price picks, same filter, each judged on its own price.')}
     ${block(PKQ.near, 'Priced from a nearby number', 'Lines no book had at the app\'s number, estimated from nearby numbers. Estimate refit Dec 4: lines 6+ now trust the conversion fully, small lines are capped.')}
   </div>${accTable()}</details>`;
   const d = $('pkResD'); if (d) d.ontoggle = () => { S.pkResOpen = d.open; save(); };
+}
+// Where a nearby estimate came from: each book's own number and chance, converted to the app's number.
+function nearbySrc(x) {
+  const src = Object.entries(x.nearby_src || {}).map(([bk, [l, p, q]]) => ({bk, l, p: x.side === 'over' ? p : 1 - p, q: x.side === 'over' ? q : 1 - q}));
+  return src.sort((a, b) => Math.abs(a.l - x.line) - Math.abs(b.l - x.line) || a.bk.localeCompare(b.bk));
+}
+function nearbyFrom(x) {
+  const src = nearbySrc(x);
+  if (!src.length) return '';
+  const side = x.side === 'over' ? 'Over' : 'Under';
+  const table = `<b>No book has ${x.line}.</b> Estimated from these books' own numbers, converted to ${x.line} with the stat's measured shape, then ${x.nearby_keep >= .999 ? 'used as is' : `${Math.round(100 * (x.nearby_keep || 0))}% of the move away from 50% kept`}${x.line < 2 ? ', capped at 70% (small lines run high)' : x.line < 6 ? ', capped at 75%' : ''}.
+    <table><tr><th>Book</th><th>Its line</th><th>${side} there</th><th>→ at ${x.line}</th></tr>${src.map(s => `<tr><td>${esc(nameOf(s.bk))}</td><td>${s.l}</td><td>${pct(s.p, 1)}</td><td>${pct(s.q, 1)}</td></tr>`).join('')}
+    <tr><td><b>Estimate</b></td><td>${x.line}</td><td></td><td><b>${pct(x.p, 1)}</b></td></tr></table>`;
+  const short = src.slice(0, 2).map(s => `${esc(nameOf(s.bk))} ${s.l}`).join(', ') + (src.length > 2 ? ` +${src.length - 2}` : '');
+  return `<span class="nbf">from ${short} ${tip(table)}</span>`;
 }
 function accTable() {
   if (!PKA || !PKA.by_edge) return '';
@@ -1033,11 +1056,61 @@ function accTable() {
   const name = {all: 'every pick at 0%+', bar: 'picks clearing their bar', bar_exch: 'picks clearing their bar with an exchange agreeing'}[k];
   const cell = j => j ? `<td class="r m ${cls(j.m)}">${sgn(j.m)}%</td><td class="r dim">${rng95(j)}</td>` : '<td class="r">—</td><td></td>';
   const tr = (lbl, r) => `<tr><td>${lbl}</td><td class="r m">${r.n}</td><td class="r m">${sgn(r.shown)}%</td>${cell(r.kick)}<td class="r m">${r.kept == null ? '—' : Math.round(100 * Math.max(-9.99, r.kept)) + '%'}</td>${cell(r.result)}<td class="r m">${r.said == null ? '—' : pct(r.said, 1) + ' → ' + pct(r.hit, 1)}</td></tr>`;
-  return `<div class="acc"><div class="pr-h"><b>How accurate is the Edge number?</b> <span class="dim">${name} (follows your filters) · ${(PKA.n || 0).toLocaleString()} picks recorded since Dec 1, real-payout apps</span></div>
-    <p class="dim">For each range of shown edge: the edge the same books gave at the same number <b>at kickoff</b> (the main check: if the shown edge was real, it should still be there), the <b>actual result</b> per $1 (noisy - a pick is close to a coin flip), and the chance the page said vs how often it hit. Ranges are 95%, counted by game. "Kept" = kickoff edge ÷ shown edge.</p>
+  return `<div class="acc"><div class="pr-h"><b>How accurate is the Edge number?</b> ${tip('For each range of shown edge: the edge the same books gave at the same number <b>at kickoff</b> (the main check: if the shown edge was real, it should still be there), the <b>actual result</b> per $1 (noisy - a pick is close to a coin flip), and the chance the page said vs how often it hit. Ranges are 95%, counted by game. "Kept" = kickoff edge ÷ shown edge. Picks recorded since Dec 1 on Underdog, Sleeper and Pick6 (real payouts).')} <span class="dim">${name} · ${(PKA.n || 0).toLocaleString()} picks</span></div>
     <div class="tbl"><table class="ct"><thead><tr><th>Shown edge</th><th class="r">Picks</th><th class="r">Avg shown</th><th class="r">At kickoff</th><th class="r">95% range</th><th class="r">Kept</th><th class="r">Result per $1</th><th class="r">95% range</th><th class="r">Said → hit</th></tr></thead>
     <tbody>${f.n ? tr('<b>All of them</b>', f) : ''}${rows.map(r => tr(r.band, r)).join('')}</tbody></table></div></div>`;
 }
+// Hover "!" tips (2026-12-04, Michael: "add like ! ... that pops up all the words when you hover over so it doesn't
+// take up as much space"). tip(html) returns a small button; one floating box shows its text on hover / focus / tap.
+const TIPS = new Map(); let TIPN = 0;
+function tip(html, label = '!') { TIPS.set(++TIPN, html); return `<button type="button" class="tip" data-tipid="${TIPN}" aria-label="More info">${label}</button>`; }
+function tipGc() {                           // forget tips no longer on the page (rows re-render every few seconds)
+  if (TIPS.size < 3000) return;
+  const live = new Set([...document.querySelectorAll('.tip[data-tipid]')].map(b => +b.dataset.tipid));
+  for (const k of TIPS.keys()) if (!live.has(k)) TIPS.delete(k);
+}
+// the label a help text belongs to: the setting's own label (.ctl > .lab / label), the checkbox just above it, else the
+// nearest heading before it in the same section
+function tipHost(el) {
+  const prev = el.previousElementSibling;
+  if (prev && prev.matches('.lab, .chk, label, h3')) return prev;
+  const ctl = el.closest('.ctl');
+  if (ctl) { const l = ctl.querySelector(':scope > .lab, :scope > label, :scope > .chk'); if (l && l !== el) return l; }
+  for (let p = prev; p; p = p.previousElementSibling) {
+    if (p.matches('summary, h2, h3, h4, .lab, .chk, label')) return p;
+    const h = p.querySelector && p.querySelector(':scope > summary, :scope > .lab');
+    if (h) return h;
+  }
+  const sec = el.closest('details');
+  return sec ? sec.querySelector(':scope > summary') : null;
+}
+function tipify(root = document) {          // every sidebar/help paragraph -> a "!" next to its label
+  for (const el of root.querySelectorAll('.help:not([id]):not(.tipped)')) {
+    if (!el.textContent.trim() || el.querySelector('input,button,select,a.btn')) continue;
+    el.classList.add('tipped');
+    const t = tip(el.innerHTML), host = tipHost(el);
+    if (host) { el.remove(); host.insertAdjacentHTML('beforeend', ' ' + t); } else { el.innerHTML = t; el.classList.add('tiponly'); }
+  }
+}
+(function () {
+  const box = document.createElement('div'); box.id = 'tipbox'; box.hidden = true; document.body.appendChild(box);
+  let cur = null;
+  const show = b => {
+    cur = b; box.innerHTML = TIPS.get(+b.dataset.tipid) || ''; box.hidden = false;
+    const r = b.getBoundingClientRect(), w = Math.min(380, window.innerWidth - 16);
+    box.style.width = w + 'px';
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+    box.style.left = left + 'px';
+    const h = box.offsetHeight, below = r.bottom + 8 + h < window.innerHeight;
+    box.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - h - 8)) + 'px';
+  };
+  const hide = () => { cur = null; box.hidden = true; };
+  document.addEventListener('mouseover', e => { const b = e.target.closest && e.target.closest('.tip'); if (b) show(b); else if (cur && !e.target.closest('#tipbox')) hide(); });
+  document.addEventListener('focusin', e => { const b = e.target.closest && e.target.closest('.tip'); if (b) show(b); });
+  document.addEventListener('focusout', e => { if (e.target.closest && e.target.closest('.tip')) hide(); });
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.tip'); if (b) { e.stopPropagation(); e.preventDefault(); cur === b ? hide() : show(b); } }, true);
+  window.addEventListener('scroll', hide, {passive: true});
+})();
 function renderPickem() {
   const rows = pkRows(), now = Date.now() / 1000;
   sortHeads('psort', S.psort, S.pdir);
@@ -1051,11 +1124,12 @@ function renderPickem() {
   for (const b of $('pkSortSeg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.psort);
   if (!['picks', 'live', 'check', 'placed'].includes(S.pkTab)) S.pkTab = 'picks';
   const other = S.pkTab !== 'picks';
-  $('pkTbl').hidden = other; $('more').hidden = other; $('rdy').hidden = other; document.querySelector('.pkhow').hidden = other; $('pkSortSeg').hidden = other; $('pkOpt').hidden = other; $('pkRes').hidden = other;
+  $('pkTbl').hidden = other; $('more').hidden = other; $('rdy').hidden = other; $('pkSortSeg').hidden = other; $('pkOpt').hidden = other; $('pkRes').hidden = other;
   if (other) $('pkLiveNote').hidden = true;
   Entry.renderTab();
   if (other) return;
   renderPkRes();
+  if ($('pkHowTip') && !$('pkHowTip').firstChild) $('pkHowTip').innerHTML = tip(PKHOW);
   if (!rows.length) {
     $('pkRows').innerHTML = `<tr><td colspan="6"><div class="empty">${(D.pickem || []).length ? 'No picks match your filters. Try a lower minimum edge, fewer sharp books, or "Use the other books".' : "No pick'em lines on the board right now."}</div></td></tr>`;
     return moreBtn(0);
@@ -1066,7 +1140,7 @@ function renderPickem() {
     const mult = REAL_PAY.has(x.source)
       ? `<span class="pkmult ${x.mult > 1.0001 ? 'up' : x.mult < 0.9999 ? 'dn' : ''}">${x.source === 'sleeper_board' ? 'pays ' + (x.mult / SL_BE).toFixed(2) + '×' : (x.book === 'underdog' || x.book === 'underdog_std') && x.ud_kind === 'pickem' ? 'entry pick ×' + (x.mult / Math.sqrt(3.5)).toFixed(2) : x.book === 'underdog' ? 'own price ×' + (+x.mult).toFixed(2) : x.mult === 1 ? 'standard payout' : '×' + +x.mult.toFixed(3) + ' payout'}</span>`
       : '<span class="pkmult">payout assumed</span>';
-    const basis = x.basis === 'nearby' ? `<span class="tag warn" title="No book at ${x.line}: books at a nearby number, converted to it">nearby est.</span>`
+    const basis = x.basis === 'nearby' ? `<span class="tag warn">est.</span> ${nearbyFrom(x)}`
       : x.fsrc === 'best' ? `${x.fnm} book${x.fnm === 1 ? '' : 's'}${x.fn ? ` · ${x.fn} sharp` : ''}` : x.fsrc === 'est' ? '<span class="tag">est.</span>' : x.fsrc === 'mkt' ? `${x.fnm} books` : `${x.fn} sharp`;
     const split = x.fsrc === 'best' && x.spread_best > 0.05 ? ' <span class="tag" title="The books at this number disagree by more than 5 pts">books split</span>' : '';
     const exTag = x.exEdge == null ? '' : x.exEdge >= 0.02 ? `<span class="tag ok" title="A betting exchange's own price at this number says ${sgn(x.exEdge)}%">exchange ✓</span>` : `<span class="tag warn" title="The betting exchanges at this number say ${sgn(x.exEdge)}%">exchange ${sgn(x.exEdge)}%</span>`;
@@ -1174,7 +1248,8 @@ function pkDetail(x) {
       ${rows || `<tr><td colspan="7" class="sub">No sportsbook has both sides at ${x.line}.</td></tr>`}</tbody></table>`;
   const fb = Object.entries(x.fbooks || {}).map(([bk, v]) => { const l = x.sharp_lines && x.sharp_lines[bk] != null ? x.sharp_lines[bk] : x.line;
     return `<tr><td>${esc(nameOf(bk))}</td><td class="r m ${l !== x.line ? 'warn' : ''}">${l}</td><td class="r m">${pct(flip(v))}</td></tr>`; }).join('');
-  const fair = `<div><p class="cz-cap">Fair chance of ${ouP(SIDE)} ${x.line} ${stat}</p><table class="ct"><thead><tr><th>${x.fsrc === 'best' ? 'Book' : 'Sharp book'}</th><th class="r">Line</th><th class="r">Chance</th></tr></thead><tbody>${fb}
+  const near = x.basis === 'nearby' && nearbySrc(x).length ? `<div><p class="cz-cap">Estimated from (no book has ${x.line})</p><table class="ct"><thead><tr><th>Book</th><th class="r">Its line</th><th class="r">${SIDE} there</th><th class="r">→ at ${x.line}</th></tr></thead><tbody>${nearbySrc(x).map(s => `<tr><td>${esc(nameOf(s.bk))}</td><td class="r m warn">${s.l}</td><td class="r m">${pct(s.p)}</td><td class="r m">${pct(s.q)}</td></tr>`).join('')}<tr class="fz"><td>Estimate${x.nearby_keep < .999 ? ` (${Math.round(100 * x.nearby_keep)}% of the move kept)` : ''}</td><td class="r m">${x.line}</td><td></td><td class="r m">${pct(x.p)}</td></tr></tbody></table></div>` : '';
+  const fair = near + `<div><p class="cz-cap">Fair chance of ${ouP(SIDE)} ${x.line} ${stat}</p><table class="ct"><thead><tr><th>${x.fsrc === 'best' ? 'Book' : 'Sharp book'}</th><th class="r">Line</th><th class="r">Chance</th></tr></thead><tbody>${fb}
       <tr class="fz"><td>Fair${x.fsrc === 'est' ? ' (estimated)' : x.fsrc === 'mkt' ? ' (other books)' : ''}</td><td class="r m">${x.line}</td><td class="r m">${pct(x.p)}</td></tr>
       ${x.p_over_mkt != null ? `<tr><td>All other books (${x.n_mkt})</td><td class="r m">${x.line}</td><td class="r m">${pct(flip(x.p_over_mkt))}</td></tr>` : ''}</tbody></table></div>`;
   const apps = Object.entries(x.apps || {}).filter(([a]) => a !== x.book);
@@ -1223,6 +1298,8 @@ function render() {
   $('booksLabel').textContent = (S.books ? `${S.books.length} on · ` : '') + {ca: 'California', ca_off: 'CA + offshore', us: 'US legal', us_off: 'US + offshore', all: 'everywhere'}[S.region];
   renderChips();
   if (VIEW === 'mine') renderMine(); else { renderStats(); renderList(); }
+  tipify();
+  tipGc();
 }
 // The +EV bot's own Kalshi/Polymarket prices (bot/ev_bridge.py): every price,
 // not only +EV ones, so you can see how close the two exchanges sit to fair.
@@ -1779,7 +1856,7 @@ async function loadReady() {
   const P = x => (100 * x).toFixed(1) + '%', sg = x => (x >= 0 ? '+' : '') + P(x), when = t => new Date(1000 * t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
   const pick = p => `<li><b>${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)}</b> <span class="dim">${esc(p.game)}, ${when(p.start)}${Math.abs(p.mult - 1) > .004 ? `, pays x${p.mult.toFixed(2)}` : ''}</span><div class="dim">Needs ${P(p.be / p.mult)}, books say ${P(p.p)} (${p.n_agree} of ${p.n_best} agree, ${p.n_fresh} fresh), edge ${sg(p.edge)}</div></li>`;
   const c = j.checks;
-  $('rdy').innerHTML = `<h3>Ready to place</h3><p class="dim">${100 * c.edge}%+ edge, ${c.books}+ books at the app's exact number, ${c.fresh}+ of them updated in the last 5 minutes, books within ${100 * c.spread} points of each other, most agreeing, a betting exchange at the same number also saying ${100 * c.exch}%+, and still there on a second look. Paper-tested on the <a href="/sim">Simulation</a> page, under Pick'em. Check the line and payout in the app before you place it.</p>`
+  $('rdy').innerHTML = `<h3>Ready to place ${tip(`${100 * c.edge}%+ edge, ${c.books}+ books at the app's exact number, ${c.fresh}+ of them updated in the last 5 minutes, books within ${100 * c.spread} points of each other, most agreeing, a betting exchange at the same number also saying ${100 * c.exch}%+, and still there on a second look. Paper-tested on the Simulation page, under Pick'em. Check the line and payout in the app before you place it.`)}</h3>`
     + (j.entries.length ? j.entries.map((e, i) => `<div class="rent"><div><button class="btn sm primary" data-e="use" data-i="${i}">Use this</button> <b>${esc(e.app_name)}, ${e.picks.length} picks</b> <span class="rev">${sg(e.ev)}</span> <span class="dim">pays ${e.payout.toFixed(2)}x, hits ${P(e.chance)} of the time</span></div><ul>${e.picks.map(pick).join('')}</ul></div>`).join('') : `<p><b>Nothing passes every check right now.</b></p>`)
     + (j.singles.length ? `<p class="dim" style="margin-top:10px">Good picks waiting for a partner in another game:</p><ul>${j.singles.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span></li>`).join('')}</ul>` : '')
     + (j.near.length ? `<details><summary>Closest to passing, and why not (${j.near.length})</summary><ul>${j.near.map(p => `<li>${esc(j.apps[p.app])}: ${esc(p.player)} ${p.side === 'over' ? 'Higher' : 'Lower'} ${p.line} ${esc(p.stat)} <span class="rev">${sg(p.edge)}</span> <span class="dim">${p.why.map(esc).join('; ')}</span></li>`).join('')}</ul></details>` : '');
