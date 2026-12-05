@@ -210,6 +210,8 @@
   .pr-st.holding { background: color-mix(in srgb, var(--ev) 18%, transparent); color: var(--ev); } .pr-st.failing { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
   .c-hit .hit { font: 700 18px var(--sans); font-variant-numeric: tabular-nums; } .tag.ok { color: var(--ev); border-color: color-mix(in srgb, var(--ev) 40%, transparent); }
   .cz-lines { margin-top: 8px; font-size: 12.5px; }
+  .acc { margin-top: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--panel); }
+  .acc p { font-size: 12px; margin: 4px 0 8px; line-height: 1.45; max-width: 130ch; } .acc table { font-size: 13px; }
   @media (max-width: 900px) { .pr { grid-template-columns: 1fr; } }
   .pktabs button { font-weight: 600; }
   .pktabs .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
@@ -987,13 +989,25 @@ function pkRows() {
 }
 // How pick'em has done so far (2026-12-04, Michael: "hows the result... organize it"): the same numbers as the
 // Open questions page, entries and single picks, refreshed every 10 min.
-let PKQ = null, PKQT = 0;
+let PKQ = null, PKQT = 0, PKA = null;
+// Which accuracy group a pick belongs to, matching the page's filters (bot/pick_accuracy.py FILTERS).
+const accKey = () => S.pkBar && S.pkExch ? 'bar_exch' : S.pkBar ? 'bar' : 'all';
+const accBand = e => e < .02 ? '0-2%' : e < .04 ? '2-4%' : e < .06 ? '4-6%' : e < .10 ? '6-10%' : '10%+';
+function accOf(x) {        // past picks like this one: same filter group, same shown-edge range
+  if (!PKA || !PKA.by_edge || x.basis === 'nearby') return null;   // no book at the number at kickoff either: judged by results only (the nearby card)
+  const ok = x.bar == null || x.edge >= x.bar, ex = x.exEdge != null && x.exEdge >= .02;
+  const k = ok && ex ? 'bar_exch' : ok ? 'bar' : 'all';
+  const r = (PKA.by_edge[k] || []).find(b => b.band === accBand(x.edge));
+  return r && r.kick && r.kick.n >= 15 ? {...r, group: k} : null;
+}
+const rng95 = j => j && j.lo != null ? `${sgn(j.lo)} to ${sgn(j.hi)}%` : 'range: too few games';
 async function loadPkRes() {
   if (Date.now() - PKQT < 600000) return; PKQT = Date.now();
   try {
     const [a, b] = await Promise.all(['underdog_std', 'underdog'].map(u => fetch('/api/questions?days=30&ud=' + u).then(r => r.json())));
     const get = (j, k) => (j.questions || []).find(q => q.key === k);
     PKQ = {ent: get(a, 'ud_exch'), sgl: get(b, 'ud_exch'), near: get(a, 'nearby')};
+    try { PKA = await fetch('/api/pickem/accuracy').then(r => r.json()); if (PKA.error) PKA = null; } catch (e) { PKA = null; }
   } catch (e) { PKQT = 0; return; }
   renderPkRes();
 }
@@ -1010,8 +1024,19 @@ function renderPkRes() {
     ${block(PKQ.ent, 'Entries, exchange agrees', 'Underdog standard-entry picks where a betting exchange at the same number also says 2%+. The "price moved" number is the main test: it isn\'t luck-dependent like wins and losses.')}
     ${block(PKQ.sgl, 'Single picks, exchange agrees', 'Underdog own-price picks, same filter, each judged on its own price.')}
     ${block(PKQ.near, 'Priced from a nearby number', 'Lines no book had at the app\'s number, estimated from nearby numbers. Estimate refit Dec 4: lines 6+ now trust the conversion fully, small lines are capped.')}
-  </div></details>`;
+  </div>${accTable()}</details>`;
   const d = $('pkResD'); if (d) d.ontoggle = () => { S.pkResOpen = d.open; save(); };
+}
+function accTable() {
+  if (!PKA || !PKA.by_edge) return '';
+  const k = accKey(), f = (PKA.filters || []).find(r => r.key === k) || {}, rows = (PKA.by_edge[k] || []).filter(r => r.n);
+  const name = {all: 'every pick at 0%+', bar: 'picks clearing their bar', bar_exch: 'picks clearing their bar with an exchange agreeing'}[k];
+  const cell = j => j ? `<td class="r m ${cls(j.m)}">${sgn(j.m)}%</td><td class="r dim">${rng95(j)}</td>` : '<td class="r">—</td><td></td>';
+  const tr = (lbl, r) => `<tr><td>${lbl}</td><td class="r m">${r.n}</td><td class="r m">${sgn(r.shown)}%</td>${cell(r.kick)}<td class="r m">${r.kept == null ? '—' : Math.round(100 * Math.max(-9.99, r.kept)) + '%'}</td>${cell(r.result)}<td class="r m">${r.said == null ? '—' : pct(r.said, 1) + ' → ' + pct(r.hit, 1)}</td></tr>`;
+  return `<div class="acc"><div class="pr-h"><b>How accurate is the Edge number?</b> <span class="dim">${name} (follows your filters) · ${(PKA.n || 0).toLocaleString()} picks recorded since Dec 1, real-payout apps</span></div>
+    <p class="dim">For each range of shown edge: the edge the same books gave at the same number <b>at kickoff</b> (the main check: if the shown edge was real, it should still be there), the <b>actual result</b> per $1 (noisy - a pick is close to a coin flip), and the chance the page said vs how often it hit. Ranges are 95%, counted by game. "Kept" = kickoff edge ÷ shown edge.</p>
+    <div class="tbl"><table class="ct"><thead><tr><th>Shown edge</th><th class="r">Picks</th><th class="r">Avg shown</th><th class="r">At kickoff</th><th class="r">95% range</th><th class="r">Kept</th><th class="r">Result per $1</th><th class="r">95% range</th><th class="r">Said → hit</th></tr></thead>
+    <tbody>${f.n ? tr('<b>All of them</b>', f) : ''}${rows.map(r => tr(r.band, r)).join('')}</tbody></table></div></div>`;
 }
 function renderPickem() {
   const rows = pkRows(), now = Date.now() / 1000;
@@ -1053,7 +1078,7 @@ function renderPickem() {
       <td class="c-book"><div class="book">${logo(x.book, x.book_name)}<div><div style="font-size:13px;font-weight:600">${esc(x.book_name)}</div><div class="sub">${mult}</div></div></div></td>
       <td class="r c-hit"><div class="hit">${pct(x.p, 0)}</div><div class="sub">${am(toAm(x.p))} · ${basis}${split}</div></td>
       <td class="r"><div class="mono">${pct(x.need, 1)}</div><div class="sub">${am(toAm(x.need))}</div></td>
-      <td class="r c-ev"><span class="evp ${x.edge >= 0.05 ? 'hi' : ''}" style="${x.edge < 0 ? 'background:transparent;color:var(--muted)' : ''}">${sgn(x.edge)}%</span>${x.bar != null ? `<div class="sub ${ok ? '' : 'warn'}" title="Edge this kind of price should clear">bar ${Math.round(100 * x.bar)}% ${ok ? '✓' : '✗'}</div>` : ''}${exTag ? `<div>${exTag}</div>` : ''}</td>
+      <td class="r c-ev"><span class="evp ${x.edge >= 0.05 ? 'hi' : ''}" style="${x.edge < 0 ? 'background:transparent;color:var(--muted)' : ''}">${sgn(x.edge)}%</span>${x.bar != null ? `<div class="sub ${ok ? '' : 'warn'}" title="Edge this kind of price should clear">bar ${Math.round(100 * x.bar)}% ${ok ? '✓' : '✗'}</div>` : ''}${exTag ? `<div>${exTag}</div>` : ''}${(a => a ? `<div class="sub ${cls(a.kick.m)}" title="Past picks shown ${a.band} edge in the same filter group: their edge at kickoff averaged ${sgn(a.kick.m)}% (95% range ${rng95(a.kick)}, ${a.kick.n} picks, ${a.kick.games} games)">past: ${sgn(a.kick.m)}% at kickoff</div>` : '')(accOf(x))}</td>
       <td class="c-act"><span class="acts">${betBtn(x, 'Open')}<button class="btn sm ${inE ? 'on' : ''}" data-slip="${esc(x.pkey)}" title="Add to a multi-pick entry">${inE ? '✓ Entry' : '+ Entry'}</button>${single ? `<button class="btn sm ${inS ? 'on' : ''}" data-single="${esc(x.pkey)}" title="Play this pick on its own at its price">${inS ? '✓ Single' : '+ Single'}</button>` : ''}<span class="caret">›</span></span></td></tr>` + (open ? pkDetail(x) : '');
   };
   if (!S.pkGroup) { $('pkRows').innerHTML = shown.map(row).join(''); return moreBtn(rows.length); }
@@ -1160,7 +1185,8 @@ function pkDetail(x) {
       <span>Fair chance</span><span class="pos">${pct(x.p)} · ${am(toAm(x.p))}</span>
       <span>Edge</span><span class="${cls(x.edge)}">${sgn(x.edge, 2)}%</span>
       ${apps.map(([a, l]) => `<span>${esc(nameOf(a))} line</span><span class="${l !== x.line ? 'warn' : ''}">${SIDE} ${l}</span>`).join('')}
-      <span>On the board for</span><span>${ago(x.first_seen_ts)}</span></div><div class="cz-lines">${pkLines(x)}</div></div>`;
+      <span>On the board for</span><span>${ago(x.first_seen_ts)}</span>
+      ${(a => a ? `<span>Past picks like this</span><span class="${cls(a.kick.m)}">${sgn(a.kick.m)}% at kickoff (${rng95(a.kick)})</span><span>…their result per $1</span><span>${a.result ? sgn(a.result.m) + '% (' + rng95(a.result) + ')' : '—'}</span>` : '<span>Past picks like this</span><span class="dim">too few yet</span>')(accOf(x))}</div><div class="cz-lines">${pkLines(x)}</div></div>`;
   return `<tr class="detail"><td colspan="9"><div class="cz">${relStrip(rel)}<div class="cz-grid"><div>${main}</div><div>${fair}${math}</div></div></div></td></tr>`;
 }
 

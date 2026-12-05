@@ -6357,3 +6357,11 @@ app). The entry shows the chance all picks hit and of exactly k hits. Nearby est
 56%, hit 62%), so `ev_screener.nearby_trust` now returns (keep, bar, cap): lines 6+ keep x1.0 (x0.85 for 20+ pt jumps),
 bar 4-5%; lines 2-6 x0.9, cap 75%; lines < 2 x0.6, cap 70%, bar 8%. `nearby_estimate()` is shared by the board and
 the tray / Check a line (entry.price used to average nearby books with no trust rule). Small sample - re-run the tool.
+Same day, accuracy of the Edge number (Michael: "when it says +5.5% i want to see how accurate it is ... give a
+variation too (confidence interval)"): `bot/pick_accuracy.py` (`/api/pickem/accuracy`, cached 10 min,
+`python -m bot.pick_accuracy`) takes every pick-test pick at 0%+ (first moment shown, real-payout apps) and compares the
+shown edge with the edge the same books gave at the same number at kickoff and with the result, 95% ranges by game, by
+shown-edge range / filter / build / app. Shown on the pick'em page under "How these picks have done" (follows the
+filters) and as "past: X% at kickoff" under each pick's edge (not for nearby picks). First read: every pick clearing its
+bar, shown +7.4% -> -2.8% at kickoff (-4.7..-0.8); with an exchange agreeing, shown +5.8% -> +2.9% (+0.6..+5.2), 84
+picks / 26 games - about half survives. Results per $1 are too noisy to judge yet.

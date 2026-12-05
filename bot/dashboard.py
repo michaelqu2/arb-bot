@@ -175,6 +175,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(open_questions.api(float(g("days")) if g("days") else None, g("league") or None, g("ud") or None))
             except Exception as e:  # noqa: BLE001
                 self._send_json({"error": str(e)[:200]}, 500)
+        elif url.path == "/api/pickem/accuracy":
+            try:
+                from . import pick_accuracy
+                self._send_json(pick_accuracy.cached())
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/status":
             try:
                 from . import board_health

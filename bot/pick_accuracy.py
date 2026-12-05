@@ -1,0 +1,159 @@
+"""How accurate is the pick'em page's Edge number? (2026-12-04, Michael: "when it says +5.5% i want to see how accurate
+it is based on all these sharp books and stuff after the filter ... also give a variation too (confidence interval)").
+
+Every pick the pick test recorded (bot/pick_test.py, table picks in data/bet_test.db) at 0%+ shown edge, the FIRST
+moment each side showed up, judged three ways - each with a 95% range counted per game (picks of one game move
+together, so a game is one unit, bot/move_lab.cluster):
+  - Edge at kickoff: the same books at the same number at the start, times the app's payout. Not luck-dependent: this
+    is the best check of whether the shown edge was real;
+  - Actual result per $1: the pick won or lost (noisy: a pick is ~a coin flip);
+  - Said vs happened: the average chance shown vs how often it hit.
+Split by the shown edge (is a +5.5% really +5.5%?), by how the price was built (3+ books / 1-2 / nearby number), and by
+the page's filters. Real-payout apps only (Underdog, Sleeper, Pick6): PrizePicks' payout is assumed, so it's left out.
+Read-only. `python -m bot.pick_accuracy`.
+"""
+from __future__ import annotations
+
+import collections
+import json
+import math
+import sqlite3
+import threading
+import time
+
+from . import bet_test as bt
+from .move_lab import cluster
+
+APPS = ("underdog_std", "underdog", "sleeper", "pick6")
+APP_NAME = {"underdog_std": "Underdog entries", "underdog": "Underdog singles", "sleeper": "Sleeper", "pick6": "DK Pick6"}
+EDGE_BANDS = ((0, .02, "0-2%"), (.02, .04, "2-4%"), (.04, .06, "4-6%"), (.06, .10, "6-10%"), (.10, 9, "10%+"))
+CLOSE_FIX_TS = 1796358300.0   # before this, a nearby-only pick's kickoff price came from an estimate (bot/pick_test.py)
+_cache = {"t": 0.0, "v": None}
+_lock = threading.Lock()
+
+
+def basis(p: dict) -> str:
+    return "3+ books" if p["n_best"] >= 3 else "1-2 books" if p["n_best"] >= 1 else "nearby number"
+
+
+def bar(p: dict) -> float:
+    return .02 if p["n_best"] >= 3 else .04 if p["n_best"] >= 1 else .05
+
+
+def band(e: float) -> str:
+    return next(n for lo, hi, n in EDGE_BANDS if lo <= e < hi)
+
+
+def load(db: str | None = None) -> list[dict]:
+    c = sqlite3.connect(f"file:{db or bt.DB}?mode=ro", uri=True, timeout=30)
+    c.row_factory = sqlite3.Row
+    rows = [dict(r) for r in c.execute(
+        "SELECT ts, app, bkey, event_id, league, start, line, side, mult, be, p_best, p_exch, n_best, edge, close_p, close_done, result "
+        "FROM picks WHERE edge IS NOT NULL AND edge >= 0 AND p_best IS NOT NULL ORDER BY ts")]
+    c.close()
+    first = {}
+    for r in rows:
+        if r["app"] in APPS and r["bkey"] not in first:
+            first[r["bkey"]] = r
+    return list(first.values())
+
+
+def judge(ps: list[dict]) -> dict | None:
+    """Shown edge vs kickoff edge vs result, with 95% ranges by game. Pure."""
+    if not ps:
+        return None
+    cl = [p for p in ps if p["close_done"] and p["close_p"] is not None and not (p["n_best"] == 0 and p["ts"] < CLOSE_FIX_TS)]
+    gr = [p for p in ps if p["result"] in ("win", "loss")]
+    shown = sum(p["edge"] for p in ps) / len(ps)
+    k = cluster([(p["event_id"], p["close_p"] * p["mult"] / p["be"] - 1, 1.0) for p in cl])
+    a = cluster([(p["event_id"], (p["mult"] / p["be"] if p["result"] == "win" else 0) - 1, 1.0) for p in gr])
+    h = cluster([(p["event_id"], (p["result"] == "win") - p["p_best"], 1.0) for p in gr])      # hit minus said
+    said = sum(p["p_best"] for p in gr) / len(gr) if gr else None
+    return {"n": len(ps), "games": len({p["event_id"] for p in ps}), "shown": shown,
+            "kick": None if not k else {"m": k[0], "lo": k[1], "hi": k[2], "n": len(cl), "games": len({p["event_id"] for p in cl})},
+            "kept": None if not k or shown <= 0 else k[0] / shown,
+            "result": None if not a else {"m": a[0], "lo": a[1], "hi": a[2], "n": len(gr), "games": len({p["event_id"] for p in gr})},
+            "said": said, "hit": None if not gr else sum(p["result"] == "win" for p in gr) / len(gr),
+            "hit_gap": None if not h else {"m": h[0], "lo": h[1], "hi": h[2]}}
+
+
+FILTERS = [
+    ("all", "Every pick at 0%+", lambda p: True),
+    ("bar", "Clears its bar (page default)", lambda p: p["edge"] >= bar(p)),
+    ("bar_exch", "Clears its bar + exchange agrees (page default)", lambda p: p["edge"] >= bar(p) and p["p_exch"] is not None
+     and p["p_exch"] * p["mult"] / p["be"] - 1 >= .02),
+    ("b3", "3+ books, 2%+", lambda p: p["n_best"] >= 3 and p["edge"] >= .02),
+]
+
+
+def compute(db: str | None = None) -> dict:
+    ps = load(db)
+    out = {"ts": time.time(), "n": len(ps), "filters": [], "by_edge": {}, "by_basis": {}, "by_app": {}}
+    for key, name, f in FILTERS:
+        v = [p for p in ps if f(p)]
+        out["filters"].append({"key": key, "name": name, **(judge(v) or {"n": 0})})
+    for key, name, f in FILTERS:
+        v = [p for p in ps if f(p)]
+        g = collections.defaultdict(list)
+        for p in v:
+            g[band(p["edge"])].append(p)
+        out["by_edge"][key] = [{"band": n, **(judge(g[n]) or {"n": 0})} for _, _, n in EDGE_BANDS]
+    g = collections.defaultdict(list)
+    for p in ps:
+        g[basis(p)].append(p)
+    for b in ("3+ books", "1-2 books", "nearby number"):
+        gb = collections.defaultdict(list)
+        for p in g[b]:
+            gb[band(p["edge"])].append(p)
+        out["by_basis"][b] = {"all": judge(g[b]), "bands": [{"band": n, **(judge(gb[n]) or {"n": 0})} for _, _, n in EDGE_BANDS]}
+    for a in APPS:
+        v = [p for p in ps if p["app"] == a and p["edge"] >= bar(p)]
+        out["by_app"][APP_NAME[a]] = judge(v)
+    return out
+
+
+def cached(max_age: float = 600) -> dict:
+    with _lock:
+        if not _cache["v"] or time.time() - _cache["t"] > max_age:
+            _cache["v"], _cache["t"] = compute(), time.time()
+        return _cache["v"]
+
+
+def _f(x, d=1):
+    return "   -  " if x is None else f"{100 * x:+.{d}f}%"
+
+
+def _r(j):
+    if not j:
+        return "-"
+    return f"{_f(j['m'])} ({_f(j['lo'], 0).strip() if j['lo'] is not None else '?'}..{_f(j['hi'], 0).strip() if j['hi'] is not None else '?'}, {j['games']}g)"
+
+
+def report(o: dict):
+    print(f"{o['n']:,} picks at 0%+ shown edge (first moment each was shown), real-payout apps.\n")
+    hdr = f"  {'':40} {'picks':>6} {'shown':>7}   {'edge at kickoff (95% range)':34} {'actual result per $1':34} said->hit"
+    print("BY FILTER")
+    print(hdr)
+    for r in o["filters"]:
+        if r["n"]:
+            print(f"  {r['name'][:40]:40} {r['n']:6} {_f(r['shown']):>7}   {_r(r['kick']):34} {_r(r['result']):34} "
+                  f"{'' if r['said'] is None else f'{100 * r[chr(115)+chr(97)+chr(105)+chr(100)]:.1f}->{100 * r[chr(104)+chr(105)+chr(116)]:.1f}'}")
+    for key, name, _ in FILTERS:
+        print(f"\nBY SHOWN EDGE - {name}")
+        print(hdr)
+        for r in o["by_edge"][key]:
+            if r["n"]:
+                print(f"  {r['band']:40} {r['n']:6} {_f(r['shown']):>7}   {_r(r['kick']):34} {_r(r['result']):34}")
+    print("\nBY HOW THE PRICE WAS BUILT (every pick 0%+)")
+    for b, v in o["by_basis"].items():
+        a = v["all"]
+        if a:
+            print(f"  {b:40} {a['n']:6} {_f(a['shown']):>7}   {_r(a['kick']):34} {_r(a['result']):34}")
+    print("\nBY APP (clears its bar)")
+    for a, v in o["by_app"].items():
+        if v:
+            print(f"  {a:40} {v['n']:6} {_f(v['shown']):>7}   {_r(v['kick']):34} {_r(v['result']):34}")
+
+
+if __name__ == "__main__":
+    report(compute())
