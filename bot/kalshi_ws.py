@@ -178,6 +178,9 @@ class KalshiOrderBookStream:
                 ping_interval=10, ping_timeout=10, open_timeout=15) as ws:
             log.info("connected; subscribing to %d markets", len(self.tickers))
             self.connected = True
+            if not self.tickers:   # nothing to watch (e.g. no live games): Kalshi rejects an empty list
+                await self._stop.wait()
+                return
             await ws.send(json.dumps({
                 "id": 1,
                 "cmd": "subscribe",
