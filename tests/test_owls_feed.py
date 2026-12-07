@@ -229,6 +229,7 @@ def test_live_boards_refresh_fast_only_while_the_budget_allows(monkeypatch):
     from bot import owls_feed as f
     ev = {"status": {"live": True}}
     monkeypatch.setattr(f, "_cache", {"NBA": (0, [ev]), "ATP": (0, [ev]), "WTA": (0, [ev]), "NFL": (0, [{"status": {"live": False}}])})
+    monkeypatch.setattr(f, "LIVE_REFETCH_S", 12.0)       # the code default (.env may set it lower)
     monkeypatch.setattr(f.owls_client, "allowed_per_minute", lambda: 70.0)
     assert f.live_refetch_s() == 12                      # 2 boards (ATP/WTA share one)
     monkeypatch.setattr(f.owls_client, "allowed_per_minute", lambda: 7.0)
