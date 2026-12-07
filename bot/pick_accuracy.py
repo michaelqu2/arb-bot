@@ -57,7 +57,7 @@ def load(db: str | None = None) -> list[dict]:
     c = sqlite3.connect(f"file:{db or bt.DB}?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
     rows = [dict(r) for r in c.execute(
-        "SELECT ts, app, bkey, event_id, league, start, line, side, mult, be, p_best, p_exch, n_best, spread, edge, close_p, close_done, result, detail "
+        "SELECT ts, app, bkey, event_id, league, game, player, stat, start, line, side, mult, be, p_best, p_exch, n_best, spread, edge, close_p, close_done, result, actual, detail "
         "FROM picks WHERE edge IS NOT NULL AND edge >= 0 AND p_best IS NOT NULL ORDER BY ts")]
     c.close()
     first = {}

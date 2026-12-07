@@ -6420,3 +6420,14 @@ bot/pickem_board.py) and the dashboard loop guards the Underdog snapshot separat
 game with no sharp line and no reference line (float(None)), skipping Kalshi prices for that pass. (3) bet_test's Kalshi
 result lookup retries "too many requests" (one 429 stopped a whole grading round). (4) data/rest_paper.db switched to WAL
 (reads were blocking the resting-order sim's writes: "database is locked").
+
+**Pick'em results page — 2026-12-06** (Michael: "how about the profit and loss ... add these to a dashboard where i can easily
+observe and understand and visualize"). `/pickem/results` (`dashboard_static/pkresults.html`, `/api/pickem/results` from
+`bot/pick_results.py`, cached 5 min; nav "Test" group): every pick-test pick at 0%+ (first moment shown, the same picks
+bot/pick_accuracy.py judges) as one row tagged with the page filters it passes; the browser adds up per filter / app / league /
+period / min edge / price basis / stake. Paper P&L = each pick as its own bet at its per-pick price. Sections: verdict + cards,
+cumulative profit vs kickoff-expected with a 95% luck band, every filter side by side (kickoff edge with range, profit,
+return with range per game), day by day, calibration (chance given vs won) and shown-vs-kickoff edge, breakdowns (app, league,
+stat, side, edge band, basis, payout, line size), every pick. Also: `bot/__init__.py` now loads .env first (move_lab had kept
+calling SportsGameOdds and recorded no moves 12-04 -> 12-06). First read: "Bar + exchange agrees" 129 picks, kickoff +2.4%
+(+1..+4), +$95.78 at $10/pick (return range -31..+48%); one 22x Pick6 long shot dominates the Pick6 numbers.

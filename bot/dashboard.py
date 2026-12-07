@@ -179,6 +179,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(open_questions.api(float(g("days")) if g("days") else None, g("league") or None, g("ud") or None))
             except Exception as e:  # noqa: BLE001
                 self._send_json({"error": str(e)[:200]}, 500)
+        elif url.path in ("/pickem/results", "/pkresults.html"):
+            self._send_file("pkresults.html", "text/html")
+        elif url.path == "/api/pickem/results":
+            try:
+                from . import pick_results
+                self._send_json(pick_results.cached())
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/pickem/accuracy":
             try:
                 from . import pick_accuracy

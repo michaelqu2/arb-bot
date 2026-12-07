@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pick'em results</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+  /* Odds screeners (2026-11-26), in the Bet Tracker's "Studio" style. One
+     file, two separate pages: /screener = +EV, /arbs = arbitrage (Michael:
+     "i like it more seperated and utilize both the side and the top dashboard
+     options"). The TOP bar switches between pages (Bet Tracker / +EV / Arb);
+     the SIDE bar holds this page's own views and every adjustment, so the
+     board itself stays uncluttered. Theme + accent come from the tracker's
+     Options (localStorage "betTrackerOptions"), so the pages always match. */
+  :root {
+    --sans: "Inter", -apple-system, "Segoe UI", sans-serif; --serif: "Instrument Serif", Georgia, serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace; --display: "Archivo", "Inter", sans-serif;
+    --bg: #ebe6dd; --panel: #f3efe8; --panel-2: #e6e0d5; --row-hover: rgba(11,11,10,.035);
+    --border: rgba(11,11,10,.14); --border-2: rgba(11,11,10,.26); --text: #0b0b0a; --muted: #5f5a52; --muted-2: #6f695f;
+    --ev: #1d7a4b; --ev-dim: rgba(29,122,75,.12); --on-ev: #ffffff; --red: #c23a2c; --gold: #8a600c;
+    --accent: #ff6b2b; --glow: none; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #0b0b0a; --panel: #141412; --panel-2: #1e1d1a; --row-hover: rgba(235,230,221,.035);
+    --border: rgba(235,230,221,.14); --border-2: rgba(235,230,221,.28); --text: #ebe6dd; --muted: #a29b8f; --muted-2: #8f887c;
+    --ev: #4cc58a; --ev-dim: rgba(76,197,138,.13); --on-ev: #06130c; --red: #ff6a5a; --gold: #e9c46a;
+    --glow: radial-gradient(ellipse 900px 520px at 50% -140px, rgba(255,107,43,.16), transparent 70%); color-scheme: dark; } }
+  :root[data-theme="dark"] {
+    --bg: #0b0b0a; --panel: #141412; --panel-2: #1e1d1a; --row-hover: rgba(235,230,221,.035);
+    --border: rgba(235,230,221,.14); --border-2: rgba(235,230,221,.28); --text: #ebe6dd; --muted: #a29b8f; --muted-2: #8f887c;
+    --ev: #4cc58a; --ev-dim: rgba(76,197,138,.13); --on-ev: #06130c; --red: #ff6a5a; --gold: #e9c46a;
+    --glow: radial-gradient(ellipse 900px 520px at 50% -140px, rgba(255,107,43,.16), transparent 70%); color-scheme: dark; }
+  :root[data-accent="flare"] { --accent: #ff6b2b; }
+  :root[data-accent="cobalt"] { --accent: #4262ff; }
+  :root[data-accent="moss"] { --accent: #3e7d5b; }
+  :root[data-accent="brass"] { --accent: #b39469; }
+  :root { --accent-dim: color-mix(in srgb, var(--accent) 16%, transparent); --pad: 11px; }
+  :root[data-density="compact"] { --pad: 6px; }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0 auto; max-width: 1640px; padding: 0 clamp(16px, 3vw, 40px) 60px; color: var(--text);
+    font: 14px/1.45 var(--sans); background: var(--glow) no-repeat, var(--bg); }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: inherit; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+
+  /* --- top bar: switch between pages ----------------------------------------- */
+  .topnav { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border); margin-bottom: 22px; flex-wrap: wrap; }
+  .brand { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 15px; letter-spacing: -0.02em; text-transform: uppercase; text-decoration: none; }
+  .brand i { color: var(--accent); font-style: normal; }
+  .pages { display: flex; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .pages::-webkit-scrollbar { display: none; }
+  .pages a { text-decoration: none; color: var(--muted); padding: 7px 15px; border-radius: 999px; font-weight: 500; font-size: 13px; white-space: nowrap; }
+  .pages a:hover { color: var(--text); }
+  .pages a.on { color: var(--bg); background: var(--text); }
+  .pages .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
+  .topnav .sp { flex: 1; }
+
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+  h1 { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: clamp(26px, 4.4vw, 52px); overflow-wrap: anywhere; line-height: .95;
+    margin: 0; letter-spacing: -0.03em; text-transform: uppercase; }
+  h1 i { color: var(--accent); font-family: var(--serif); font-weight: 400; font-stretch: 100%; text-transform: none; font-size: 1.1em; padding: 0 .06em; }
+  .head .line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  .meta { color: var(--muted); font: 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+  .tagline { font-family: var(--serif); font-style: italic; font-size: 20px; color: var(--muted); line-height: 1.35; max-width: 520px; text-align: right; }
+  .status { display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); letter-spacing: .08em;
+    text-transform: uppercase; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-2); color: var(--muted); }
+  .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-2); }
+  .status.live { color: var(--ev); border-color: var(--ev); }
+  .status.live i { background: var(--ev); animation: pulse 2s infinite; }
+  .status.demo { color: var(--gold); border-color: var(--gold); }
+  .status.demo i { background: var(--gold); }
+  .status.off { color: var(--red); border-color: var(--red); }
+  .status.off i { background: var(--red); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+  .btn { background: transparent; border: 1px solid var(--text); color: var(--text); padding: 8px 14px; border-radius: 999px;
+    cursor: pointer; font: 500 13px var(--sans); white-space: nowrap; text-decoration: none; display: inline-block; }
+  .btn:hover { background: var(--panel-2); }
+  .btn.primary { background: var(--text); color: var(--bg); }
+  .btn.primary:hover { filter: brightness(1.15); background: var(--text); }
+  .btn.sm { padding: 4px 11px; font-size: 12px; }
+  .icon { width: 36px; height: 36px; padding: 0; display: inline-grid; place-items: center; }
+
+  /* --- side bar: this page's views + every adjustment --------------------------- */
+  .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 36px; align-items: start; }
+  .side { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; scrollbar-width: thin; padding-right: 4px; }
+  .views { display: flex; flex-direction: column; gap: 3px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); margin-bottom: 18px; }
+  .view { background: none; border: 0; border-radius: 10px; padding: 9px 12px; text-align: left; cursor: pointer; color: var(--muted); font-weight: 500; }
+  .view:hover { color: var(--text); }
+  .view.on { color: var(--bg); background: var(--text); }
+  .view .tn { font-family: var(--mono); font-size: 11px; opacity: .6; margin-right: 6px; }
+  .view .cnt { font-family: var(--mono); font-size: 11px; opacity: .7; margin-left: 4px; }
+  .view .td { display: block; font-size: 11px; opacity: .75; font-weight: 400; margin-top: 1px; }
+  .side-title { font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; margin: 0 0 8px 4px;
+    display: flex; justify-content: space-between; align-items: center; }
+  .side-title button { background: none; border: 0; color: var(--muted); font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; text-decoration: underline; }
+  details.grp { border-top: 1px solid var(--border); padding: 4px 4px 10px; }
+  details.grp:last-of-type { border-bottom: 1px solid var(--border); }
+  details.grp summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0;
+    font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  details.grp summary::-webkit-details-marker { display: none; }
+  details.grp summary::after { content: "+"; color: var(--muted); font-weight: 400; margin-left: auto; }
+  details.grp[open] summary::after { content: "–"; }
+  .ctl { margin: 8px 0 12px; }
+  .ctl > label, .ctl .lab { display: flex; justify-content: space-between; gap: 8px; font: 500 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .ctl .val { color: var(--text); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field { width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; min-width: 0; font-size: 13px; }
+  .field:focus { outline: 2px solid var(--accent-dim); border-color: var(--accent); }
+  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seg button { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 5px 12px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { border-color: var(--text); color: var(--bg); background: var(--text); }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; cursor: pointer; }
+  .chk input { accent-color: var(--accent); }
+  .chk .n { margin-left: auto; font: 11px var(--mono); color: var(--muted-2); }
+  .booklist { max-height: 260px; overflow: auto; margin-top: 6px; }
+  .help { color: var(--muted-2); font-size: 12px; margin-top: 6px; line-height: 1.45; }
+  .help code { font-family: var(--mono); font-size: 11.5px; }
+  .adj-toggle { display: none; }
+
+  .banner { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-radius: 4px;
+    margin-bottom: 22px; border: 1px solid; font-size: 13px; }
+  .banner.demo { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 9%, transparent); }
+  .banner.off { border-color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
+  .banner code { font-family: var(--mono); font-size: 12px; border: 1px solid var(--border); padding: 2px 7px; border-radius: 4px; }
+
+  /* stat strip = the tracker's hero grid */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border); margin-bottom: 22px; counter-reset: hn; }
+  .stat { padding: 14px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); counter-increment: hn; }
+  .stat .l { font-family: var(--mono); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 6px; }
+  .stat .l::before { content: counter(hn, decimal-leading-zero) " / "; color: var(--accent); }
+  .stat .v { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 26px; letter-spacing: -0.04em; line-height: 1.05; }
+  .stat .s { font-size: 12px; color: var(--muted-2); margin-top: 4px; }
+  .pos { color: var(--ev); } .neg { color: var(--red); } .muted { color: var(--muted); } .dim { color: var(--muted-2); }
+  .tbl { border-top: 1px solid var(--text); }
+  table { width: 100%; border-collapse: collapse; }
+  thead th { text-align: left; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+    padding: 10px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+  thead th.r, td.r { text-align: right; }
+  thead th.sorted { color: var(--text); }
+  thead th.nosort { cursor: default; }
+  tbody tr.bet { border-bottom: 1px solid var(--border); cursor: pointer; }
+  tbody tr.bet:hover, tbody tr.bet.open { background: var(--row-hover); }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: 12px; color: var(--muted); }
+  .chip:hover { color: var(--text); }
+  .chip.on { color: var(--bg); border-color: var(--text); background: var(--text); }
+  .chip .c { opacity: .7; margin-left: 5px; font-family: var(--mono); font-size: 11px; }
+  .tagline { font-family: var(--serif); font-style: italic; font-size: 20px; color: var(--muted); line-height: 1.35; max-width: 520px; text-align: right; }
+    .tagline { text-align: left; }
+  .tag { display: inline-block; font: 600 10px var(--mono); letter-spacing: .04em; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--border-2); color: var(--muted); margin-left: 4px; }
+  .tag.warn { color: var(--gold); border-color: var(--gold); }  /* Simulation page (2026-11-27): paper bets the screeners would have
+     placed, per book; pregame judged by the closing line, live by how the
+     line moved after the bet. Same look as the screeners. */
+  .sec { margin-bottom: 34px; }
+  .sec h2 { font-family: var(--display); font-weight: 800; font-stretch: 125%; font-size: 22px; letter-spacing: -0.03em; text-transform: uppercase; margin: 0 0 4px; }
+  .sec h2 .n { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 500; letter-spacing: .06em; margin-right: 8px; }
+  .sec .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; max-width: 820px; }
+  .bookhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 18px 0 6px; }
+  .bookhead b { font-family: var(--display); font-weight: 800; font-stretch: 115%; font-size: 17px; text-transform: uppercase; letter-spacing: -0.02em; }
+  .bookhead .meta { margin-left: auto; }
+  .scorebar { display: inline-block; width: 46px; height: 6px; border-radius: 3px; background: var(--panel-2); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .scorebar i { display: block; height: 100%; background: var(--ev); }
+  .scorebar.lo i { background: var(--muted-2); }
+  .tag.ok { color: var(--ev); border-color: var(--ev); }
+  .tag.live { color: var(--red); border-color: var(--red); }
+  td.r, th.r { text-align: right; }
+  .tbl { overflow-x: auto; }
+  .tbl td { white-space: nowrap; }
+  .tbl td.wrap { white-space: normal; min-width: 220px; }
+  tr.click { cursor: pointer; border-bottom: 1px solid var(--border); }
+  tr.click:hover { background: var(--row-hover); }
+  tbody tr { border-bottom: 1px solid var(--border); }
+  tr.detail td { background: var(--row-hover); padding: 12px 16px; white-space: normal; }
+  .marks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .mk { border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font: 12px var(--mono); }
+  .mk .t { color: var(--muted); display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; }
+  .curve { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .cv { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; background: var(--panel); }
+  .cv .t { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .cv .v { font-family: var(--display); font-weight: 800; font-stretch: 120%; font-size: 21px; letter-spacing: -0.03em; margin-top: 3px; }
+  .cv .s { font-size: 11.5px; color: var(--muted-2); }
+  main { min-width: 0; }
+  .empty { padding: 26px 0; color: var(--muted); }
+  .note { color: var(--muted-2); font-size: 12px; margin-top: 8px; }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; gap: 18px; }
+    .side { position: static; max-height: none; }
+  }
+  .setgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .setcard { border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; background: var(--panel); }
+  .setcard h3 { margin: 0 0 10px; font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .setrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 8px 0; font-size: 13px; }
+  .setrow input.field { width: 110px; text-align: right; }
+  .setrow select.field { width: 170px; }
+  .ptbl td, .ptbl th { padding: 4px 6px; font-size: 12px; }
+  .ptbl input.field { width: 64px; padding: 4px 8px; text-align: right; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; max-width: 720px; }
+  .sidebox { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
+  .sidebox.me { border-color: var(--ev); }
+  .sidebox .t { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .legs { display: flex; flex-direction: column; gap: 2px; }
+  .pd-ev { display: grid; grid-template-columns: 1fr; gap: 0; }
+  .evhead td { background: var(--panel-2); font-weight: 600; }
+  .sidecell { min-width: 230px; }
+  .sidecell .sel { font-weight: 600; white-space: normal; }
+  .sidecell .row2 { display: flex; gap: 8px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+  .sidecell input.field { width: 74px; padding: 4px 8px; border-radius: 8px; }
+  .maxp { font: 12px var(--mono); color: var(--muted); }
+  .maxp b { color: var(--text); }
+  .evout { font: 12px var(--mono); min-width: 64px; display: inline-block; }
+  .pdctl { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 14px 0; }
+  .pdctl .field { width: auto; }
+  .pdctl #q { flex: 1 1 260px; }
+  @media (max-width: 720px) { .sidecell { min-width: 180px; } }
+  .tbl td { padding: 7px 10px; }
+  .tbl thead th { padding-left: 10px; padding-right: 10px; white-space: normal; vertical-align: bottom; }
+  /* Pick'em results (2026-12-06): paper profit & loss of the pick test, by filter, with charts. */
+  .verdict { display: flex; gap: 12px 18px; align-items: center; flex-wrap: wrap; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--border-2);
+    background: var(--panel); margin-bottom: 18px; font-size: 14px; }
+  .verdict b.big { font-family: var(--display); font-weight: 800; font-stretch: 120%; font-size: 18px; text-transform: uppercase; letter-spacing: -0.02em; }
+  .verdict.good { border-color: var(--ev); background: color-mix(in srgb, var(--ev) 8%, var(--panel)); }
+  .verdict.bad { border-color: var(--red); background: color-mix(in srgb, var(--red) 7%, var(--panel)); }
+  .verdict.mid { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 7%, var(--panel)); }
+  .verdict ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+  .chart { position: relative; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); padding: 10px 6px 4px; }
+  .chart svg { display: block; width: 100%; }
+  .chart text { font: 11px var(--mono); fill: var(--muted); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font: 12px var(--sans); color: var(--muted); margin: 8px 4px 2px; }
+  .legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+  .legend i.band { height: 10px; border: 0; background: color-mix(in srgb, var(--ev) 16%, transparent); }
+  .tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--border-2); border-radius: 8px; padding: 7px 10px;
+    font: 12px var(--mono); white-space: nowrap; box-shadow: 0 6px 20px rgba(0,0,0,.18); z-index: 5; }
+  .ci { display: inline-flex; align-items: center; gap: 8px; }
+  .ci svg { flex: none; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 10px; }
+  tr.sel td { background: var(--accent-dim); }
+  .bigv { font-family: var(--display); font-weight: 800; font-stretch: 125%; }
+  .srch { max-width: 300px; margin-bottom: 10px; }
+  .more { margin-top: 10px; }
+  .wl { font-family: var(--mono); }
+  .rng { font-size: 11px; }
+  .tbl td.nm { white-space: normal; min-width: 150px; max-width: 230px; }
+  .tbl thead th { white-space: normal; }
+  .ci { line-height: 1.25; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header class="topnav">
+  <a class="brand" href="/">Bet<i>·</i>Tracker</a>
+  <nav class="pages" id="nav" aria-label="Pages"></nav><script src="/nav.js"></script>
+  <span class="sp"></span>
+  <span class="status" id="status"><i></i><span>loading</span></span>
+</header>
+<div class="head"><div><h1>Pick'em <i>results</i></h1><div class="line"><span class="meta" id="meta"></span></div></div>
+  <div class="tagline">Every pick the pick'em page showed, as if you'd bet it. Did the edge hold up, and what would it have made? Paper only.</div></div>
+<div class="layout">
+<aside class="side">
+  <div class="side-title">Which picks</div>
+  <div class="views" id="filters"></div>
+  <details class="grp" open><summary>Apps</summary><div id="apps"></div></details>
+  <details class="grp" open><summary>Leagues</summary><div id="leagues"></div></details>
+  <details class="grp" open><summary>Period</summary>
+    <div class="ctl"><div class="seg" id="period"></div><div class="help">By the game's start time.</div></div></details>
+  <details class="grp" open><summary>More</summary>
+    <div class="ctl"><div class="lab">Shown edge at least</div><div class="seg" id="minEdge"></div></div>
+    <div class="ctl"><div class="lab">Price built from</div><div class="seg" id="basis"></div></div>
+    <div class="ctl"><label for="stake">Stake per pick <span class="val" id="stakeV"></span></label>
+      <input class="field" id="stake" type="number" min="1" step="1" value="10"></div>
+  </details>
+</aside>
+<main>
+  <section class="sec"><h2><span class="n">01</span>Overview</h2>
+    <p class="sub">Each pick counted once, at the first moment the page showed it, as its own bet at its per-pick price
+      (an Underdog entry pick at its share of the 2-pick 3.5x payout). <b>Edge at kickoff</b> re-prices the same pick with the books' last
+      prices before the start; it doesn't depend on luck, so it's the best test of whether the edge was real. <b>Profit</b> is what actually happened.</p>
+    <div id="verdict"></div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="sec"><h2><span class="n">02</span>Profit over time</h2>
+    <p class="sub">Running total of the paper profit, against what the kickoff prices say it should have made. The shaded band is the normal range luck alone
+      would give around that line: inside it, the results so far can't tell a real edge from a lucky or unlucky stretch.</p>
+    <div class="chart" id="cumChart"></div>
+  </section>
+
+  <section class="sec"><h2><span class="n">03</span>Every filter side by side</h2>
+    <p class="sub">The same apps, leagues and period, under each of the pick'em page's filters. The bar is the edge left at kickoff with its 95% range:
+      a range fully right of the line means the edge held up. Click a row to switch to it.</p>
+    <div class="tbl"><table><thead><tr><th class="nosort">Filter</th><th class="nosort r">Picks</th><th class="nosort r">Games</th><th class="nosort r">Shown edge</th>
+      <th class="nosort">Edge at kickoff (95% range)</th><th class="nosort r">Graded</th><th class="nosort r">Won / said</th><th class="nosort r">Profit</th><th class="nosort r">Return (95% range)</th></tr></thead>
+      <tbody id="cmp"></tbody></table></div>
+  </section>
+
+  <section class="sec"><h2><span class="n">04</span>Day by day</h2>
+    <p class="sub">Paper profit per day (by game start). The dot is what the kickoff prices expected that day.</p>
+    <div class="chart" id="dayChart"></div>
+    <details style="margin-top:10px"><summary class="meta" style="cursor:pointer">Show the table</summary>
+      <div class="tbl"><table><thead><tr><th class="nosort">Day</th><th class="nosort r">Picks</th><th class="nosort r">Won–lost</th><th class="nosort r">Staked</th>
+        <th class="nosort r">Profit</th><th class="nosort r">Expected at kickoff</th><th class="nosort r">Return</th></tr></thead><tbody id="days"></tbody></table></div></details>
+  </section>
+
+  <section class="sec"><h2><span class="n">05</span>Is the page's chance honest?</h2>
+    <p class="sub">Picks grouped by the chance the page gave them, against how often they actually won. On the diagonal = honest; below it = the page
+      was too hopeful. Lines show each group's 95% range; bigger dots = more picks.</p>
+    <div class="grid2"><div class="chart" id="calChart"></div><div class="chart" id="edgeChart"></div></div>
+  </section>
+
+  <section class="sec"><h2><span class="n">06</span>Where it works</h2>
+    <p class="sub">The current picks split different ways. Look for groups whose kickoff range is fully above zero, with enough games behind them.</p>
+    <div class="tabs chips" id="byTabs"></div>
+    <div class="tbl"><table><thead><tr><th class="nosort">Group</th><th class="nosort r">Picks</th><th class="nosort r">Games</th><th class="nosort r">Shown edge</th>
+      <th class="nosort">Edge at kickoff (95% range)</th><th class="nosort r">Graded</th><th class="nosort r">Won / said</th><th class="nosort r">Profit</th><th class="nosort r">Return</th></tr></thead>
+      <tbody id="by"></tbody></table></div>
+  </section>
+
+  <section class="sec"><h2><span class="n">07</span>The picks</h2>
+    <input class="field srch" id="q" placeholder="Search player, team, stat…">
+    <div class="tbl"><table><thead><tr><th class="nosort">Game start</th><th class="nosort">Pick</th><th class="nosort">App</th><th class="nosort r">Pays</th>
+      <th class="nosort r">Chance</th><th class="nosort r">Shown edge</th><th class="nosort r">Kickoff edge</th><th class="nosort">Result</th><th class="nosort r">Profit</th></tr></thead>
+      <tbody id="picks"></tbody></table></div>
+    <button class="btn sm more" id="more" hidden>Show more</button>
+  </section>
+</main>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const pct = (x, d = 1) => x == null || !isFinite(x) ? '—' : `${x >= 0 ? '+' : ''}${(100 * x).toFixed(d)}%`;
+const pc0 = x => x == null ? '—' : `${(100 * x).toFixed(1)}%`;
+const usd = x => x == null ? '—' : `${x < 0 ? '−' : '+'}$${Math.abs(x).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+const cls = x => x == null ? '' : x > 0 ? 'pos' : x < 0 ? 'neg' : '';
+const DAY = 86400;
+const SHORT = {all: 'Every pick at 0%+', bar: 'Clears its bar', bar_exch: 'Bar + exchange agrees', b3: '3+ books, 2%+', broad: 'Broader agreement'};
+const TEXT = {all: 'Everything the page showed above 0%', bar: "The page's default safety bar", bar_exch: 'Bar, and an exchange also says 2%+',
+  b3: 'Priced by 3+ books, 2%+ edge', broad: '2+ books, plus an exchange, DraftKings or tight agreement'};
+const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', stake: 10, by: 'app', q: '', shown: 60},
+  JSON.parse(localStorage.getItem('pkResults') || '{}'));
+let D = null;
+const save = () => localStorage.setItem('pkResults', JSON.stringify({filter: S.filter, apps: S.apps, leagues: S.leagues, period: S.period, minEdge: S.minEdge, basis: S.basis, stake: S.stake, by: S.by}));
+
+// ---- maths: mean per $1 with a 95% range counted per GAME (picks of one game move together) ----
+function cl(pairs) {            // pairs: [game, x, cost]
+  if (!pairs.length) return null;
+  let tot = 0, sx = 0; for (const [, x, c] of pairs) { tot += c; sx += x; }
+  const m = sx / tot, g = new Map();
+  for (const [k, x, c] of pairs) g.set(k, (g.get(k) || 0) + x - m * c);
+  if (g.size < 8) return [m, null, null, g.size];
+  let v = 0; for (const e of g.values()) v += e * e;
+  const se = Math.sqrt(v * g.size / (g.size - 1)) / tot;
+  return [m, m - 1.96 * se, m + 1.96 * se, g.size];
+}
+const profit = (p, st) => p.r == null ? null : p.r ? st * (p.pay - 1) : -st;
+function summary(ps, st) {
+  const gr = ps.filter(p => p.r != null), kk = ps.filter(p => p.k != null);
+  const games = new Set(ps.map(p => p.g)).size;
+  const pr = gr.reduce((a, p) => a + profit(p, st), 0);
+  const grk = gr.filter(p => p.k != null);
+  const exp = grk.reduce((a, p) => a + st * p.k, 0), expShown = gr.reduce((a, p) => a + st * p.e, 0);
+  // luck: variance of the profit of the graded picks that have a kickoff price, if that price was the truth
+  const vr = grk.reduce((a, p) => { const q = p.pk ?? p.p; return a + st * st * p.pay * p.pay * q * (1 - q); }, 0);
+  const prk = grk.reduce((a, p) => a + profit(p, st), 0);
+  return {
+    n: ps.length, games, graded: gr.length, pending: ps.filter(p => p.r == null && !p.x).length,
+    shown: ps.length ? ps.reduce((a, p) => a + p.e, 0) / ps.length : null,
+    kick: cl(kk.map(p => [p.g, p.k, 1])), kickN: kk.length,
+    roi: cl(gr.map(p => [p.g, profit(p, 1), 1])),
+    profit: pr, staked: gr.length * st, exp, expShown, z: vr > 0 ? (prk - exp) / Math.sqrt(vr) : null, grk: grk.length,
+    won: gr.length ? gr.filter(p => p.r).length / gr.length : null, said: gr.length ? gr.reduce((a, p) => a + p.p, 0) / gr.length : null,
+    w: gr.filter(p => p.r).length, l: gr.filter(p => !p.r).length,
+  };
+}
+
+// ---- which picks ----
+function base(ignoreFilter) {
+  const now = Date.now() / 1000;
+  return D.picks.filter(p =>
+    (ignoreFilter || p.f.includes(S.filter)) && (!S.apps || S.apps.includes(p.app)) && (!S.leagues || S.leagues.includes(p.lg)) &&
+    (!S.period || p.s >= now - S.period * DAY) && p.e >= S.minEdge &&
+    (S.basis === 'all' || p.b === S.basis));
+}
+
+// ---- small SVG pieces ----
+function ciBar(k, lo = -0.15, hi = 0.15, w = 96) {
+  if (!k) return '<span class="dim">—</span>';
+  const x = v => Math.max(0, Math.min(w, (v - lo) / (hi - lo) * w)), z = x(0);
+  const col = k[1] != null && k[1] > 0 ? 'var(--ev)' : k[2] != null && k[2] < 0 ? 'var(--red)' : 'var(--gold)';
+  const rng = k[1] == null ? '' : `<line x1="${x(k[1])}" x2="${x(k[2])}" y1="9" y2="9" stroke="${col}" stroke-width="3" stroke-linecap="round" opacity=".55"/>`;
+  return `<span class="ci"><svg width="${w}" height="18"><line x1="${z}" x2="${z}" y1="1" y2="17" stroke="var(--border-2)"/>${rng}
+    <circle cx="${x(k[0])}" cy="9" r="4.5" fill="${col}"/></svg><span class="mono ${cls(k[0])}">${pct(k[0])}${k[1] == null ? '' :
+    `<br><span class="dim rng">${pct(k[1], 0)} to ${pct(k[2], 0)}</span>`}</span></span>`;
+}
+function axisTicks(lo, hi, n = 5) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => span / s <= n + 1) || raw;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10)); return out;
+}
+function tipOn(box, html, ev) {
+  let t = box.querySelector('.tip'); if (!t) { t = document.createElement('div'); t.className = 'tip'; box.appendChild(t); }
+  t.innerHTML = html; t.hidden = false;
+  const r = box.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  t.style.left = Math.min(x + 14, r.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.max(4, y - t.offsetHeight - 10) + 'px';
+}
+const tipOff = box => { const t = box.querySelector('.tip'); if (t) t.hidden = true; };
+const fmtD = t => new Date(t * 1000).toLocaleDateString([], {month: 'short', day: 'numeric'});
+
+// ---- 02 cumulative chart ----
+function cumChart(ps, st) {
+  const box = $('cumChart'), gr = ps.filter(p => p.r != null).sort((a, b) => a.s - b.s);
+  if (gr.length < 2) { box.innerHTML = '<div class="empty" style="padding:24px">No graded picks yet for this selection.</div>'; return; }
+  const W = Math.max(320, box.clientWidth - 12), H = 300, L = 62, R = 14, T = 12, B = 30;
+  let a = 0, e = 0, s = 0, v = 0; const pts = [];
+  for (const p of gr) {
+    a += profit(p, st); s += st * p.e;
+    const k = p.k != null ? p.k : p.e, q = p.pk ?? p.p; e += st * k; v += st * st * p.pay * p.pay * q * (1 - q);
+    pts.push({t: p.s, a, e, s, sd: Math.sqrt(v), n: pts.length + 1});
+  }
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
+  const ys = pts.flatMap(p => [p.a, p.e + 1.96 * p.sd, p.e - 1.96 * p.sd, p.s]); let y0 = Math.min(0, ...ys), y1 = Math.max(0, ...ys);
+  const pad = (y1 - y0) * .06 || 1; y0 -= pad; y1 += pad;
+  // x by pick order (evenly spaced) so busy days don't squash; date labels at day changes
+  const X = i => L + (W - L - R) * (pts.length === 1 ? 0 : i / (pts.length - 1)), Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const line = (f, col, dash = '', w = 2) => `<path d="${pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(f(p)).toFixed(1)}`).join('')}" fill="none" stroke="${col}" stroke-width="${w}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linejoin="round"/>`;
+  const band = `<path d="${pts.map((p, i) => `${i ? 'L' : 'M'}${X(i)},${Y(p.e + 1.96 * p.sd)}`).join('')}${pts.slice().reverse().map((p, j) => `L${X(pts.length - 1 - j)},${Y(p.e - 1.96 * p.sd)}`).join('')}Z" fill="color-mix(in srgb, var(--ev) 14%, transparent)"/>`;
+  const yt = axisTicks(y0, y1).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)" ${v === 0 ? 'stroke-width="1.5" stroke="var(--border-2)"' : ''}/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString()}</text>`).join('');
+  let lastDay = '', xl = '', lastX = -99;
+  pts.forEach((p, i) => { const d = fmtD(p.t); if (d !== lastDay && X(i) - lastX > 54) { xl += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle">${d}</text>`; lastX = X(i); } lastDay = d; });
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${yt}${band}${line(p => p.s, 'var(--muted-2)', '2 4', 1.5)}${line(p => p.e, 'var(--ev)', '6 4')}${line(p => p.a, 'var(--accent)', '', 2.5)}${xl}
+    <line id="cx" y1="${T}" y2="${H - B}" stroke="var(--border-2)" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="cov"/></svg>
+    <div class="legend"><span><i style="border-color:var(--accent)"></i>Actual profit</span><span><i style="border-color:var(--ev);border-top-style:dashed"></i>Expected from kickoff prices</span>
+    <span><i class="band"></i>Luck range around it (95%)</span><span><i style="border-color:var(--muted-2);border-top-style:dotted"></i>What the page's shown edge promised</span></div>`;
+  const cov = box.querySelector('#cov'), cx = box.querySelector('#cx');
+  cov.onmousemove = ev => {
+    const r = cov.getBoundingClientRect(), i = Math.round((ev.clientX - r.left) / r.width * (pts.length - 1)), p = pts[Math.max(0, Math.min(pts.length - 1, i))];
+    cx.setAttribute('x1', X(p.n - 1)); cx.setAttribute('x2', X(p.n - 1)); cx.setAttribute('visibility', 'visible');
+    tipOn(box, `${fmtD(p.t)} · pick ${p.n}<br>Actual <b class="${cls(p.a)}">${usd(p.a)}</b><br>Expected ${usd(p.e)} <span class="dim">(luck ${usd(p.e - 1.96 * p.sd)}..${usd(p.e + 1.96 * p.sd)})</span><br><span class="dim">Shown edge promised ${usd(p.s)}</span>`, ev);
+  };
+  cov.onmouseleave = () => { cx.setAttribute('visibility', 'hidden'); tipOff(box); };
+}
+
+// ---- 04 daily bars ----
+function dayRows(ps, st) {
+  const m = new Map();
+  for (const p of ps) {
+    if (p.r == null) continue;
+    const d = new Date(p.s * 1000); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const o = m.get(k) || {k, t: p.s, n: 0, w: 0, l: 0, pr: 0, ex: 0, st: 0};
+    o.n++; p.r ? o.w++ : o.l++; o.pr += profit(p, st); o.ex += st * (p.k ?? p.e); o.st += st; m.set(k, o);
+  }
+  return [...m.values()].sort((a, b) => a.k.localeCompare(b.k));
+}
+function dayChart(rows) {
+  const box = $('dayChart');
+  if (!rows.length) { box.innerHTML = '<div class="empty" style="padding:24px">No graded days yet.</div>'; return; }
+  const W = Math.max(320, box.clientWidth - 12), H = 220, L = 62, R = 14, T = 12, B = 30;
+  const vals = rows.flatMap(r => [r.pr, r.ex]); let y0 = Math.min(0, ...vals), y1 = Math.max(0, ...vals); const pad = (y1 - y0) * .08 || 1; y0 -= pad; y1 += pad;
+  const bw = (W - L - R) / rows.length, Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const yt = axisTicks(y0, y1, 4).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString()}</text>`).join('');
+  const every = Math.ceil(rows.length / Math.floor((W - L) / 56));
+  const bars = rows.map((r, i) => { const x = L + i * bw, y = Y(Math.max(0, r.pr)), h = Math.abs(Y(r.pr) - Y(0));
+    return `<rect x="${x + bw * .15}" y="${y}" width="${bw * .7}" height="${Math.max(1, h)}" rx="2" fill="${r.pr >= 0 ? 'var(--ev)' : 'var(--red)'}" opacity=".85" data-i="${i}"/>
+      <circle cx="${x + bw / 2}" cy="${Y(r.ex)}" r="3.5" fill="var(--bg)" stroke="var(--text)" stroke-width="1.5" pointer-events="none"/>
+      ${i % every ? '' : `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${fmtD(r.t)}</text>`}`; }).join('');
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${yt}<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--border-2)" stroke-width="1.5"/>${bars}</svg>
+    <div class="legend"><span><i style="border-color:var(--ev);border-top-width:8px;width:10px"></i>Profit</span><span><i style="border-color:var(--red);border-top-width:8px;width:10px"></i>Loss</span><span>○ Expected from kickoff prices</span></div>`;
+  box.querySelectorAll('rect[data-i]').forEach(el => {
+    el.onmousemove = ev => { const r = rows[+el.dataset.i]; tipOn(box, `${fmtD(r.t)}<br>${r.n} picks · ${r.w}–${r.l}<br>Profit <b class="${cls(r.pr)}">${usd(r.pr)}</b><br>Expected ${usd(r.ex)}`, ev); };
+    el.onmouseleave = () => tipOff(box);
+  });
+}
+
+// ---- 05 calibration + shown vs kickoff ----
+function dotChart(box, title, groups, xLab, yLab, diag, x0, x1, y0, y1, fx, fy) {
+  const W = Math.max(300, box.clientWidth - 12), H = 280, L = 52, R = 14, T = 26, B = 36;
+  const X = v => L + (W - L - R) * (v - x0) / (x1 - x0), Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const gx = axisTicks(x0, x1, 5).map(v => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}" stroke="var(--border)"/><text x="${X(v)}" y="${H - B + 15}" text-anchor="middle">${fx(v)}</text>`).join('');
+  const gy = axisTicks(y0, y1, 5).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${fy(v)}</text>`).join('');
+  const mx = Math.max(...groups.map(g => g.n), 1);
+  const dots = groups.map((g, i) => {
+    const r = 3 + 7 * Math.sqrt(g.n / mx), lo = g.lo == null ? null : Math.max(y0, g.lo), hi = g.hi == null ? null : Math.min(y1, g.hi);
+    return `${lo == null ? '' : `<line x1="${X(g.x)}" x2="${X(g.x)}" y1="${Y(lo)}" y2="${Y(hi)}" stroke="var(--accent)" stroke-width="2" opacity=".5"/>`}
+      <circle cx="${X(g.x)}" cy="${Y(Math.max(y0, Math.min(y1, g.y)))}" r="${r}" fill="var(--accent)" fill-opacity=".8" data-i="${i}"/>`;
+  }).join('');
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}"><text x="${L}" y="14" style="fill:var(--text);font-weight:600">${title}</text>${gx}${gy}
+    <line x1="${X(diag[0][0])}" y1="${Y(diag[0][1])}" x2="${X(diag[1][0])}" y2="${Y(diag[1][1])}" stroke="var(--muted-2)" stroke-dasharray="4 4"/>${dots}
+    <text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${xLab}</text><text transform="translate(12 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">${yLab}</text></svg>`;
+  box.querySelectorAll('circle[data-i]').forEach(el => { el.onmousemove = ev => tipOn(box, groups[+el.dataset.i].tip, ev); el.onmouseleave = () => tipOff(box); });
+}
+function calCharts(ps) {
+  const gr = ps.filter(p => p.r != null), bins = new Map();
+  for (const p of gr) { const b = Math.min(.95, Math.floor(p.p * 20) / 20); const o = bins.get(b) || []; o.push(p); bins.set(b, o); }
+  const g1 = [...bins.entries()].filter(([, v]) => v.length >= 5).map(([b, v]) => {
+    const c = cl(v.map(p => [p.g, p.r - p.p, 1])), said = v.reduce((a, p) => a + p.p, 0) / v.length, hit = v.filter(p => p.r).length / v.length;
+    return {x: said, y: hit, n: v.length, lo: c && c[1] != null ? said + c[1] : null, hi: c && c[2] != null ? said + c[2] : null,
+      tip: `Page said ${pc0(said)}<br>Won ${pc0(hit)} of ${v.length} picks${c && c[1] != null ? `<br>range ${pc0(said + c[1])}..${pc0(said + c[2])}` : ''}`};
+  });
+  const lo = Math.max(0, Math.min(.3, ...g1.map(g => g.x)) - .03), hi = Math.min(1, Math.max(.75, ...g1.map(g => g.x)) + .03);
+  dotChart($('calChart'), 'Chance the page gave vs how often it won', g1, 'Chance the page gave', 'Actually won', [[lo, lo], [hi, hi]], lo, hi, Math.max(0, lo - .1), Math.min(1, hi + .1), pc0, pc0);
+  const eb = [[0, .02], [.02, .04], [.04, .06], [.06, .08], [.08, .10], [.10, .15], [.15, 1]], g2 = [];
+  for (const [a, b] of eb) {
+    const v = ps.filter(p => p.k != null && p.e >= a && p.e < b); if (v.length < 5) continue;
+    const c = cl(v.map(p => [p.g, p.k, 1])), sh = v.reduce((s, p) => s + p.e, 0) / v.length;
+    g2.push({x: sh, y: c[0], n: v.length, lo: c[1], hi: c[2], tip: `Shown ${pct(sh)} (${v.length} picks)<br>At kickoff ${pct(c[0])}${c[1] == null ? '' : `<br>range ${pct(c[1])}..${pct(c[2])}`}`});
+  }
+  const xm = Math.max(.12, ...g2.map(g => g.x)) + .01, ys = g2.flatMap(g => [g.lo ?? g.y, g.hi ?? g.y]);
+  dotChart($('edgeChart'), 'Edge shown vs edge left at kickoff', g2, 'Edge the page showed', 'Edge at kickoff', [[0, 0], [xm, xm]], 0, xm,
+    Math.min(-.06, ...ys) - .01, Math.max(xm, ...ys) + .01, v => pct(v, 0), v => pct(v, 0));
+}
+
+// ---- tables ----
+function statRow(name, s, extra = '', key = '') {
+  return `<tr${key ? ` class="click${key === S.filter ? ' sel' : ''}" data-k="${key}"` : ''}><td class="nm">${name}${extra}</td><td class="r mono">${s.n.toLocaleString()}</td><td class="r mono">${s.games}</td>
+    <td class="r mono">${pct(s.shown)}</td><td>${ciBar(s.kick)}</td><td class="r mono">${s.graded}</td>
+    <td class="r mono">${s.won == null ? '—' : `${pc0(s.won)} <span class="dim">/ ${pc0(s.said)}</span>`}</td>
+    <td class="r mono ${cls(s.profit)}">${s.graded ? usd(s.profit) : '—'}</td>
+    <td class="r mono ${cls(s.roi && s.roi[0])}">${s.roi ? `${pct(s.roi[0])}${s.roi[1] == null ? '' : `<br><span class="dim rng">${pct(s.roi[1], 0)} to ${pct(s.roi[2], 0)}</span>`}` : '—'}</td></tr>`;
+}
+const BY = {
+  app: ['App', p => D.apps[p.app] || p.app], lg: ['League', p => p.lg], st: ['Stat', p => `${p.lg} ${p.st}`],
+  sd: ['Over / under', p => p.sd === 'over' ? 'Over' : p.sd === 'under' ? 'Under' : p.sd],
+  e: ['Shown edge', p => p.e < .02 ? '0-2%' : p.e < .04 ? '2-4%' : p.e < .06 ? '4-6%' : p.e < .10 ? '6-10%' : '10%+'],
+  b: ['Price built from', p => p.b], pay: ['Payout per pick', p => p.pay < 1.7 ? 'under x1.70 (favourite)' : p.pay < 1.95 ? 'x1.70-1.95 (standard)' : 'x1.95+ (underdog)'],
+  ln: ['Line size', p => p.ln < 2 ? 'under 2' : p.ln < 6 ? '2-6' : p.ln < 20 ? '6-20' : '20+'],
+};
+const ORDER = {e: ['0-2%', '2-4%', '4-6%', '6-10%', '10%+'], ln: ['under 2', '2-6', '6-20', '20+']};
+
+function render() {
+  if (!D) return;
+  const st = S.stake, ps = base(false), all = base(true);
+  $('stakeV').textContent = `$${st}`;
+  const s = summary(ps, st);
+  // verdict
+  const k = s.kick; let cl_ = 'mid', head = 'Not clear yet', why = [];
+  if (!k || s.kickN < 20) { head = 'Too few picks'; why.push(`Only ${s.kickN} picks with a kickoff price. Wait for more.`); }
+  else if (k[1] != null && k[1] > 0) { cl_ = 'good'; head = 'The edge held up at kickoff'; why.push(`Edge left at kickoff ${pct(k[0])}, range ${pct(k[1])} to ${pct(k[2])}: above zero.`); }
+  else if (k[2] != null && k[2] < 0) { cl_ = 'bad'; head = 'The edge did not hold up'; why.push(`Edge left at kickoff ${pct(k[0])}, range ${pct(k[1])} to ${pct(k[2])}: below zero. The books moved against these picks.`); }
+  else why.push(`Edge left at kickoff ${pct(k[0])}${k[1] == null ? ' (fewer than 8 games, no range)' : `, range ${pct(k[1])} to ${pct(k[2])}: could be either side of zero`}.`);
+  if (s.graded) {
+    const zt = s.z == null ? '' : Math.abs(s.z) < 2 ? ' That gap is within normal luck.' : s.z < 0 ? ' That is worse than luck usually explains - worth watching.' : ' That is better than luck usually explains.';
+    why.push(`Profit ${usd(s.profit)} on ${s.graded} graded picks ($${st} each); the kickoff prices expected ${usd(s.exp)}.${zt}`);
+    if (s.graded < 300) why.push(`Profit needs a few hundred graded picks before it means much - ${s.graded} so far. Trust the kickoff edge first.`);
+  }
+  $('verdict').innerHTML = `<div class="verdict ${cl_}"><div><b class="big">${head}</b> <span class="dim">· ${SHORT[S.filter]}</span><ul>${why.map(w => `<li>${w}</li>`).join('')}</ul></div></div>`;
+  $('stats').innerHTML = [
+    ['Paper profit', `<span class="${cls(s.profit)}">${usd(s.profit)}</span>`, `${s.w}–${s.l} · $${s.staked.toLocaleString()} staked`],
+    ['Return per $1', `<span class="${cls(s.roi && s.roi[0])}">${s.roi ? pct(s.roi[0]) : '—'}</span>`, s.roi && s.roi[1] != null ? `range ${pct(s.roi[1], 0)} to ${pct(s.roi[2], 0)}` : 'needs 8+ games'],
+    ['Edge at kickoff', `<span class="${cls(k && k[0])}">${k ? pct(k[0]) : '—'}</span>`, k && k[1] != null ? `range ${pct(k[1], 1)} to ${pct(k[2], 1)}` : `${s.kickN} priced`],
+    ['Edge shown', pct(s.shown), `kept ${s.shown > 0 && k ? Math.round(100 * k[0] / s.shown) + '%' : '—'} of it`],
+    ['Expected profit', `<span class="${cls(s.exp)}">${usd(s.exp)}</span>`, `from kickoff prices · luck so far ${usd(s.profit - s.exp)}`],
+    ['Won vs said', s.won == null ? '—' : pc0(s.won), s.said == null ? '' : `page said ${pc0(s.said)}`],
+    ['Picks', s.n.toLocaleString(), `${s.games} games · ${s.pending} waiting`],
+  ].map(([l, v, sub]) => `<div class="stat"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`).join('');
+  cumChart(ps, st);
+  const dr = dayRows(ps, st); dayChart(dr);
+  $('days').innerHTML = dr.slice().reverse().map(r => `<tr><td>${fmtD(r.t)}</td><td class="r mono">${r.n}</td><td class="r mono">${r.w}–${r.l}</td><td class="r mono">$${r.st.toLocaleString()}</td>
+    <td class="r mono ${cls(r.pr)}">${usd(r.pr)}</td><td class="r mono ${cls(r.ex)}">${usd(r.ex)}</td><td class="r mono ${cls(r.pr)}">${pct(r.pr / r.st)}</td></tr>`).join('') || '<tr><td colspan="7" class="dim">None yet.</td></tr>';
+  calCharts(ps);
+  // compare filters
+  $('cmp').innerHTML = D.filters.map(f => statRow(`<b>${SHORT[f.key]}</b><div class="dim" style="font-size:12px">${TEXT[f.key]}</div>`, summary(all.filter(p => p.f.includes(f.key)), st), '', f.key)).join('');
+  document.querySelectorAll('#cmp tr[data-k]').forEach(tr => tr.onclick = () => { S.filter = tr.dataset.k; save(); side(); render(); });
+  // breakdowns
+  $('byTabs').innerHTML = Object.entries(BY).map(([k, [n]]) => `<button class="chip${S.by === k ? ' on' : ''}" data-k="${k}">${n}</button>`).join('');
+  document.querySelectorAll('#byTabs button').forEach(b => b.onclick = () => { S.by = b.dataset.k; save(); render(); });
+  const g = new Map(); for (const p of ps) { const key = BY[S.by][1](p); (g.get(key) || g.set(key, []).get(key)).push(p); }
+  let groups = [...g.entries()].map(([n, v]) => [n, summary(v, st)]);
+  groups = ORDER[S.by] ? groups.sort((a, b) => ORDER[S.by].indexOf(a[0]) - ORDER[S.by].indexOf(b[0])) : groups.sort((a, b) => b[1].n - a[1].n);
+  if (S.by === 'st') groups = groups.slice(0, 25);
+  $('by').innerHTML = groups.map(([n, x]) => statRow(esc(n), x)).join('') || '<tr><td colspan="9" class="dim">No picks.</td></tr>';
+  // picks
+  const q = S.q.trim().toLowerCase();
+  const list = ps.filter(p => !q || `${p.pl} ${p.st} ${p.gm} ${p.lg}`.toLowerCase().includes(q)).sort((a, b) => b.s - a.s);
+  $('picks').innerHTML = list.slice(0, S.shown).map(p => {
+    const pr = profit(p, st), res = p.r == null ? (p.x ? `<span class="dim">${p.x}</span>` : '<span class="dim">waiting</span>') :
+      `<b class="${p.r ? 'pos' : 'neg'}">${p.r ? 'Won' : 'Lost'}</b>${p.act == null ? '' : ` <span class="dim">(${p.act})</span>`}`;
+    return `<tr><td class="mono">${new Date(p.s * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</td>
+      <td class="wrap"><b>${esc(p.pl)}</b> ${p.sd === 'over' ? 'Over' : 'Under'} ${p.ln} ${esc(p.st)}<div class="dim">${esc(p.gm)} · ${esc(p.lg)} · ${esc(p.b)}</div></td>
+      <td>${esc(D.apps[p.app] || p.app)}</td><td class="r mono">x${p.pay.toFixed(2)}</td><td class="r mono">${pc0(p.p)}</td><td class="r mono ${cls(p.e)}">${pct(p.e)}</td>
+      <td class="r mono ${cls(p.k)}">${pct(p.k)}</td><td>${res}</td><td class="r mono ${cls(pr)}">${pr == null ? '—' : usd(pr)}</td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="dim">No picks for this selection.</td></tr>';
+  $('more').hidden = list.length <= S.shown; $('more').textContent = `Show more (${(list.length - S.shown).toLocaleString()} left)`;
+}
+
+// ---- side bar ----
+function seg(id, opts, key) {
+  $(id).innerHTML = opts.map(([v, l]) => `<button class="${S[key] === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('');
+  $(id).querySelectorAll('button').forEach(b => b.onclick = () => { S[key] = isNaN(+b.dataset.v) || b.dataset.v === '' ? b.dataset.v : +b.dataset.v; save(); side(); render(); });
+}
+function checks(id, vals, key, label) {
+  const cnt = new Map(); for (const p of base(true)) cnt.set(p[key === 'apps' ? 'app' : 'lg'], (cnt.get(p[key === 'apps' ? 'app' : 'lg']) || 0) + 1);
+  $(id).innerHTML = vals.map(v => `<label class="chk"><input type="checkbox" data-v="${v}" ${!S[key] || S[key].includes(v) ? 'checked' : ''}>${esc(label(v))}<span class="n">${cnt.get(v) || 0}</span></label>`).join('');
+  $(id).querySelectorAll('input').forEach(i => i.onchange = () => {
+    const on = [...$(id).querySelectorAll('input:checked')].map(x => x.dataset.v); S[key] = on.length === vals.length ? null : on; save(); side(); render();
+  });
+}
+function side() {
+  const n = new Map(); for (const p of base(true)) for (const f of p.f) n.set(f, (n.get(f) || 0) + 1);
+  $('filters').innerHTML = D.filters.map(f => `<button class="view${S.filter === f.key ? ' on' : ''}" data-k="${f.key}">${SHORT[f.key]}<span class="cnt">${n.get(f.key) || 0}</span><span class="td">${TEXT[f.key]}</span></button>`).join('');
+  $('filters').querySelectorAll('button').forEach(b => b.onclick = () => { S.filter = b.dataset.k; save(); side(); render(); });
+  checks('apps', Object.keys(D.apps).filter(a => D.picks.some(p => p.app === a)), 'apps', a => D.apps[a]);
+  checks('leagues', [...new Set(D.picks.map(p => p.lg))].sort(), 'leagues', l => l);
+  seg('period', [[0, 'All'], [14, '14 days'], [7, '7 days'], [3, '3 days'], [1, '1 day']], 'period');
+  seg('minEdge', [[0, 'Any'], [.02, '2%+'], [.04, '4%+'], [.06, '6%+']], 'minEdge');
+  seg('basis', [['all', 'Any'], ['3+ books', '3+ books'], ['1-2 books', '1-2 books'], ['nearby number', 'Nearby number']], 'basis');
+}
+
+async function load() {
+  try {
+    const r = await fetch('/api/pickem/results'); const j = await r.json(); if (j.error) throw new Error(j.error);
+    D = j; $('status').className = 'status live'; $('status').lastChild.textContent = 'live';
+    $('meta').textContent = `${D.picks.length.toLocaleString()} picks recorded · updated ${new Date(D.ts * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`;
+    side(); render();
+  } catch (e) { $('status').className = 'status off'; $('status').lastChild.textContent = 'error'; $('meta').textContent = String(e).slice(0, 160); }
+}
+$('stake').value = S.stake;
+$('stake').oninput = () => { const v = +$('stake').value; if (v > 0) { S.stake = v; save(); render(); } };
+$('q').oninput = () => { S.q = $('q').value; S.shown = 60; render(); };
+$('more').onclick = () => { S.shown += 100; render(); };
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(render, 150); });
+try { const o = JSON.parse(localStorage.getItem('betTrackerOptions') || '{}'), root = document.documentElement; if (o.theme && o.theme !== 'auto') root.dataset.theme = o.theme; if (o.accent && o.accent !== 'default') root.dataset.accent = o.accent; } catch (e) { /* default */ }
+load(); setInterval(load, 300000);
+</script>
+</body>
+</html>
