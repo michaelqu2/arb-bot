@@ -33,11 +33,13 @@ _lock = threading.Lock()
 
 
 def basis(p: dict) -> str:
+    if p.get("fbasis") == "1-sided":          # 2026-12-07: one-sided book prices at the number (ev_screener.ONE_SIDED_RATIO)
+        return "one-sided prices"
     return "3+ books" if p["n_best"] >= 3 else "1-2 books" if p["n_best"] >= 1 else "nearby number"
 
 
 def bar(p: dict) -> float:
-    return .02 if p["n_best"] >= 3 else .04 if p["n_best"] >= 1 else .05
+    return .04 if p.get("fbasis") == "1-sided" else .02 if p["n_best"] >= 3 else .04 if p["n_best"] >= 1 else .05
 
 
 def band(e: float) -> str:
@@ -64,9 +66,10 @@ def load(db: str | None = None) -> list[dict]:
     for r in rows:
         if r["app"] in APPS and r["bkey"] not in first:
             try:
-                r["books"] = (json.loads(r.pop("detail") or "{}") or {}).get("books") or {}
+                d = json.loads(r.pop("detail") or "{}") or {}
+                r["books"], r["fbasis"] = d.get("books") or {}, d.get("basis")
             except ValueError:
-                r["books"] = {}
+                r["books"], r["fbasis"] = {}, None
             first[r["bkey"]] = r
     return list(first.values())
 
@@ -115,7 +118,7 @@ def compute(db: str | None = None) -> dict:
     g = collections.defaultdict(list)
     for p in ps:
         g[basis(p)].append(p)
-    for b in ("3+ books", "1-2 books", "nearby number"):
+    for b in ("3+ books", "1-2 books", "one-sided prices", "nearby number"):
         gb = collections.defaultdict(list)
         for p in g[b]:
             gb[band(p["edge"])].append(p)

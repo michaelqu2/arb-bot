@@ -1,4 +1,7 @@
+import pytest
+
 from bot import devig, ev_screener as s
+from bot import ev_screener as es
 
 NOW = 1_800_000_000.0
 
@@ -261,3 +264,47 @@ def test_draftkings_predictions_tiered_fee():
     assert es.flat_fee("dkpredictions", 0.10) == 0.01 and es.flat_fee("dkpredictions", 0.50) == 0.02 and es.flat_fee("dkpredictions", 0.98) == 0.01
     assert abs(es.eff_decimal("dkpredictions", 2.0) - 1 / 0.52) < 1e-9          # 50c + 2c
     assert abs(es.eff_decimal("fanduelpredicts", 2.0) - 1 / 0.52) < 1e-9
+
+
+# --- 2026-12-07: alternate and one-sided lines in the pick'em fair price -------------------------------
+
+def _alt_pair(alts, main=None):
+    over = {"oddID": "points-P_1_NBA-game-ou-over", "byBookmaker": {}, "alts": alts}
+    under = {"oddID": "points-P_1_NBA-game-ou-under", "byBookmaker": {}}
+    for bk, (ln, o, u) in (main or {}).items():
+        over["byBookmaker"][bk] = {"odds": o, "overUnder": ln, "available": True}
+        under["byBookmaker"][bk] = {"odds": u, "overUnder": ln, "available": True}
+    return over, under
+
+
+def test_one_sided_fair_takes_off_the_margin_and_stays_inside_its_range():
+    assert es.one_sided_fair("fanduel", 0.55) == pytest.approx(0.55 * 0.9, abs=0.01)
+    assert es.one_sided_fair("fanduel", 0.55) < 0.55
+    assert es.one_sided_fair("somebook", 0.5) is not None          # pooled table for an unknown book
+    assert es.one_sided_fair("fanduel", 0.95) is None
+
+
+def test_an_alternate_two_way_line_at_the_number_counts_as_a_book_at_the_number():
+    over, under = _alt_pair({"caesars": [[13.5, "-110", "-110", 0], [14.5, "130", "-160", 0]]},
+                            main={"caesars": (13.5, "-110", "-110")})
+    f = es.pickem_fair(over, under, 14.5, "points", True, league="NBA")
+    assert f["n_best"] == 1 and f["fair_basis"] == "1-2"
+    assert f["p_over_best"] < 0.5
+
+
+def test_one_sided_prices_need_two_books_and_a_near_even_chance():
+    one = lambda o: [[14.5, o, None, 0]]  # noqa: E731
+    over, under = _alt_pair({"fanduel": one("-110"), "draftkings": one("-115")})
+    f = es.pickem_fair(over, under, 14.5, "points", True, league="NBA")
+    assert f["fair_basis"] == "1-sided" and f["n_best"] == 0 and 0.45 < f["p_over_best"] < 0.5
+    over, under = _alt_pair({"fanduel": one("-110")})                       # one book alone: no price
+    assert es.pickem_fair(over, under, 14.5, "points", True, league="NBA")["fair_basis"] != "1-sided"
+    over, under = _alt_pair({"fanduel": one("1000"), "draftkings": one("900")})   # long shots: no price
+    assert es.pickem_fair(over, under, 14.5, "points", True, league="NBA")["fair_basis"] != "1-sided"
+
+
+def test_a_two_way_book_at_the_number_beats_one_sided_prices():
+    one = lambda o: [[14.5, o, None, 0]]  # noqa: E731
+    over, under = _alt_pair({"fanduel": one("-300"), "draftkings": one("-300")}, main={"caesars": (14.5, "-110", "-110")})
+    f = es.pickem_fair(over, under, 14.5, "points", True, league="NBA")
+    assert f["fair_basis"] == "1-2" and f["p_over_best"] == pytest.approx(0.5, abs=0.01)

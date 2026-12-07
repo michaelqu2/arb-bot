@@ -556,7 +556,7 @@
       <div class="ctl"><div class="lab">Books at that number, at least</div><div class="seg" id="sPkMin"><button data-v="0">Any</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div>
         <div class="help"><b>Any</b> includes picks priced from a nearby number (no book at the app's number).</div></div>
       <label class="chk"><input type="checkbox" id="fPkBar"> Safety bar: each pick must clear the edge its price deserves</label>
-      <div class="help">3+ books at the number: 2%+ · 1-2 books: 4%+ · nearby number only: 5%+ (8%+ for lines under 2 or big jumps). Covers the measured error of each kind of price.</div>
+      <div class="help">3+ books at the number: 2%+ · 1-2 books: 4%+ · one-sided prices only (2+ books): 4%+ · nearby number only: 5%+ (8%+ for lines under 2 or big jumps). Covers the measured error of each kind of price.</div>
       <div class="ctl"><div class="lab">Agreement check</div><div class="seg" id="sPkAgree"><button data-v="exch">Exchange agrees</button><button data-v="broad">Broader</button><button data-v="off">Off</button></div>
         <div class="help"><b>Exchange agrees</b> (strictest): a betting exchange's own price at the app's number also says 2%+. <b>Broader</b> (about twice the picks): 2%+ with 2+ books at the number, and an exchange OR DraftKings agrees 2%+ OR 3+ books are within 3 pts of each other - in past picks +2.3% at kickoff (+0.5 to +4.1, 163 picks), found by looking at the data so it's tracked as its own test from Dec 4. <b>Off</b>: everything that clears the bar - those were -2.8% at kickoff.</div></div>
       <div class="help" hidden>The one filter that held up (pick test, Dec 3): on Underdog entries, picks where Novig / ProphetX / Kalshi / Polymarket / Crypto.com at the same number also said 2%+ kept their value to kickoff (+1.4%, range +0.3 to +2.5, 95 graded, 53 games). Every other +EV pick lost value by kickoff (-0.9%): small edges from a split set of books mostly disappear. Untick to see everything; every pick is still recorded either way.</div>
@@ -1153,6 +1153,7 @@ function renderPickem() {
       ? `<span class="pkmult ${x.mult > 1.0001 ? 'up' : x.mult < 0.9999 ? 'dn' : ''}">${x.source === 'sleeper_board' ? 'pays ' + (x.mult / SL_BE).toFixed(2) + '×' : (x.book === 'underdog' || x.book === 'underdog_std') && x.ud_kind === 'pickem' ? 'entry pick ×' + (x.mult / Math.sqrt(3.5)).toFixed(2) : x.book === 'underdog' ? 'own price ×' + (+x.mult).toFixed(2) : x.mult === 1 ? 'standard payout' : '×' + +x.mult.toFixed(3) + ' payout'}</span>`
       : '<span class="pkmult">payout assumed</span>';
     const basis = x.basis === 'nearby' ? `<span class="tag warn">est.</span> ${nearbyFrom(x)}`
+      : x.basis === '1-sided' ? `<span class="tag warn" title="No book quotes both sides at this number: priced from the over-only (alternate-line) prices of ${Object.keys(x.fbooks || {}).length} books, their margin taken off">1-sided</span> ${Object.keys(x.fbooks || {}).length} books`
       : x.fsrc === 'best' ? `${x.fnm} book${x.fnm === 1 ? '' : 's'}${x.fn ? ` · ${x.fn} sharp` : ''}` : x.fsrc === 'est' ? '<span class="tag">est.</span>' : x.fsrc === 'mkt' ? `${x.fnm} books` : `${x.fn} sharp`;
     const split = x.fsrc === 'best' && x.spread_best > 0.05 ? ' <span class="tag" title="The books at this number disagree by more than 5 pts">books split</span>' : '';
     const exTag = x.exEdge == null ? '' : x.exEdge >= 0.02 ? `<span class="tag ok" title="A betting exchange's own price at this number says ${sgn(x.exEdge)}%">exchange ✓</span>` : `<span class="tag warn" title="The betting exchanges at this number say ${sgn(x.exEdge)}%">exchange ${sgn(x.exEdge)}%</span>`;
@@ -1229,6 +1230,7 @@ function pkDetail(x) {
   if (x.fsrc === 'best' && x.basis) {
     const how = {'3+': `average of the ${x.fnm} books at ${x.line} · needs 2%+`,
                  '1-2': x.fnm === 1 ? `only 1 book at ${x.line}${Math.max(x.p, 1 - x.p) > 0.6 ? ' - pulled in, since one book saying 60%+ ran high' : ''} · needs 4%+` : `average of the 2 books at ${x.line} · needs 4%+`,
+                 '1-sided': `no book quotes both sides at ${x.line}: the over-only (alternate-line) prices of ${Object.keys(x.fbooks || {}).length} books there, with their usual margin (~9-10%) taken off · needs 4%+`,
                  nearby: `no book at ${x.line}: books at nearby numbers converted to it (moved their chance ${Math.round(100 * (x.nearby_jump || 0))} pts), keeping ${Math.round(100 * (x.nearby_keep || 0))}% of the move away from 50%${x.line < 2 ? ' - small lines run high' : (x.nearby_jump || 0) >= 0.2 ? ' - big jumps run high' : ''} · needs ${Math.round(100 * (x.bar || 0))}%+`}[x.basis];
     rel.push([`Fair price: ${how}`, x.basis === '3+' ? 'ok' : 'warn']);
   }

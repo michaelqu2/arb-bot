@@ -172,3 +172,29 @@ def test_low_priority_reads_leave_room_for_the_board(monkeypatch):
     assert not oc._budget_ok_locked(1001.0, low=True)
     assert oc._budget_ok_locked(1001.0)
     oc._state["recent"] = []
+
+
+def test_props_keep_every_line_and_read_whole_number_one_sided_lines_as_n_or_more():
+    # 2026-12-07: alternate lines are kept per book (entry["alts"]); a one-sided whole-number line N is "N or more"
+    ev = _ev()
+    body = _props()
+    body["data"][0]["books"][1]["props"].append({"playerName": "Jared McCain", "category": "points", "line": 15,
+                                                 "overPrice": 200, "underPrice": None, "lastUpdate": "2026-11-30T10:42:36Z"})
+    ob.add_props("NBA", [ev], body, NOW)
+    alts = ev["odds"]["points-JARED_MCCAIN_1_NBA-game-ou-over"]["alts"]
+    assert [r[0] for r in alts["caesars"]] == [12.5, 13.5, 14.5]
+    assert sorted(r[0] for r in alts["fanduel"]) == [13.5, 14.5]          # 15 -> over 14.5
+    assert "fanduel" not in ev["odds"]["points-JARED_MCCAIN_1_NBA-game-ou-over"]["byBookmaker"]   # never a main price
+
+
+def test_one_sided_only_props_still_get_both_sides_and_a_period():
+    ev = _ev()
+    p = lambda bk, ln, o: {"key": bk, "props": [{"playerName": "Jared McCain", "category": "touchdowns_1h", "line": ln,  # noqa: E731
+                                                 "overPrice": o, "underPrice": None, "lastUpdate": "2026-11-30T10:42:36Z"}]}
+    body = {"data": [{"gameId": "nba:1", "homeTeam": "Sacramento Kings", "awayTeam": "New Orleans Pelicans", "isLive": False,
+                      "books": [p("draftkings", 1, 150), p("novig", 1, 140)]}]}
+    assert ob.add_props("NFL", [ev], body, NOW) == 0
+    over = ev["odds"]["touchdowns-JARED_MCCAIN_1_NFL-1h-ou-over"]
+    assert "touchdowns-JARED_MCCAIN_1_NFL-1h-ou-under" in ev["odds"]
+    assert set(over["alts"]) == {"draftkings"}                            # an exchange's one-sided quote isn't a price
+    assert over["alts"]["draftkings"][0][0] == 0.5

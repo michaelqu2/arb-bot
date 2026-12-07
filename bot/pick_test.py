@@ -107,7 +107,7 @@ def sides(r: dict, now: float, be: float) -> list[dict]:
                     "line": r["line"], "side": side, "mult": mult, "be": be, "p_best": f(best) if best is not None else None, "p_sharp": sharp, "p_books": books,
                     "p_exch": ex, "p_moved": p_moved, "n_best": r.get("n_best") or 0, "n_sharp": r["n_sharp"] if sharp is not None else 0, "n_moved": len(mvd), "n_agree": agree,
                     "n_fresh": sum(1 for k in at if ages.get(k) and now - ages[k] <= 300), "spread": r.get("spread_best"),
-                    "edge": e(f(best)) if best is not None and r.get("n_best", 0) >= 2 else e(sharp) if sharp is not None
+                    "edge": e(f(best)) if best is not None and (r.get("n_best", 0) >= 2 or r.get("fair_basis") == "1-sided") else e(sharp) if sharp is not None
                     else e(p_moved) if p_moved is not None else e(f(best)),
                     "held": now - r["first_seen_ts"] if r.get("first_seen_ts") else 0.0, "flags": len(r.get("check_flags") or []),
                     "detail": {"books": {k: round(f(p), 4) for k, p in at.items()}, "numbers": ql, "flags": r.get("check_flags") or [],
@@ -198,7 +198,8 @@ class PickTest:
                     # only a real book price at OUR exact number counts as the kickoff price; a value converted from a
                     # nearby number is the same estimate that picked it, so it would grade itself (2026-12-03: those
                     # picks showed +9% at kickoff yet won 13 of 33)
-                    at = r.get("p_over_best") if r["line"] == o["line"] and (r.get("n_best") or 0) >= 1 else None
+                    # (one-sided prices at the number count too: real book prices, converted - not the pick's own estimate)
+                    at = r.get("p_over_best") if r["line"] == o["line"] and ((r.get("n_best") or 0) >= 1 or r.get("fair_basis") == "1-sided") else None
                     if at is None:                   # the app moved: the books' chance at OUR number, when they still quote it
                         q = [p for k, (ln, p) in (r.get("quotes") or {}).items() if ln == o["line"]]
                         at = mean(q) if len(q) >= 2 else None

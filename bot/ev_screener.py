@@ -574,7 +574,64 @@ def exchanges_disagree(book: str, fairs: dict, mkt: dict, qa: dict, qb: dict, fl
             f"{', '.join(book_name(k) for k in agree)} both say about {f(own):.1%} - its price is probably stale")
 
 
-PICKEM_NEED_EDGE = {"3+": 0.02, "1-2": 0.04, "nearby": 0.05}   # edge to demand per pick, by how it was priced
+PICKEM_NEED_EDGE = {"3+": 0.02, "1-2": 0.04, "nearby": 0.05, "1-sided": 0.04}   # edge to demand per pick, by how it was priced
+
+# One-sided prices (an over with no under: FanDuel / DraftKings / Caesars / BetMGM alternate ladders, anytime TD,
+# double-double) - 2026-12-07. Fitted that day on 1,433 live one-sided prices against the other books' two-way
+# fair price at the same number: fair = implied x ratio, the ratio by book and implied chance (points = the
+# middle of each fitted group). Median miss 1.1 pts, 90% within 3.2 pts - about as close as two books agree.
+# Fitted on one day's live board: re-fit as more data comes in (the pick test records the basis "1-sided").
+ONE_SIDED_RATIO = {
+    "fanduel": [(0.083, 0.975), (0.137, 0.963), (0.238, 0.952), (0.357, 0.885), (0.446, 0.911), (0.548, 0.900), (0.649, 0.905)],
+    "draftkings": [(0.077, 1.000), (0.143, 0.936), (0.250, 0.929), (0.337, 0.910), (0.441, 0.943), (0.562, 0.898), (0.653, 0.901)],
+    "caesars": [(0.083, 0.784), (0.154, 0.761), (0.247, 0.873), (0.344, 0.904), (0.452, 0.920), (0.554, 0.922), (0.634, 0.916), (0.714, 0.885)],
+    "betmgm": [(0.078, 0.919), (0.154, 0.864), (0.235, 0.929), (0.351, 0.922), (0.455, 0.924), (0.535, 0.916), (0.615, 0.908)],
+    "": [(0.083, 0.965), (0.143, 0.909), (0.244, 0.911), (0.345, 0.906), (0.448, 0.922), (0.545, 0.917), (0.632, 0.906), (0.712, 0.885)],
+}
+
+
+# Used only where both sides are 20-80%: long shots (anytime goal for a defenseman, a 1st-half TD at 5%) are where
+# one-sided prices carry the most margin and the fit the least certainty - on the first live check every one-sided
+# "edge" over 2% was such a long shot paying x7-x30 (2026-12-07), and long-shot overs already failed in the pick test.
+ONE_SIDED_RANGE = (0.20, 0.80)
+
+
+def one_sided_fair(book: str, implied: float) -> float | None:
+    """Fair chance from a one-sided price's implied chance (ONE_SIDED_RATIO, linear between the fitted points,
+    flat past the ends, never above the implied chance). None outside 3-90% (not fitted there). Pure."""
+    if not 0.03 <= implied <= 0.90:
+        return None
+    t = ONE_SIDED_RATIO.get(book) or ONE_SIDED_RATIO[""]
+    if implied <= t[0][0]:
+        r = t[0][1]
+    elif implied >= t[-1][0]:
+        r = t[-1][1]
+    else:
+        i = next(j for j in range(len(t) - 1) if t[j][0] <= implied <= t[j + 1][0])
+        w = (implied - t[i][0]) / (t[i + 1][0] - t[i][0])
+        r = t[i][1] + w * (t[i + 1][1] - t[i][1])
+    return implied * min(r, 1.0)
+
+
+def _alt_prices(entry: dict, ln: float, skip) -> tuple[dict, dict]:
+    """A book's alternate lines at exactly `ln` (entry["alts"], bot/owls_books.py): ({book: devigged over chance}
+    for two-way ones with a sane margin, {book: fair over chance} for one-sided overs). Pure."""
+    two, one = {}, {}
+    for book, rows in (entry.get("alts") or {}).items():
+        if book in skip or book in EXCLUDE_BOOKS:
+            continue
+        for r in rows:
+            if r[0] != ln:
+                continue
+            do, du = american_to_decimal(r[1]), american_to_decimal(r[2]) if r[2] is not None else None
+            if do is None:
+                continue
+            if du is not None:
+                if bad_two_way(book, 1 / do + 1 / du - 1) is None and (p := devig.power_two_way(1 / do, 1 / du)) is not None:
+                    two[book] = p
+            elif (p := one_sided_fair(book, 1 / do)) is not None:
+                one[book] = p
+    return two, one
 PICKEM_NEARBY_SHRINK = 1.0   # lines 6+, small jump: no pull (refit 2026-12-04, see nearby_trust)
 
 
@@ -704,6 +761,14 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
             if t and newest - t > SHARP_PROP_OLD_S:
                 mkt_dropped[k] = f"sharp price {(newest - t) / 60:.1f} min older than the regular books'"
                 sharp_at.pop(k)
+    # 2026-12-07: a book whose main line is another number but which also lists the app's exact number as an
+    # alternate line - that exact two-way price is better than moving its main line there
+    alt_two, alt_one = _alt_prices(entry, ln, set(PICKEM_BOOKS) | DERIVED_BOOKS | set(mkt_dropped))
+    for k, p in alt_two.items():
+        if k in sharp_books and (k not in sharp_at or sharp_at[k][0] != ln):
+            sharp_at[k] = (ln, p)
+        elif k not in sharp_books and (k not in others or others[k][0] != ln):
+            others[k] = (ln, p)
     fairs = {k: v[1] for k, v in sharp_at.items() if v[0] == ln}
     mkt = {k: v[1] for k, v in others.items() if v[0] == ln}
     holds = {k: 1 / qa[k][1] + 1 / qb[k][1] - 1 for k in fairs}
@@ -763,8 +828,17 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
         if len(at) == 1:
             best = single_book_adjust(best)
         basis = "3+" if len(at) >= 3 else "1-2"
+    # No two-way price at the number: one-sided prices there (ONE_SIDED_RATIO), from 2+ books. One book's
+    # ladder alone isn't used: the one-book correction was measured on two-way prices, and on the first live
+    # check it turned BetMGM's 34.8% alone into a 38.5% "edge" (2026-12-07).
+    one = {k: v for k, v in alt_one.items() if k not in at and ONE_SIDED_RANGE[0] <= v <= ONE_SIDED_RANGE[1]}
+    if not at and len(one) >= 2:
+        best = sum(one.values()) / len(one)
+        basis = "1-sided"
     nearby = None
-    if not at and moved and qb_rush:
+    if basis:                     # priced from one-sided prices at the number: no nearby estimate
+        pass
+    elif not at and moved and qb_rush:
         nearby = (1.0, PICKEM_NEED_EDGE.get("nearby_qb", 0.05), 0.85)
         best = min(max(sum(moved.values()) / len(moved), 0.15), 0.85)
         basis = "nearby"
@@ -773,7 +847,8 @@ def pickem_fair(entry: dict, under: dict, ln: float, ls_stat: str | None, is_pla
         if nearby:
             best = nearby_estimate(sum(moved.values()) / len(moved), sum(jumps.values()) / len(jumps), ln, league)[0]
             basis = "nearby"
-    return {"p_over_best": best, "n_best": len(at), "best_books": at,
+    return {"p_over_best": best, "n_best": len(at), "best_books": at if basis != "1-sided" else one,
+            "n_one": len(one), "one_books": one,
             "fair_basis": basis, "need_edge": nearby[1] if basis == "nearby" else PICKEM_NEED_EDGE.get(basis),
             "nearby_jump": sum(jumps.values()) / len(jumps) if basis == "nearby" else None,
             "nearby_keep": nearby[0] if basis == "nearby" else None,

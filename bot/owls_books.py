@@ -35,14 +35,16 @@ BETONLINE = {"NFL": "nfl", "NCAAF": "ncaaf", "NBA": "nba", "NCAAB": "ncaab", "NH
 BOOKMAKER = {"NFL": ("football", "nfl"), "NCAAF": ("football", "college-football"), "NBA": ("basketball", "nba"),
              "NCAAB": ("basketball", "college-basketball"), "NHL": ("ice-hockey", "nhl")}
 PREDICT = {"NFL": "nfl", "NCAAF": "ncaaf", "NBA": "nba", "NCAAB": "ncaab", "NHL": "nhl"}
-PROPS = {"NFL": "nfl", "NCAAF": "ncaaf", "NBA": "nba", "NHL": "nhl"}
+PROPS = {"NFL": "nfl", "NCAAF": "ncaaf", "NBA": "nba", "NHL": "nhl", "NCAAB": "ncaab"}   # NCAAB added 2026-12-07
 # how often each is read at most (s), and the oldest book data still used (s)
 EVERY = {"betonline": 110, "bookmakereu": 600, "props": 170, "underdogpredict": 110}
 MAX_AGE = {"betonline": 600, "betonline_live": 60, "bookmakereu": 1800, "props": 1200, "underdogpredict": 600}
 
 _BB = {"points": "points", "rebounds": "rebounds", "assists": "assists", "threes_made": "threePointersMade",
        "pts_rebs_asts": "points+rebounds+assists", "pts_rebs": "points+rebounds", "pts_asts": "points+assists",
-       "rebs_asts": "rebounds+assists", "steals": "steals", "blocks": "blocks"}
+       "rebs_asts": "rebounds+assists", "steals": "steals", "blocks": "blocks",
+       # 2026-12-07 (Michael: "price everything"): yes/no-style 0.5 lines, graded as doubleDouble / tripleDouble
+       "double_double": "doubleDouble", "triple_double": "tripleDouble"}
 _FB = {"receptions": "receiving_receptions", "receiving_yards": "receiving_yards", "rushing_yards": "rushing_yards",
        "passing_yards": "passing_yards", "pass_attempts": "passing_attempts", "pass_completions": "passing_completions",
        "passing_tds": "passing_touchdowns", "rush_attempts": "rushing_attempts", "interceptions": "passing_interceptions",
@@ -50,9 +52,22 @@ _FB = {"receptions": "receiving_receptions", "receiving_yards": "receiving_yards
        "rush_rec_yards": "rushing+receiving_yards", "field_goals_made": "fieldGoals_made",
        # 2026-12-02: more Owls categories, same stat ids Underdog's board uses (bot/pickem_board.py UD_STAT_MAP)
        "pass_rush_yards": "passing+rushing_yards", "longest_completion": "passing_longestCompletion", "sacks": "defense_sacks",
-       "extra_points_made": "extraPoints_kicksMade", "kicking_points": "kicking_totalPoints"}
-PROP_STATS = {"NBA": _BB, "NFL": _FB, "NCAAF": _FB,
-              "NHL": {"shots_on_goal": "shots_onGoal", "points": "goals+assists", "assists": "assists", "goals": "goals"}}
+       "extra_points_made": "extraPoints_kicksMade", "kicking_points": "kicking_totalPoints",
+       # 2026-12-07: anytime TD by period, 1st-quarter yards, tackles. A (stat, period) pair = not the full game.
+       "touchdowns_1h": ("touchdowns", "1h"), "touchdowns_1q": ("touchdowns", "1q"),
+       "receiving_yards_1q": ("receiving_yards", "1q"), "rushing_yards_1q": ("rushing_yards", "1q"),
+       "passing_yards_1q": ("passing_yards", "1q"), "tackles": "defense_soloTackles",
+       "tackles_assists": "defense_combinedTackles", "assisted_tackles": "defense_assistedTackles"}
+PROP_STATS = {"NBA": _BB, "NCAAB": _BB, "NFL": _FB, "NCAAF": _FB,
+              "NHL": {"shots_on_goal": "shots_onGoal", "points": "goals+assists", "assists": "assists", "goals": "goals",
+                      # 2026-12-07: Pinnacle and Kalshi call them hockey_points / hockey_assists
+                      "hockey_points": "goals+assists", "hockey_assists": "assists", "saves": "goalie_saves",
+                      "power_play_points": "powerPlay_goals+assists", "blocked_shots": "blocks"}}
+# One-sided prices (an over with no under: alternate-line ladders, anytime TD, double-double) - 2026-12-07.
+# A whole-number one-sided line N is "N or more" = over N - 0.5 (checked: it lines up with other books'
+# two-way price at N - 0.5 at the usual margin, never at N). Exchanges' one-sided quotes are an empty
+# side, not a price, so they're left out.
+ONE_SIDED_BOOKS = {"fanduel", "draftkings", "caesars", "betmgm"}
 MAX_PROP_HOLD = 0.15
 # Pinnacle added 2026-12-04: its own feed (/api/v2/pinnacle, bot/owls_pinnacle.py) stopped carrying player props on
 # 2026-12-03 ~11am PT, but this props feed still lists them (12 of 13 NFL games, 3 of 5 NBA that evening).
@@ -272,6 +287,9 @@ def add_props(league: str, events: list[dict], body: dict, now: float) -> int:
     """Two-way lines only. A book listing several lines for one player/stat keeps the one at
     Pinnacle's number, else the most even one. Returns props added."""
     stats, by_id, n = PROP_STATS.get(league) or {}, {e["eventID"]: e for e in events}, 0
+    # Every line each book lists is also kept in entry["alts"][book] = [[line, over american, under american
+    # or None, updated], ...] (2026-12-07): a book's main line is one number, but its alternate lines often
+    # include the app's exact number - ev_screener.pickem_fair reads them there.
     for g in body.get("data") or []:
         ev = by_id.get(g.get("gameId"))
         if not ev:
@@ -289,18 +307,32 @@ def add_props(league: str, events: list[dict], body: dict, now: float) -> int:
             cand: dict = {}
             for p in bk.get("props") or []:
                 stat, name = stats.get(p.get("category")), (p.get("playerName") or "").strip()
+                stat, period = stat if isinstance(stat, tuple) else (stat, "game")
                 o, u, upd = _am(p.get("overPrice")), _am(p.get("underPrice")), _ts(p.get("lastUpdate") or bk.get("lastUpdate"))
                 if None not in (o, u) and not 0.995 <= _imp(o) + _imp(u) <= 1 + MAX_PROP_HOLD:
-                    continue          # a thin or one-sided quote (Novig anytime-TD, NHL goals): no fair price in it
-                if not stat or not name or None in (o, u, upd) or p.get("line") is None or p.get("withdrawn") \
+                    continue          # a thin quote: no fair price in it
+                if not stat or not name or o is None or upd is None or p.get("line") is None or p.get("withdrawn") \
                         or now - upd > MAX_AGE["props"] or (g.get("isLive") and now - upd > 120):
                     continue
-                cand.setdefault((stat, player_id(name, league)), []).append((float(p["line"]), o, u, upd, name, p))
-            for (stat, pid), rows in cand.items():
-                base = f"{stat}-{pid}-game-ou-"
+                ln = float(p["line"])
+                if u is None:                     # one-sided: only the regular books, "N or more" = over N - 0.5
+                    if book not in ONE_SIDED_BOOKS:
+                        continue
+                    ln = ln - 0.5 if ln == int(ln) else ln
+                cand.setdefault((stat, period, player_id(name, league)), []).append((ln, o, u, upd, name, p))
+            for (stat, period, pid), rows in cand.items():
+                base = f"{stat}-{pid}-{period}-ou-"
+                ev.setdefault("players", {}).setdefault(pid, {"name": rows[0][4]})
+                for side in ("over", "under"):       # both sides exist even when only one-sided prices do
+                    e = ev["odds"].setdefault(base + side, {"oddID": base + side, "statID": stat, "statEntityID": pid,
+                                                            "periodID": period, "betTypeID": "ou", "sideID": side,
+                                                            "byBookmaker": {}, "playerID": pid})
+                ev["odds"][base + "over"].setdefault("alts", {})[book] = [[r[0], r[1], r[2], r[3]] for r in rows]
+                two = [r for r in rows if r[2] is not None]
+                if not two:
+                    continue
                 pin = ((ev["odds"].get(base + "over") or {}).get("byBookmaker") or {}).get("pinnacle") or {}
-                ln, o, u, upd, name, p = min(rows, key=lambda r: (r[0] != pin.get("overUnder"), abs(_imp(r[1]) - _imp(r[2]))))
-                ev.setdefault("players", {}).setdefault(pid, {"name": name})
+                ln, o, u, upd, name, p = min(two, key=lambda r: (r[0] != pin.get("overUnder"), abs(_imp(r[1]) - _imp(r[2]))))
                 for side, am, lk in (("over", o, "over_link"), ("under", u, "under_link")):
                     link = p.get(lk) or p.get("event_link")
                     _put(ev, base + side, book, am, upd, {"overUnder": ln, **({"deeplink": link} if link else {})}, playerID=pid)

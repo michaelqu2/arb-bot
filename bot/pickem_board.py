@@ -59,6 +59,8 @@ _BASKETBALL = {
     "rebs_asts": ("rebounds+assists", "game"), "blks_stls": ("blocks+steals", "game"),
     "period_1_points": ("points", "1q"), "period_1_rebounds": ("rebounds", "1q"), "period_1_assists": ("assists", "1q"),
     "period_1_2_points": ("points", "1h"), "period_1_2_pts_rebs_asts": ("points+rebounds+assists", "1h"),
+    # 2026-12-07: priced from one-sided book prices (bot/owls_books.py)
+    "double_doubles": ("doubleDouble", "game"), "triple_doubles": ("tripleDouble", "game"),
 }
 _FOOTBALL = {
     "receiving_yds": ("receiving_yards", "game"), "receiving_rec": ("receiving_receptions", "game"),
@@ -77,6 +79,9 @@ _FOOTBALL = {
     "period_1_receiving_yds": ("receiving_yards", "1q"), "period_1_receiving_rec": ("receiving_receptions", "1q"),
     "period_1_rushing_yds": ("rushing_yards", "1q"), "period_1_passing_yds": ("passing_yards", "1q"),
     "period_1_passing_tds": ("passing_touchdowns", "1q"),
+    # 2026-12-07: anytime TD (rushing + receiving, = the books' "touchdowns"), by period too; solo tackles
+    "rush_rec_tds": ("touchdowns", "game"), "period_1_2_rush_rec_tds": ("touchdowns", "1h"),
+    "period_1_rush_rec_tds": ("touchdowns", "1q"), "tackles": ("defense_soloTackles", "game"),
 }
 UD_STAT_MAP = {
     "NBA": _BASKETBALL, "NCAAB": _BASKETBALL, "WNBA": _BASKETBALL,

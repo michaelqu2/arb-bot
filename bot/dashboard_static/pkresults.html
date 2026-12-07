@@ -714,7 +714,7 @@ function side() {
   checks('leagues', [...new Set(D.picks.map(p => p.lg))].sort(), 'leagues', l => l);
   seg('period', [[0, 'All'], [14, '14 days'], [7, '7 days'], [3, '3 days'], [1, '1 day']], 'period');
   seg('minEdge', [[0, 'Any'], [.02, '2%+'], [.04, '4%+'], [.06, '6%+']], 'minEdge');
-  seg('basis', [['all', 'Any'], ['3+ books', '3+ books'], ['1-2 books', '1-2 books'], ['nearby number', 'Nearby number']], 'basis');
+  seg('basis', [['all', 'Any'], ['3+ books', '3+ books'], ['1-2 books', '1-2 books'], ['one-sided prices', 'One-sided'], ['nearby number', 'Nearby number']], 'basis');
   seg('mode', [['flat', 'Same amount'], ['kelly', 'Kelly (by edge)']], 'mode');
   seg('calBy', [['pk', 'Kickoff chance'], ['p', 'Chance when shown']], 'calBy');
   seg('frac', [[.125, '1/8'], [.25, '1/4'], [.5, '1/2'], [1, 'Full']], 'frac');

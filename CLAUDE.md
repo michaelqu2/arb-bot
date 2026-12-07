@@ -6433,3 +6433,21 @@ calling SportsGameOdds and recorded no moves 12-04 -> 12-06). First read: "Bar +
 (+1..+4), +$95.78 at $10/pick (return range -31..+48%); one 22x Pick6 long shot dominates the Pick6 numbers.
 Same day: the results page also checks the books' KICKOFF chance against what happened (summary kchk, column 'Won / kickoff chance' with the gap and its per-game range in both tables, a verdict line, a card, and section 05 plots kickoff chance by default). The kickoff edge is circular (books vs themselves); this is the check that the books were right on the picks the filters choose. First read: overall fine (+0.9 pts, -1..+3), but 'Bar + exchange agrees' won 40.5% vs 53.0% at kickoff (-12.5 pts, -22..-3), 84 priced picks.
 Same day: section 07 'Single picks vs 2-pick entries' (Underdog own-price singles / standard-board picks one by one / the same picks paired into 3.5x entries in shown order, two different games): bets, won, avg payout, kickoff edge (entry = (1+k1)(1+k2)-1), profit, return range, longest losing run, biggest drop, running-profit chart. First read: an entry about doubles the per-pick edge either way (all picks -2.1% -> -4.2%; Broader +1.9% -> +4.3%) with far longer losing runs (15-19 vs 8-12); singles' kickoff edge is worse on the full board (-3.3%, higher margin).
+
+**Pick'em: every Owls prop line, one-sided prices — 2026-12-07** (Michael: "lets try price everything. go through all our
+feed and use all the book that is availble"). `owls_books.add_props` now keeps EVERY line each book lists (entry["alts"]
+[book] = [[line, over, under|None, updated]]; the main price per book is unchanged), reads NCAAB, and more categories:
+NFL touchdowns by period (1h/1q), 1Q yards, solo/combined/assisted tackles; NBA double/triple-double; NHL saves,
+power-play points, blocked shots, Pinnacle/Kalshi's hockey_points/hockey_assists. Odd ids now carry the period.
+Whole-number one-sided lines are "N or more" = over N-0.5 (checked: they line up with two-way prices at N-0.5, never N).
+`ev_screener.pickem_fair`: a book's ALTERNATE two-way line at the app's exact number counts like a book at the number;
+when no two-way book quotes the number, ONE-SIDED overs (FanDuel/DraftKings/Caesars/BetMGM; exchanges never) price it -
+basis "1-sided", 2+ books required, both sides 20-80% only, bar 4%. Conversion `ONE_SIDED_RATIO` fitted on 1,433 live
+one-sided prices vs other books' two-way fair at the same number: fair = implied x ~0.90-0.93 (by book and chance),
+median miss 1.1 pts, 90% within 3.2. First live check without those limits: every one-sided "edge" was a long shot
+(defensemen to score, 1H TDs at 4-15% paying x7-x30) or one BetMGM ladder alone pushed up by the single-book
+correction - hence the limits. Underdog map: rush_rec_tds (= books' touchdowns, by period), tackles, double/triple
+doubles; Sleeper: NCAAB, double-double, NFL defense/kicking, NHL PPP/saves/blocks. Pick test stores basis "1-sided"
+(kickoff price recorded for it too); pick_accuracy / results page have a "one-sided prices" group. Result: priced
+Underdog lines ~800/750 -> ~890/890 (std/own); NCAAB still 0 (Owls has only a few far-off DraftKings rungs per player).
+Period props (1H TDs etc.) are priced but Owls' results are full-game only: they void in the pick test, not graded.

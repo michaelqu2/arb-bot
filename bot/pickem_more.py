@@ -37,16 +37,23 @@ _BB = {"points": ("points", G), "rebounds": ("rebounds", G), "assists": ("assist
        "pts_reb_ast": ("points+rebounds+assists", G), "points_and_rebounds": ("points+rebounds", G),
        "points_and_assists": ("points+assists", G), "rebounds_and_assists": ("rebounds+assists", G), "steals": ("steals", G),
        "blocks": ("blocks", G), "blocks_and_steals": ("blocks+steals", G), "first_qtr_points": ("points", "1q"),
-       "first_qtr_rebounds": ("rebounds", "1q"), "first_qtr_assists": ("assists", "1q")}
+       "first_qtr_rebounds": ("rebounds", "1q"), "first_qtr_assists": ("assists", "1q"),
+       "double_double": ("doubleDouble", G)}                      # 2026-12-07
 _FB = {"receiving_yards": ("receiving_yards", G), "receptions": ("receiving_receptions", G), "rushing_yards": ("rushing_yards", G),
        "rushing_attempts": ("rushing_attempts", G), "passing_yards": ("passing_yards", G), "passing_touchdowns": ("passing_touchdowns", G),
        "passing_attempts": ("passing_attempts", G), "pass_completions": ("passing_completions", G),
        "interceptions": ("passing_interceptions", G), "longest_reception": ("receiving_longestReception", G),
        "longest_rush": ("rushing_longestRush", G), "rushing_and_receiving_yards": ("rushing+receiving_yards", G),
-       "anytime_touchdowns": ("touchdowns", G), "field_goal_made": ("fieldGoals_made", G)}
-SLEEPER_STATS = {"NBA": _BB, "NFL": _FB, "NCAAF": _FB,
-                 "NHL": {"points": ("goals+assists", G), "shots": ("shots_onGoal", G), "assists": ("assists", G), "goals": ("goals", G)}}
-SLEEPER_SPORTS = {"nba": "NBA", "nfl": "NFL", "cfb": "NCAAF", "nhl": "NHL"}
+       "anytime_touchdowns": ("touchdowns", G), "field_goal_made": ("fieldGoals_made", G),
+       # 2026-12-07 (Michael: "price everything"): the same stat ids Underdog's map uses (bot/pickem_board.py)
+       "tackles": ("defense_soloTackles", G), "assists": ("defense_assistedTackles", G),
+       "tackles_and_assists": ("defense_combinedTackles", G), "sacks": ("defense_sacks", G),
+       "extra_point_made": ("extraPoints_kicksMade", G), "kicking_points": ("kicking_totalPoints", G),
+       "longest_passing_completion": ("passing_longestCompletion", G), "passing_and_rushing_yards": ("passing+rushing_yards", G)}
+SLEEPER_STATS = {"NBA": _BB, "NCAAB": _BB, "NFL": _FB, "NCAAF": _FB,
+                 "NHL": {"points": ("goals+assists", G), "shots": ("shots_onGoal", G), "assists": ("assists", G), "goals": ("goals", G),
+                         "powerplay_points": ("powerPlay_goals+assists", G), "saves": ("goalie_saves", G), "blocked_shots": ("blocks", G)}}
+SLEEPER_SPORTS = {"nba": "NBA", "nfl": "NFL", "cfb": "NCAAF", "nhl": "NHL", "cbb": "NCAAB"}
 PICK6_STATS = {
     "NBA": {"Points": ("points", G), "Rebounds": ("rebounds", G), "Assists": ("assists", G), "3-Pointers Made": ("threePointersMade", G),
             "Pts + Rebs + Asts": ("points+rebounds+assists", G), "Points + Rebounds": ("points+rebounds", G),
