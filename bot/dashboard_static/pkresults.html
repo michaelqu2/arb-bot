@@ -333,7 +333,18 @@
       <tbody id="by"></tbody></table></div>
   </section>
 
-  <section class="sec"><h2><span class="n">07</span>The picks</h2>
+  <section class="sec"><h2><span class="n">07</span>Single picks vs 2-pick entries</h2>
+    <p class="sub">Three ways to bet the same kind of edge, at the same stake per bet. <b>Singles</b> are Underdog's own-price lines, one pick each.
+      <b>Entry picks one by one</b> are the standard-board picks, each counted as its own bet. <b>2-pick entries</b> pair those same picks into
+      3.5x entries in the order they appeared (two different games; both must win). An entry roughly <b>doubles the edge per pick</b> - good if the
+      edge is real, twice as bad if it isn't - and loses far more often in a row. Stake is the flat amount per bet.</p>
+    <div class="tbl"><table><thead><tr><th class="nosort">How</th><th class="nosort r">Bets</th><th class="nosort r">Won</th><th class="nosort r">Avg payout</th>
+      <th class="nosort">Edge at kickoff (95% range)</th><th class="nosort r">Profit</th><th class="nosort r">Return (95% range)</th>
+      <th class="nosort r">Longest losing run</th><th class="nosort r">Biggest drop</th></tr></thead><tbody id="sve"></tbody></table></div>
+    <div class="chart" id="sveChart" style="margin-top:14px"></div>
+  </section>
+
+  <section class="sec"><h2><span class="n">08</span>The picks</h2>
     <input class="field srch" id="q" placeholder="Search player, team, stat…">
     <div class="tbl"><table><thead><tr><th class="nosort">Game start</th><th class="nosort">Pick</th><th class="nosort">App</th><th class="nosort r">Pays</th>
       <th class="nosort r">Chance</th><th class="nosort r">Shown edge</th><th class="nosort r">Kickoff edge</th><th class="nosort">Result</th><th class="nosort r">Profit</th></tr></thead>
@@ -544,6 +555,58 @@ function calCharts(ps) {
     Math.min(-.06, ...ys) - .01, Math.max(xm, ...ys) + .01, v => pct(v, 0), v => pct(v, 0));
 }
 
+
+// ---- 07 single picks vs 2-pick entries ----
+function pairEntries(ps) {      // paper 2-pick entries: in the order shown, each pick with the next one from another game
+  const out = [], wait = [];
+  for (const p of ps.filter(p => p.r != null).sort((a, b) => a.t - b.t)) {
+    const j = wait.findIndex(q => q.g !== p.g);
+    if (j < 0) { wait.push(p); continue; }
+    const q = wait.splice(j, 1)[0];
+    out.push({g: q.g + '|' + p.g, g1: q.g, s: Math.max(q.s, p.s), r: q.r && p.r ? 1 : 0, pay: q.pay * p.pay,
+      k: q.k != null && p.k != null ? (1 + q.k) * (1 + p.k) - 1 : null, legs: [q, p]});
+  }
+  return out;
+}
+function betStats(bets, st) {   // bets: {g, s, r, pay, k}
+  if (!bets.length) return null;
+  const sorted = bets.slice().sort((a, b) => a.s - b.s);
+  let run = 0, worst = 0, cum = 0, peak = 0, dd = 0; const line = [];
+  for (const b of sorted) {
+    run = b.r ? 0 : run + 1; worst = Math.max(worst, run);
+    cum += b.r ? st * (b.pay - 1) : -st; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum); line.push({t: b.s, v: cum});
+  }
+  return {n: bets.length, won: bets.filter(b => b.r).length / bets.length, pay: bets.reduce((a, b) => a + b.pay, 0) / bets.length,
+    kick: cl(bets.filter(b => b.k != null).map(b => [b.g1 || b.g, b.k, 1])), profit: cum,
+    roi: cl(bets.map(b => [b.g1 || b.g, (b.r ? b.pay : 0) - 1, 1])), run: worst, dd, line};
+}
+function singleVsEntry(ps) {
+  const st = S.stake, gr = ps.filter(p => p.r != null);
+  const rows = [
+    ['Underdog singles', "Own-price lines, one pick each", betStats(gr.filter(p => p.app === 'underdog'), st), 'var(--gold)'],
+    ['Entry picks one by one', 'Standard-board picks, each its own bet', betStats(gr.filter(p => p.app === 'underdog_std'), st), 'var(--muted-2)'],
+    ['2-pick entries (3.5x)', 'The same picks, paired into entries', betStats(pairEntries(ps.filter(p => p.app === 'underdog_std')), st), 'var(--accent)'],
+  ];
+  $('sve').innerHTML = rows.map(([n, d, x]) => !x ? `<tr><td class="nm"><b>${n}</b><div class="dim" style="font-size:12px">${d}</div></td><td colspan="8" class="dim">No graded bets in this selection.</td></tr>` :
+    `<tr><td class="nm"><b>${n}</b><div class="dim" style="font-size:12px">${d}</div></td><td class="r mono">${x.n}</td><td class="r mono">${pc0(x.won)}</td>
+     <td class="r mono">x${x.pay.toFixed(2)}</td><td>${ciBar(x.kick, -0.2, 0.2)}</td><td class="r mono ${cls(x.profit)}">${usd(x.profit)}</td>
+     <td class="r mono ${cls(x.roi && x.roi[0])}">${x.roi ? `${pct(x.roi[0])}${x.roi[1] == null ? '' : `<br><span class="dim rng">${pct(x.roi[1], 0)} to ${pct(x.roi[2], 0)}</span>`}` : '—'}</td>
+     <td class="r mono">${x.run} in a row</td><td class="r mono neg">${x.dd ? usd(-x.dd) : '—'}</td></tr>`).join('');
+  // chart: running profit of each, by game start
+  const box = $('sveChart'), L0 = rows.filter(r => r[2] && r[2].line.length > 1);
+  if (!L0.length) { box.innerHTML = '<div class="empty" style="padding:24px">No graded bets yet.</div>'; return; }
+  const W = Math.max(320, box.clientWidth - 28), H = 240, L = 62, R = 14, T = 12, B = 30;
+  const all = L0.flatMap(r => r[2].line), t0 = Math.min(...all.map(x => x.t)), t1 = Math.max(...all.map(x => x.t)) || t0 + 1;
+  let y0 = Math.min(0, ...all.map(x => x.v)), y1 = Math.max(0, ...all.map(x => x.v)); const pad = (y1 - y0) * .06 || 1; y0 -= pad; y1 += pad;
+  const X = t => L + (W - L - R) * (t - t0) / (t1 - t0 || 1), Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const yt = axisTicks(y0, y1, 4).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString()}</text>`).join('');
+  const days = []; for (let t = Math.ceil(t0 / DAY) * DAY; t <= t1; t += DAY) days.push(t);
+  const step = Math.ceil(days.length / Math.max(1, Math.floor((W - L) / 70)));
+  const xl = days.filter((_, i) => i % step === 0).map(t => `<text x="${X(t)}" y="${H - 8}" text-anchor="middle">${fmtD(t)}</text>`).join('');
+  const lines = L0.map(([, , x, col]) => `<path d="${x.line.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join('')}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"/>`).join('');
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${yt}<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--border-2)" stroke-width="1.5"/>${lines}${xl}</svg>
+    <div class="legend">${L0.map(([n, , x, col]) => `<span><i style="border-color:${col}"></i>${n} <span class="mono ${cls(x.profit)}">${usd(x.profit)}</span></span>`).join('')}</div>`;
+}
 // ---- tables ----
 function statRow(name, s, extra = '', key = '') {
   return `<tr${key ? ` class="click${key === S.filter ? ' sel' : ''}" data-k="${key}"` : ''}><td class="nm">${name}${extra}</td><td class="r mono">${s.n.toLocaleString()}</td><td class="r mono">${s.games}</td>
@@ -605,6 +668,7 @@ function render() {
   $('days').innerHTML = dr.slice().reverse().map(r => `<tr><td>${fmtD(r.t)}</td><td class="r mono">${r.n}</td><td class="r mono">${r.w}–${r.l}</td><td class="r mono">$${Math.round(r.st).toLocaleString()}</td>
     <td class="r mono ${cls(r.pr)}">${usd(r.pr)}</td><td class="r mono ${cls(r.ex)}">${usd(r.ex)}</td><td class="r mono ${cls(r.pr)}">${pct(r.pr / r.st)}</td></tr>`).join('') || '<tr><td colspan="7" class="dim">None yet.</td></tr>';
   calCharts(ps);
+  singleVsEntry(ps);
   // compare filters
   $('cmp').innerHTML = D.filters.map(f => statRow(`<b>${SHORT[f.key]}</b><div class="dim" style="font-size:12px">${TEXT[f.key]}</div>`, summary(all.filter(p => p.f.includes(f.key)), st), '', f.key)).join('');
   document.querySelectorAll('#cmp tr[data-k]').forEach(tr => tr.onclick = () => { S.filter = tr.dataset.k; save(); side(); render(); });
