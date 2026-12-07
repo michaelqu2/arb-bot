@@ -273,8 +273,17 @@
   <details class="grp" open><summary>More</summary>
     <div class="ctl"><div class="lab">Shown edge at least</div><div class="seg" id="minEdge"></div></div>
     <div class="ctl"><div class="lab">Price built from</div><div class="seg" id="basis"></div></div>
-    <div class="ctl"><label for="stake">Stake per pick <span class="val" id="stakeV"></span></label>
+    <div class="ctl"><div class="lab">How much on each pick</div><div class="seg" id="mode"></div></div>
+    <div class="ctl" id="flatBox"><label for="stake">Stake per pick <span class="val" id="stakeV"></span></label>
       <input class="field" id="stake" type="number" min="1" step="1" value="10"></div>
+    <div id="kellyBox" hidden>
+      <div class="ctl"><label for="bank">Bankroll</label><input class="field" id="bank" type="number" min="10" step="10" value="1000"></div>
+      <div class="ctl"><div class="lab">Fraction of Kelly</div><div class="seg" id="frac"></div></div>
+      <div class="ctl"><label for="cap">Most on one pick <span class="val" id="capV"></span></label><input class="field" id="cap" type="number" min="0.5" max="25" step="0.5" value="3"></div>
+      <div class="help">Kelly bets more when the edge is bigger and less on long shots: stake = bankroll x fraction x edge / (payout - 1),
+        using the chance the page showed. The page's chances have run ~1.7 points too high, so full Kelly would overbet - keep it at 1/4 or less.
+        The bankroll stays fixed (no compounding), so days compare fairly.</div>
+    </div>
   </details>
 </aside>
 <main>
@@ -342,10 +351,10 @@ const DAY = 86400;
 const SHORT = {all: 'Every pick at 0%+', bar: 'Clears its bar', bar_exch: 'Bar + exchange agrees', b3: '3+ books, 2%+', broad: 'Broader agreement'};
 const TEXT = {all: 'Everything the page showed above 0%', bar: "The page's default safety bar", bar_exch: 'Bar, and an exchange also says 2%+',
   b3: 'Priced by 3+ books, 2%+ edge', broad: '2+ books, plus an exchange, DraftKings or tight agreement'};
-const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', stake: 10, by: 'app', q: '', shown: 60},
+const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', stake: 10, mode: 'flat', bank: 1000, frac: .25, cap: 3, by: 'app', q: '', shown: 60},
   JSON.parse(localStorage.getItem('pkResults') || '{}'));
 let D = null;
-const save = () => localStorage.setItem('pkResults', JSON.stringify({filter: S.filter, apps: S.apps, leagues: S.leagues, period: S.period, minEdge: S.minEdge, basis: S.basis, stake: S.stake, by: S.by}));
+const save = () => localStorage.setItem('pkResults', JSON.stringify({filter: S.filter, apps: S.apps, leagues: S.leagues, period: S.period, minEdge: S.minEdge, basis: S.basis, stake: S.stake, mode: S.mode, bank: S.bank, frac: S.frac, cap: S.cap, by: S.by}));
 
 // ---- maths: mean per $1 with a 95% range counted per GAME (picks of one game move together) ----
 function cl(pairs) {            // pairs: [game, x, cost]
@@ -358,22 +367,25 @@ function cl(pairs) {            // pairs: [game, x, cost]
   const se = Math.sqrt(v * g.size / (g.size - 1)) / tot;
   return [m, m - 1.96 * se, m + 1.96 * se, g.size];
 }
-const profit = (p, st) => p.r == null ? null : p.r ? st * (p.pay - 1) : -st;
+const profit = p => p.r == null ? null : p.r ? p._st * (p.pay - 1) : -p._st;
+// stake per pick: flat, or a fraction of Kelly from the chance the page showed (what you'd know when betting), capped
+const kellyF = p => p.pay > 1 ? Math.max(0, (p.p * p.pay - 1) / (p.pay - 1)) : 0;
+const stakeOf = p => S.mode === 'kelly' ? Math.min(S.cap / 100, S.frac * kellyF(p)) * S.bank : S.stake;
 function summary(ps, st) {
   const gr = ps.filter(p => p.r != null), kk = ps.filter(p => p.k != null);
   const games = new Set(ps.map(p => p.g)).size;
-  const pr = gr.reduce((a, p) => a + profit(p, st), 0);
+  const pr = gr.reduce((a, p) => a + profit(p), 0);
   const grk = gr.filter(p => p.k != null);
-  const exp = grk.reduce((a, p) => a + st * p.k, 0), expShown = gr.reduce((a, p) => a + st * p.e, 0);
+  const exp = grk.reduce((a, p) => a + p._st * p.k, 0), expShown = gr.reduce((a, p) => a + p._st * p.e, 0);
   // luck: variance of the profit of the graded picks that have a kickoff price, if that price was the truth
-  const vr = grk.reduce((a, p) => { const q = p.pk ?? p.p; return a + st * st * p.pay * p.pay * q * (1 - q); }, 0);
-  const prk = grk.reduce((a, p) => a + profit(p, st), 0);
+  const vr = grk.reduce((a, p) => { const q = p.pk ?? p.p; return a + p._st * p._st * p.pay * p.pay * q * (1 - q); }, 0);
+  const prk = grk.reduce((a, p) => a + profit(p), 0);
   return {
     n: ps.length, games, graded: gr.length, pending: ps.filter(p => p.r == null && !p.x).length,
     shown: ps.length ? ps.reduce((a, p) => a + p.e, 0) / ps.length : null,
     kick: cl(kk.map(p => [p.g, p.k, 1])), kickN: kk.length,
-    roi: cl(gr.map(p => [p.g, profit(p, 1), 1])),
-    profit: pr, staked: gr.length * st, exp, expShown, z: vr > 0 ? (prk - exp) / Math.sqrt(vr) : null, grk: grk.length,
+    roi: cl(gr.map(p => [p.g, profit(p), p._st])),
+    profit: pr, staked: gr.reduce((a, p) => a + p._st, 0), exp, expShown, z: vr > 0 ? (prk - exp) / Math.sqrt(vr) : null, grk: grk.length,
     won: gr.length ? gr.filter(p => p.r).length / gr.length : null, said: gr.length ? gr.reduce((a, p) => a + p.p, 0) / gr.length : null,
     w: gr.filter(p => p.r).length, l: gr.filter(p => !p.r).length,
   };
@@ -385,7 +397,7 @@ function base(ignoreFilter) {
   return D.picks.filter(p =>
     (ignoreFilter || p.f.includes(S.filter)) && (!S.apps || S.apps.includes(p.app)) && (!S.leagues || S.leagues.includes(p.lg)) &&
     (!S.period || p.s >= now - S.period * DAY) && p.e >= S.minEdge &&
-    (S.basis === 'all' || p.b === S.basis));
+    (S.basis === 'all' || p.b === S.basis) && p._st > 0);
 }
 
 // ---- small SVG pieces ----
@@ -419,8 +431,8 @@ function cumChart(ps, st) {
   const W = Math.max(320, box.clientWidth - 12), H = 300, L = 62, R = 14, T = 12, B = 30;
   let a = 0, e = 0, s = 0, v = 0; const pts = [];
   for (const p of gr) {
-    a += profit(p, st); s += st * p.e;
-    const k = p.k != null ? p.k : p.e, q = p.pk ?? p.p; e += st * k; v += st * st * p.pay * p.pay * q * (1 - q);
+    a += profit(p); s += p._st * p.e;
+    const k = p.k != null ? p.k : p.e, q = p.pk ?? p.p; e += p._st * k; v += p._st * p._st * p.pay * p.pay * q * (1 - q);
     pts.push({t: p.s, a, e, s, sd: Math.sqrt(v), n: pts.length + 1});
   }
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
@@ -453,7 +465,7 @@ function dayRows(ps, st) {
     if (p.r == null) continue;
     const d = new Date(p.s * 1000); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const o = m.get(k) || {k, t: p.s, n: 0, w: 0, l: 0, pr: 0, ex: 0, st: 0};
-    o.n++; p.r ? o.w++ : o.l++; o.pr += profit(p, st); o.ex += st * (p.k ?? p.e); o.st += st; m.set(k, o);
+    o.n++; p.r ? o.w++ : o.l++; o.pr += profit(p); o.ex += p._st * (p.k ?? p.e); o.st += p._st; m.set(k, o);
   }
   return [...m.values()].sort((a, b) => a.k.localeCompare(b.k));
 }
@@ -534,8 +546,10 @@ const ORDER = {e: ['0-2%', '2-4%', '4-6%', '6-10%', '10%+'], ln: ['under 2', '2-
 
 function render() {
   if (!D) return;
+  for (const p of D.picks) p._st = stakeOf(p);
   const st = S.stake, ps = base(false), all = base(true);
   $('stakeV').textContent = `$${st}`;
+  $('flatBox').hidden = S.mode === 'kelly'; $('kellyBox').hidden = S.mode !== 'kelly';
   const s = summary(ps, st);
   // verdict
   const k = s.kick; let cl_ = 'mid', head = 'Not clear yet', why = [];
@@ -545,12 +559,12 @@ function render() {
   else why.push(`Edge left at kickoff ${pct(k[0])}${k[1] == null ? ' (fewer than 8 games, no range)' : `, range ${pct(k[1])} to ${pct(k[2])}: could be either side of zero`}.`);
   if (s.graded) {
     const zt = s.z == null ? '' : Math.abs(s.z) < 2 ? ' That gap is within normal luck.' : s.z < 0 ? ' That is worse than luck usually explains - worth watching.' : ' That is better than luck usually explains.';
-    why.push(`Profit ${usd(s.profit)} on ${s.graded} graded picks ($${st} each); the kickoff prices expected ${usd(s.exp)}.${zt}`);
+    why.push(`Profit ${usd(s.profit)} on ${s.graded} graded picks (${S.mode === 'kelly' ? `${S.frac < 1 ? (S.frac === .125 ? '1/8' : S.frac === .25 ? '1/4' : '1/2') + ' ' : ''}Kelly on $${S.bank.toLocaleString()}` : `$${st} each`}); the kickoff prices expected ${usd(s.exp)}.${zt}`);
     if (s.graded < 300) why.push(`Profit needs a few hundred graded picks before it means much - ${s.graded} so far. Trust the kickoff edge first.`);
   }
   $('verdict').innerHTML = `<div class="verdict ${cl_}"><div><b class="big">${head}</b> <span class="dim">· ${SHORT[S.filter]}</span><ul>${why.map(w => `<li>${w}</li>`).join('')}</ul></div></div>`;
   $('stats').innerHTML = [
-    ['Paper profit', `<span class="${cls(s.profit)}">${usd(s.profit)}</span>`, `${s.w}–${s.l} · $${s.staked.toLocaleString()} staked`],
+    ['Paper profit', `<span class="${cls(s.profit)}">${usd(s.profit)}</span>`, `${s.w}–${s.l} · $${Math.round(s.staked).toLocaleString()} staked${S.mode === 'kelly' ? ` · ${(100 * S.frac).toFixed(1).replace('.0', '')}% Kelly` : ''}`],
     ['Return per $1', `<span class="${cls(s.roi && s.roi[0])}">${s.roi ? pct(s.roi[0]) : '—'}</span>`, s.roi && s.roi[1] != null ? `range ${pct(s.roi[1], 0)} to ${pct(s.roi[2], 0)}` : 'needs 8+ games'],
     ['Edge at kickoff', `<span class="${cls(k && k[0])}">${k ? pct(k[0]) : '—'}</span>`, k && k[1] != null ? `range ${pct(k[1], 1)} to ${pct(k[2], 1)}` : `${s.kickN} priced`],
     ['Edge shown', pct(s.shown), `kept ${s.shown > 0 && k ? Math.round(100 * k[0] / s.shown) + '%' : '—'} of it`],
@@ -560,7 +574,7 @@ function render() {
   ].map(([l, v, sub]) => `<div class="stat"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`).join('');
   cumChart(ps, st);
   const dr = dayRows(ps, st); dayChart(dr);
-  $('days').innerHTML = dr.slice().reverse().map(r => `<tr><td>${fmtD(r.t)}</td><td class="r mono">${r.n}</td><td class="r mono">${r.w}–${r.l}</td><td class="r mono">$${r.st.toLocaleString()}</td>
+  $('days').innerHTML = dr.slice().reverse().map(r => `<tr><td>${fmtD(r.t)}</td><td class="r mono">${r.n}</td><td class="r mono">${r.w}–${r.l}</td><td class="r mono">$${Math.round(r.st).toLocaleString()}</td>
     <td class="r mono ${cls(r.pr)}">${usd(r.pr)}</td><td class="r mono ${cls(r.ex)}">${usd(r.ex)}</td><td class="r mono ${cls(r.pr)}">${pct(r.pr / r.st)}</td></tr>`).join('') || '<tr><td colspan="7" class="dim">None yet.</td></tr>';
   calCharts(ps);
   // compare filters
@@ -578,12 +592,12 @@ function render() {
   const q = S.q.trim().toLowerCase();
   const list = ps.filter(p => !q || `${p.pl} ${p.st} ${p.gm} ${p.lg}`.toLowerCase().includes(q)).sort((a, b) => b.s - a.s);
   $('picks').innerHTML = list.slice(0, S.shown).map(p => {
-    const pr = profit(p, st), res = p.r == null ? (p.x ? `<span class="dim">${p.x}</span>` : '<span class="dim">waiting</span>') :
+    const pr = profit(p), res = p.r == null ? (p.x ? `<span class="dim">${p.x}</span>` : '<span class="dim">waiting</span>') :
       `<b class="${p.r ? 'pos' : 'neg'}">${p.r ? 'Won' : 'Lost'}</b>${p.act == null ? '' : ` <span class="dim">(${p.act})</span>`}`;
     return `<tr><td class="mono">${new Date(p.s * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</td>
       <td class="wrap"><b>${esc(p.pl)}</b> ${p.sd === 'over' ? 'Over' : 'Under'} ${p.ln} ${esc(p.st)}<div class="dim">${esc(p.gm)} · ${esc(p.lg)} · ${esc(p.b)}</div></td>
       <td>${esc(D.apps[p.app] || p.app)}</td><td class="r mono">x${p.pay.toFixed(2)}</td><td class="r mono">${pc0(p.p)}</td><td class="r mono ${cls(p.e)}">${pct(p.e)}</td>
-      <td class="r mono ${cls(p.k)}">${pct(p.k)}</td><td>${res}</td><td class="r mono ${cls(pr)}">${pr == null ? '—' : usd(pr)}</td></tr>`;
+      <td class="r mono ${cls(p.k)}">${pct(p.k)}</td><td>${res}</td><td class="r mono ${cls(pr)}">${pr == null ? '—' : usd(pr)}${S.mode === 'kelly' ? `<div class="dim rng">$${p._st.toFixed(2)} stake</div>` : ''}</td></tr>`;
   }).join('') || '<tr><td colspan="9" class="dim">No picks for this selection.</td></tr>';
   $('more').hidden = list.length <= S.shown; $('more').textContent = `Show more (${(list.length - S.shown).toLocaleString()} left)`;
 }
@@ -609,6 +623,9 @@ function side() {
   seg('period', [[0, 'All'], [14, '14 days'], [7, '7 days'], [3, '3 days'], [1, '1 day']], 'period');
   seg('minEdge', [[0, 'Any'], [.02, '2%+'], [.04, '4%+'], [.06, '6%+']], 'minEdge');
   seg('basis', [['all', 'Any'], ['3+ books', '3+ books'], ['1-2 books', '1-2 books'], ['nearby number', 'Nearby number']], 'basis');
+  seg('mode', [['flat', 'Same amount'], ['kelly', 'Kelly (by edge)']], 'mode');
+  seg('frac', [[.125, '1/8'], [.25, '1/4'], [.5, '1/2'], [1, 'Full']], 'frac');
+  $('capV').textContent = `${S.cap}% = $${(S.bank * S.cap / 100).toFixed(0)}`;
 }
 
 async function load() {
@@ -619,7 +636,9 @@ async function load() {
     side(); render();
   } catch (e) { $('status').className = 'status off'; $('status').lastChild.textContent = 'error'; $('meta').textContent = String(e).slice(0, 160); }
 }
-$('stake').value = S.stake;
+$('stake').value = S.stake; $('bank').value = S.bank; $('cap').value = S.cap;
+$('bank').oninput = () => { const v = +$('bank').value; if (v > 0) { S.bank = v; save(); side(); render(); } };
+$('cap').oninput = () => { const v = +$('cap').value; if (v > 0) { S.cap = v; save(); side(); render(); } };
 $('stake').oninput = () => { const v = +$('stake').value; if (v > 0) { S.stake = v; save(); render(); } };
 $('q').oninput = () => { S.q = $('q').value; S.shown = 60; render(); };
 $('more').onclick = () => { S.shown += 100; render(); };
