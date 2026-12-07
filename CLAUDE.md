@@ -6431,3 +6431,4 @@ return with range per game), day by day, calibration (chance given vs won) and s
 stat, side, edge band, basis, payout, line size), every pick. Also: `bot/__init__.py` now loads .env first (move_lab had kept
 calling SportsGameOdds and recorded no moves 12-04 -> 12-06). First read: "Bar + exchange agrees" 129 picks, kickoff +2.4%
 (+1..+4), +$95.78 at $10/pick (return range -31..+48%); one 22x Pick6 long shot dominates the Pick6 numbers.
+Same day: the results page also checks the books' KICKOFF chance against what happened (summary kchk, column 'Won / kickoff chance' with the gap and its per-game range in both tables, a verdict line, a card, and section 05 plots kickoff chance by default). The kickoff edge is circular (books vs themselves); this is the check that the books were right on the picks the filters choose. First read: overall fine (+0.9 pts, -1..+3), but 'Bar + exchange agrees' won 40.5% vs 53.0% at kickoff (-12.5 pts, -22..-3), 84 priced picks.

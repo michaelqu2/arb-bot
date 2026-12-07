@@ -305,7 +305,7 @@
     <p class="sub">The same apps, leagues and period, under each of the pick'em page's filters. The bar is the edge left at kickoff with its 95% range:
       a range fully right of the line means the edge held up. Click a row to switch to it.</p>
     <div class="tbl"><table><thead><tr><th class="nosort">Filter</th><th class="nosort r">Picks</th><th class="nosort r">Games</th><th class="nosort r">Shown edge</th>
-      <th class="nosort">Edge at kickoff (95% range)</th><th class="nosort r">Graded</th><th class="nosort r">Won / said</th><th class="nosort r">Profit</th><th class="nosort r">Return (95% range)</th></tr></thead>
+      <th class="nosort">Edge at kickoff (95% range)</th><th class="nosort r">Won / page said</th><th class="nosort r">Won / kickoff chance</th><th class="nosort r">Profit</th><th class="nosort r">Return (95% range)</th></tr></thead>
       <tbody id="cmp"></tbody></table></div>
   </section>
 
@@ -318,8 +318,10 @@
   </section>
 
   <section class="sec"><h2><span class="n">05</span>Is the page's chance honest?</h2>
-    <p class="sub">Picks grouped by the chance the page gave them, against how often they actually won. On the diagonal = honest; below it = the page
-      was too hopeful. Lines show each group's 95% range; bigger dots = more picks.</p>
+    <p class="sub">Picks grouped by a chance, against how often they actually won. On the diagonal = honest; below it = too hopeful.
+      <b>Kickoff chance</b> is the books' last price before the start - the number the kickoff edge is built on. If picks keep winning less than it says,
+      the books were wrong on these picks and the kickoff edge can't be trusted. Lines show each group's 95% range; bigger dots = more picks.</p>
+    <div class="seg" id="calBy" style="margin-bottom:10px"></div>
     <div class="grid2"><div class="chart" id="calChart"></div><div class="chart" id="edgeChart"></div></div>
   </section>
 
@@ -327,7 +329,7 @@
     <p class="sub">The current picks split different ways. Look for groups whose kickoff range is fully above zero, with enough games behind them.</p>
     <div class="tabs chips" id="byTabs"></div>
     <div class="tbl"><table><thead><tr><th class="nosort">Group</th><th class="nosort r">Picks</th><th class="nosort r">Games</th><th class="nosort r">Shown edge</th>
-      <th class="nosort">Edge at kickoff (95% range)</th><th class="nosort r">Graded</th><th class="nosort r">Won / said</th><th class="nosort r">Profit</th><th class="nosort r">Return</th></tr></thead>
+      <th class="nosort">Edge at kickoff (95% range)</th><th class="nosort r">Won / page said</th><th class="nosort r">Won / kickoff chance</th><th class="nosort r">Profit</th><th class="nosort r">Return</th></tr></thead>
       <tbody id="by"></tbody></table></div>
   </section>
 
@@ -351,10 +353,10 @@ const DAY = 86400;
 const SHORT = {all: 'Every pick at 0%+', bar: 'Clears its bar', bar_exch: 'Bar + exchange agrees', b3: '3+ books, 2%+', broad: 'Broader agreement'};
 const TEXT = {all: 'Everything the page showed above 0%', bar: "The page's default safety bar", bar_exch: 'Bar, and an exchange also says 2%+',
   b3: 'Priced by 3+ books, 2%+ edge', broad: '2+ books, plus an exchange, DraftKings or tight agreement'};
-const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', stake: 10, mode: 'flat', bank: 1000, frac: .25, cap: 3, by: 'app', q: '', shown: 60},
+const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', stake: 10, mode: 'flat', bank: 1000, frac: .25, cap: 3, calBy: 'pk', by: 'app', q: '', shown: 60},
   JSON.parse(localStorage.getItem('pkResults') || '{}'));
 let D = null;
-const save = () => localStorage.setItem('pkResults', JSON.stringify({filter: S.filter, apps: S.apps, leagues: S.leagues, period: S.period, minEdge: S.minEdge, basis: S.basis, stake: S.stake, mode: S.mode, bank: S.bank, frac: S.frac, cap: S.cap, by: S.by}));
+const save = () => localStorage.setItem('pkResults', JSON.stringify({filter: S.filter, apps: S.apps, leagues: S.leagues, period: S.period, minEdge: S.minEdge, basis: S.basis, stake: S.stake, mode: S.mode, bank: S.bank, frac: S.frac, cap: S.cap, calBy: S.calBy, by: S.by}));
 
 // ---- maths: mean per $1 with a 95% range counted per GAME (picks of one game move together) ----
 function cl(pairs) {            // pairs: [game, x, cost]
@@ -368,6 +370,15 @@ function cl(pairs) {            // pairs: [game, x, cost]
   return [m, m - 1.96 * se, m + 1.96 * se, g.size];
 }
 const profit = p => p.r == null ? null : p.r ? p._st * (p.pay - 1) : -p._st;
+const avgOf = (v, f) => v.length ? v.reduce((a, p) => a + f(p), 0) / v.length : null;
+const pts = (x, d = 1) => x == null ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(100 * x).toFixed(d)} pts`;
+// the kickoff check cell: won vs the kickoff chance, gap with its range; red = the books were wrong on these picks
+function kchkCell(s) {
+  if (!s.kn) return '<span class="dim">—</span>';
+  const c = s.kchk, bad = c && c[2] != null && c[2] < 0, good = c && c[1] != null && c[1] > 0;
+  return `<span class="mono">${pc0(s.kwon)} <span class="dim">/ ${pc0(s.ksaid)}</span></span><br>`
+    + `<span class="rng mono ${bad ? 'neg' : good ? 'pos' : 'dim'}">${pts(c[0])}${c[1] == null ? '' : ` (${pts(c[1], 0)} to ${pts(c[2], 0)})`}</span>`;
+}
 // stake per pick: flat, or a fraction of Kelly from the chance the page showed (what you'd know when betting), capped
 const kellyF = p => p.pay > 1 ? Math.max(0, (p.p * p.pay - 1) / (p.pay - 1)) : 0;
 const stakeOf = p => S.mode === 'kelly' ? Math.min(S.cap / 100, S.frac * kellyF(p)) * S.bank : S.stake;
@@ -385,9 +396,12 @@ function summary(ps, st) {
     shown: ps.length ? ps.reduce((a, p) => a + p.e, 0) / ps.length : null,
     kick: cl(kk.map(p => [p.g, p.k, 1])), kickN: kk.length,
     roi: cl(gr.map(p => [p.g, profit(p), p._st])),
-    profit: pr, staked: gr.reduce((a, p) => a + p._st, 0), exp, expShown, z: vr > 0 ? (prk - exp) / Math.sqrt(vr) : null, grk: grk.length,
+    profit: pr, staked: gr.reduce((a, p) => a + p._st, 0), exp, expShown, z: vr > 0 ? (prk - exp) / Math.sqrt(vr) : null, grk: grk.length, prk,
     won: gr.length ? gr.filter(p => p.r).length / gr.length : null, said: gr.length ? gr.reduce((a, p) => a + p.p, 0) / gr.length : null,
     w: gr.filter(p => p.r).length, l: gr.filter(p => !p.r).length,
+    // kickoff check: the books' last chance before the start vs how often the picks actually won (per game ranges)
+    kchk: cl(gr.filter(p => p.pk != null).map(p => [p.g, p.r - p.pk, 1])), kn: gr.filter(p => p.pk != null).length,
+    ksaid: avgOf(gr.filter(p => p.pk != null), p => p.pk), kwon: avgOf(gr.filter(p => p.pk != null), p => p.r),
   };
 }
 
@@ -507,15 +521,18 @@ function dotChart(box, title, groups, xLab, yLab, diag, x0, x1, y0, y1, fx, fy) 
   box.querySelectorAll('circle[data-i]').forEach(el => { el.onmousemove = ev => tipOn(box, groups[+el.dataset.i].tip, ev); el.onmouseleave = () => tipOff(box); });
 }
 function calCharts(ps) {
-  const gr = ps.filter(p => p.r != null), bins = new Map();
-  for (const p of gr) { const b = Math.min(.95, Math.floor(p.p * 20) / 20); const o = bins.get(b) || []; o.push(p); bins.set(b, o); }
+  const ch = S.calBy === 'pk' ? (p => p.pk) : (p => p.p), who = S.calBy === 'pk' ? 'Books at kickoff said' : 'Page said';
+  const gr = ps.filter(p => p.r != null && ch(p) != null), bins = new Map();
+  for (const p of gr) { const b = Math.min(.95, Math.floor(ch(p) * 20) / 20); const o = bins.get(b) || []; o.push(p); bins.set(b, o); }
   const g1 = [...bins.entries()].filter(([, v]) => v.length >= 5).map(([b, v]) => {
-    const c = cl(v.map(p => [p.g, p.r - p.p, 1])), said = v.reduce((a, p) => a + p.p, 0) / v.length, hit = v.filter(p => p.r).length / v.length;
+    const c = cl(v.map(p => [p.g, p.r - ch(p), 1])), said = v.reduce((a, p) => a + ch(p), 0) / v.length, hit = v.filter(p => p.r).length / v.length;
     return {x: said, y: hit, n: v.length, lo: c && c[1] != null ? said + c[1] : null, hi: c && c[2] != null ? said + c[2] : null,
-      tip: `Page said ${pc0(said)}<br>Won ${pc0(hit)} of ${v.length} picks${c && c[1] != null ? `<br>range ${pc0(said + c[1])}..${pc0(said + c[2])}` : ''}`};
+      tip: `${who} ${pc0(said)}<br>Won ${pc0(hit)} of ${v.length} picks${c && c[1] != null ? `<br>range ${pc0(said + c[1])}..${pc0(said + c[2])}` : ''}`};
   });
   const lo = Math.max(0, Math.min(.3, ...g1.map(g => g.x)) - .03), hi = Math.min(1, Math.max(.75, ...g1.map(g => g.x)) + .03);
-  dotChart($('calChart'), 'Chance the page gave vs how often it won', g1, 'Chance the page gave', 'Actually won', [[lo, lo], [hi, hi]], lo, hi, Math.max(0, lo - .1), Math.min(1, hi + .1), pc0, pc0);
+  if (!g1.length) { $('calChart').innerHTML = '<div class="empty" style="padding:24px">Not enough graded picks with this chance yet.</div>'; }
+  else dotChart($('calChart'), S.calBy === 'pk' ? 'Kickoff chance vs how often it won' : 'Chance the page gave vs how often it won', g1,
+    S.calBy === 'pk' ? "Books' chance at kickoff" : 'Chance the page gave', 'Actually won', [[lo, lo], [hi, hi]], lo, hi, Math.max(0, lo - .1), Math.min(1, hi + .1), pc0, pc0);
   const eb = [[0, .02], [.02, .04], [.04, .06], [.06, .08], [.08, .10], [.10, .15], [.15, 1]], g2 = [];
   for (const [a, b] of eb) {
     const v = ps.filter(p => p.k != null && p.e >= a && p.e < b); if (v.length < 5) continue;
@@ -530,8 +547,9 @@ function calCharts(ps) {
 // ---- tables ----
 function statRow(name, s, extra = '', key = '') {
   return `<tr${key ? ` class="click${key === S.filter ? ' sel' : ''}" data-k="${key}"` : ''}><td class="nm">${name}${extra}</td><td class="r mono">${s.n.toLocaleString()}</td><td class="r mono">${s.games}</td>
-    <td class="r mono">${pct(s.shown)}</td><td>${ciBar(s.kick)}</td><td class="r mono">${s.graded}</td>
-    <td class="r mono">${s.won == null ? '—' : `${pc0(s.won)} <span class="dim">/ ${pc0(s.said)}</span>`}</td>
+    <td class="r mono">${pct(s.shown)}</td><td>${ciBar(s.kick)}</td>
+    <td class="r mono">${s.won == null ? '—' : `${pc0(s.won)} <span class="dim">/ ${pc0(s.said)}</span><br><span class="dim rng">${s.graded} graded</span>`}</td>
+    <td class="r">${kchkCell(s)}</td>
     <td class="r mono ${cls(s.profit)}">${s.graded ? usd(s.profit) : '—'}</td>
     <td class="r mono ${cls(s.roi && s.roi[0])}">${s.roi ? `${pct(s.roi[0])}${s.roi[1] == null ? '' : `<br><span class="dim rng">${pct(s.roi[1], 0)} to ${pct(s.roi[2], 0)}</span>`}` : '—'}</td></tr>`;
 }
@@ -559,7 +577,15 @@ function render() {
   else why.push(`Edge left at kickoff ${pct(k[0])}${k[1] == null ? ' (fewer than 8 games, no range)' : `, range ${pct(k[1])} to ${pct(k[2])}: could be either side of zero`}.`);
   if (s.graded) {
     const zt = s.z == null ? '' : Math.abs(s.z) < 2 ? ' That gap is within normal luck.' : s.z < 0 ? ' That is worse than luck usually explains - worth watching.' : ' That is better than luck usually explains.';
-    why.push(`Profit ${usd(s.profit)} on ${s.graded} graded picks (${S.mode === 'kelly' ? `${S.frac < 1 ? (S.frac === .125 ? '1/8' : S.frac === .25 ? '1/4' : '1/2') + ' ' : ''}Kelly on $${S.bank.toLocaleString()}` : `$${st} each`}); the kickoff prices expected ${usd(s.exp)}.${zt}`);
+    why.push(`Profit ${usd(s.profit)} on ${s.graded} graded picks (${S.mode === 'kelly' ? `${S.frac < 1 ? (S.frac === .125 ? '1/8' : S.frac === .25 ? '1/4' : '1/2') + ' ' : ''}Kelly on $${S.bank.toLocaleString()}` : `$${st} each`}). On the ${s.grk} of them with a kickoff price: ${usd(s.prk)} actual vs ${usd(s.exp)} expected.${zt}`);
+    const c = s.kchk;
+    if (c && s.kn >= 30) {
+      if (c[2] != null && c[2] < 0) {
+        if (cl_ === 'good') { cl_ = 'mid'; head = 'Kickoff edge held up - but results disagree'; }
+        why.push(`<b>Kickoff check fails:</b> the books' kickoff chance said ${pc0(s.ksaid)}, these picks won ${pc0(s.kwon)} (gap ${pts(c[0])}, range ${pts(c[1], 0)} to ${pts(c[2], 0)}). On these picks the books were wrong too, so the kickoff edge above can't be trusted here. Could still be bad luck if few games.`);
+      } else if (c[1] != null && c[1] > 0) why.push(`Kickoff check: picks won ${pc0(s.kwon)} vs the books' kickoff chance ${pc0(s.ksaid)} - better than the books expected.`);
+      else why.push(`Kickoff check passes so far: picks won ${pc0(s.kwon)} vs the books' kickoff chance ${pc0(s.ksaid)}${c[1] == null ? '' : ` (gap range ${pts(c[1], 0)} to ${pts(c[2], 0)} includes zero)`}.`);
+    }
     if (s.graded < 300) why.push(`Profit needs a few hundred graded picks before it means much - ${s.graded} so far. Trust the kickoff edge first.`);
   }
   $('verdict').innerHTML = `<div class="verdict ${cl_}"><div><b class="big">${head}</b> <span class="dim">· ${SHORT[S.filter]}</span><ul>${why.map(w => `<li>${w}</li>`).join('')}</ul></div></div>`;
@@ -570,6 +596,8 @@ function render() {
     ['Edge shown', pct(s.shown), `kept ${s.shown > 0 && k ? Math.round(100 * k[0] / s.shown) + '%' : '—'} of it`],
     ['Expected profit', `<span class="${cls(s.exp)}">${usd(s.exp)}</span>`, `from kickoff prices · luck so far ${usd(s.profit - s.exp)}`],
     ['Won vs said', s.won == null ? '—' : pc0(s.won), s.said == null ? '' : `page said ${pc0(s.said)}`],
+    ['Won vs kickoff chance', `<span class="${s.kchk && s.kchk[2] != null && s.kchk[2] < 0 ? 'neg' : s.kchk && s.kchk[1] != null && s.kchk[1] > 0 ? 'pos' : ''}">${s.kchk ? pts(s.kchk[0]) : '—'}</span>`,
+      s.kn ? `won ${pc0(s.kwon)} vs ${pc0(s.ksaid)}${s.kchk && s.kchk[1] != null ? ` · range ${pts(s.kchk[1], 0)} to ${pts(s.kchk[2], 0)}` : ''}` : 'no kickoff prices yet'],
     ['Picks', s.n.toLocaleString(), `${s.games} games · ${s.pending} waiting`],
   ].map(([l, v, sub]) => `<div class="stat"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`).join('');
   cumChart(ps, st);
@@ -624,6 +652,7 @@ function side() {
   seg('minEdge', [[0, 'Any'], [.02, '2%+'], [.04, '4%+'], [.06, '6%+']], 'minEdge');
   seg('basis', [['all', 'Any'], ['3+ books', '3+ books'], ['1-2 books', '1-2 books'], ['nearby number', 'Nearby number']], 'basis');
   seg('mode', [['flat', 'Same amount'], ['kelly', 'Kelly (by edge)']], 'mode');
+  seg('calBy', [['pk', 'Kickoff chance'], ['p', 'Chance when shown']], 'calBy');
   seg('frac', [[.125, '1/8'], [.25, '1/4'], [.5, '1/2'], [1, 'Full']], 'frac');
   $('capV').textContent = `${S.cap}% = $${(S.bank * S.cap / 100).toFixed(0)}`;
 }
