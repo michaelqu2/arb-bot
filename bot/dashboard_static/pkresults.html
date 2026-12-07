@@ -273,6 +273,8 @@
   <details class="grp" open><summary>More</summary>
     <div class="ctl"><div class="lab">Shown edge at least</div><div class="seg" id="minEdge"></div></div>
     <div class="ctl"><div class="lab">Price built from</div><div class="seg" id="basis"></div></div>
+    <div class="ctl"><div class="lab">Long shots (pays x2.2+ a pick)</div><div class="seg" id="long"></div>
+      <div class="help">Left out by default: they lost the most by kickoff (-5% to -13%), and a few big wins can make a filter look better than it is.</div></div>
     <div class="ctl"><div class="lab">How much on each pick</div><div class="seg" id="mode"></div></div>
     <div class="ctl" id="flatBox"><label for="stake">Stake per pick <span class="val" id="stakeV"></span></label>
       <input class="field" id="stake" type="number" min="1" step="1" value="10"></div>
@@ -361,13 +363,15 @@ const pc0 = x => x == null ? '—' : `${(100 * x).toFixed(1)}%`;
 const usd = x => x == null ? '—' : `${x < 0 ? '−' : '+'}$${Math.abs(x).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 const cls = x => x == null ? '' : x > 0 ? 'pos' : x < 0 ? 'neg' : '';
 const DAY = 86400;
-const SHORT = {all: 'Every pick at 0%+', bar: 'Clears its bar', bar_exch: 'Bar + exchange agrees', b3: '3+ books, 2%+', broad: 'Broader agreement'};
+const SHORT = {all: 'Every pick at 0%+', bar: 'Clears its bar', bar_exch: 'Bar + exchange agrees', b3: '3+ books, 2%+', broad: 'Broader agreement',
+  nhl4: 'NHL, 4+ books (new test)'};
 const TEXT = {all: 'Everything the page showed above 0%', bar: "The page's default safety bar", bar_exch: 'Bar, and an exchange also says 2%+',
-  b3: 'Priced by 3+ books, 2%+ edge', broad: '2+ books, plus an exchange, DraftKings or tight agreement'};
-const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', stake: 10, mode: 'flat', bank: 1000, frac: .25, cap: 3, calBy: 'pk', by: 'app', q: '', shown: 60},
+  b3: 'Priced by 3+ books, 2%+ edge', broad: '2+ books, plus an exchange, DraftKings or tight agreement',
+  nhl4: 'NHL near-even picks priced by 4+ books, any edge - found by a search on Dec 7, counted only from then on'};
+const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', long: 'hide', stake: 10, mode: 'flat', bank: 1000, frac: .25, cap: 3, calBy: 'pk', by: 'app', q: '', shown: 60},
   JSON.parse(localStorage.getItem('pkResults') || '{}'));
 let D = null;
-const save = () => localStorage.setItem('pkResults', JSON.stringify({filter: S.filter, apps: S.apps, leagues: S.leagues, period: S.period, minEdge: S.minEdge, basis: S.basis, stake: S.stake, mode: S.mode, bank: S.bank, frac: S.frac, cap: S.cap, calBy: S.calBy, by: S.by}));
+const save = () => localStorage.setItem('pkResults', JSON.stringify({filter: S.filter, apps: S.apps, leagues: S.leagues, period: S.period, minEdge: S.minEdge, basis: S.basis, long: S.long, stake: S.stake, mode: S.mode, bank: S.bank, frac: S.frac, cap: S.cap, calBy: S.calBy, by: S.by}));
 
 // ---- maths: mean per $1 with a 95% range counted per GAME (picks of one game move together) ----
 function cl(pairs) {            // pairs: [game, x, cost]
@@ -422,7 +426,7 @@ function base(ignoreFilter) {
   return D.picks.filter(p =>
     (ignoreFilter || p.f.includes(S.filter)) && (!S.apps || S.apps.includes(p.app)) && (!S.leagues || S.leagues.includes(p.lg)) &&
     (!S.period || p.s >= now - S.period * DAY) && p.e >= S.minEdge &&
-    (S.basis === 'all' || p.b === S.basis) && p._st > 0);
+    (S.basis === 'all' || p.b === S.basis) && (S.long !== 'hide' || p.pay < 2.2) && p._st > 0);
 }
 
 // ---- small SVG pieces ----
@@ -714,6 +718,7 @@ function side() {
   checks('leagues', [...new Set(D.picks.map(p => p.lg))].sort(), 'leagues', l => l);
   seg('period', [[0, 'All'], [14, '14 days'], [7, '7 days'], [3, '3 days'], [1, '1 day']], 'period');
   seg('minEdge', [[0, 'Any'], [.02, '2%+'], [.04, '4%+'], [.06, '6%+']], 'minEdge');
+  seg('long', [['hide', 'Leave out'], ['show', 'Include']], 'long');
   seg('basis', [['all', 'Any'], ['3+ books', '3+ books'], ['1-2 books', '1-2 books'], ['one-sided prices', 'One-sided'], ['nearby number', 'Nearby number']], 'basis');
   seg('mode', [['flat', 'Same amount'], ['kelly', 'Kelly (by edge)']], 'mode');
   seg('calBy', [['pk', 'Kickoff chance'], ['p', 'Chance when shown']], 'calBy');

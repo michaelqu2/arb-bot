@@ -38,6 +38,13 @@ def basis(p: dict) -> str:
     return "3+ books" if p["n_best"] >= 3 else "1-2 books" if p["n_best"] >= 1 else "nearby number"
 
 
+# A pick paying this much or more per pick is a long shot (fair chance under ~45%). 2026-12-07 (Michael: "player odds
+# that are extremely low ... might distort the results"): kickoff edge by per-pick payout over 3,550 graded picks -
+# under x2.2 -2.3%, x2.2-3 -5.2%, x3-6 -12.8%; Exchange agrees' paper profit came from 4 long shots (-6% without them).
+LONG_PAY = 2.2
+NHL4_TS = 1796693400.0          # 2026-12-07 16:10 PT: the NHL 4+ books test counts from here
+
+
 def bar(p: dict) -> float:
     return .04 if p.get("fbasis") == "1-sided" else .02 if p["n_best"] >= 3 else .04 if p["n_best"] >= 1 else .05
 
@@ -100,6 +107,11 @@ FILTERS = [
      and p["p_exch"] * p["mult"] / p["be"] - 1 >= .02),
     ("b3", "3+ books, 2%+", lambda p: p["n_best"] >= 3 and p["edge"] >= .02),
     ("broad", "Broader agreement (2+ books; exchange or DraftKings 2%+ or books within 3 pts)", lambda p: broad(p)),
+    # 2026-12-07: found by searching ~800 simple rules on near-even picks (the one with the most picks whose kickoff
+    # edge range stayed above zero, besides Broader): +0.9% at kickoff (0..+2), 142 picks / 34 games. A search finds
+    # something by luck, so it's a hypothesis - judged only on picks after NHL4_TS.
+    ("nhl4", "NHL, 4+ books at the number, near-even (found by search Dec 7 - unproven)",
+     lambda p: p.get("league") == "NHL" and p["n_best"] >= 4 and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= NHL4_TS),
 ]
 
 

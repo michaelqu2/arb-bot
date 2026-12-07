@@ -557,6 +557,9 @@
         <div class="help"><b>Any</b> includes picks priced from a nearby number (no book at the app's number).</div></div>
       <label class="chk"><input type="checkbox" id="fPkBar"> Safety bar: each pick must clear the edge its price deserves</label>
       <div class="help">3+ books at the number: 2%+ · 1-2 books: 4%+ · one-sided prices only (2+ books): 4%+ · nearby number only: 5%+ (8%+ for lines under 2 or big jumps). Covers the measured error of each kind of price.</div>
+      <div class="ctl"><div class="lab">Long shots</div><div class="seg" id="sPkLong"><button data-v="hide">Hide</button><button data-v="show">Show</button></div>
+        <div class="help">A pick paying x2.2 or more (a fair chance under ~45%). Over 3,550 graded picks these lost the most by kickoff:
+          x2.2-3 -5% and x3-6 -13%, vs -2% for near-even picks - and a few big long-shot wins made some filters look better than they were.</div></div>
       <div class="ctl"><div class="lab">Agreement check</div><div class="seg" id="sPkAgree"><button data-v="exch">Exchange agrees</button><button data-v="broad">Broader</button><button data-v="off">Off</button></div>
         <div class="help"><b>Exchange agrees</b> (strictest): a betting exchange's own price at the app's number also says 2%+. <b>Broader</b> (about twice the picks): 2%+ with 2+ books at the number, and an exchange OR DraftKings agrees 2%+ OR 3+ books are within 3 pts of each other - in past picks +2.3% at kickoff (+0.5 to +4.1, 163 picks), found by looking at the data so it's tracked as its own test from Dec 4. <b>Off</b>: everything that clears the bar - those were -2.8% at kickoff.</div></div>
       <div class="help" hidden>The one filter that held up (pick test, Dec 3): on Underdog entries, picks where Novig / ProphetX / Kalshi / Polymarket / Crypto.com at the same number also said 2%+ kept their value to kickoff (+1.4%, range +0.3 to +2.5, 95 graded, 53 games). Every other +EV pick lost value by kickoff (-0.9%): small edges from a split set of books mostly disappear. Untick to see everything; every pick is still recorded either way.</div>
@@ -706,7 +709,7 @@ const DEF = {bank: 1000, kelly: 0.25, max: 100, round: 1, alert: 3, alertArb: 1,
              leagues: [], market: '', minOdds: '', maxOdds: '', hideStale: false, hideLive: true, best: false, hideCheck: true, pkTab: 'picks', pkGroup: true,
              sort: 'ev', dir: -1, demo: true, v: 2, minArb: 0.5, maxArb: 10, arbStake: 100, arbMode: 'total', asort: 'profit', adir: -1,
              window: 0, region: 'ca', noEx: false, diffBook: true, sharpOff: [], copy: true, both: true, density: 'comfortable', limit: 150,
-             pkEdge: 1, pkMaxEdge: 25, pkFair: 'best', pkMin: 0, pkBar: true, pkExch: true, pkOne: true, pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
+             pkEdge: 1, pkMaxEdge: 25, pkLong: 'hide', pkFair: 'best', pkMin: 0, pkBar: true, pkExch: true, pkOne: true, pkEst: false, pkWarn: true, pkApps: null, pkPart: '', udN: 2, udM: 3.5, ppBe: 54.2, slBe: 54.2, otBe: 54.2,
              psort: 'edge', pdir: -1, slip: [], slipM: 3.5, bApp: 'underdog_std', bN: 2, slipAuto: true};
 const KEEP = ['region', 'bank', 'kelly', 'max', 'round', 'alert', 'alertArb', 'arbStake', 'arbMode', 'books', 'copy', 'both', 'density', 'limit', 'demo',
               'udN', 'udM', 'ppBe', 'slBe', 'otBe', 'pkApps', 'slip', 'slipM', 'bApp', 'bN', 'slipAuto'];
@@ -971,6 +974,7 @@ function pkPasses(x) {
   if (x.edge * 100 < (S.pkEdge === '' ? -1e9 : +S.pkEdge)) return false;
   if (S.pkBar && x.bar != null && x.edge < x.bar) return false;      // its own safety bar (2% / 4% / 5%)
   if (S.pkMaxEdge !== '' && x.edge * 100 > +S.pkMaxEdge) return false;  // too good to be true: almost always a payout or price mix-up
+  if (S.pkLong === 'hide' && x.be && x.mult / x.be >= 2.2) return false;   // 2026-12-07: long shots (x2.2+ a pick) lost the most at kickoff
   if (!appOk(x.book)) return false;
   if (x.fsrc !== 'mkt' && x.fsrc !== 'best' && x.fn < (S.sharp || 1)) return false;
   if (S.pkWarn && x.warn) return false;
@@ -1719,7 +1723,7 @@ function renderNotify() {
 }
 
 // --- side bar ----------------------------------------------------------------------
-const SEGS = {sPkAgree: 'pkAgree', sPkFair: 'pkFair', sPkMin: 'pkMin', sRegion: 'region', fWindow: 'window', fSharp: 'sharp', sStale: 'stale', sKelly: 'kelly', sRound: 'round', sArbMode: 'arbMode', sDensity: 'density', sLimit: 'limit'};
+const SEGS = {sPkLong: 'pkLong', sPkAgree: 'pkAgree', sPkFair: 'pkFair', sPkMin: 'pkMin', sRegion: 'region', fWindow: 'window', fSharp: 'sharp', sStale: 'stale', sKelly: 'kelly', sRound: 'round', sArbMode: 'arbMode', sDensity: 'density', sLimit: 'limit'};
 const NUMS = [['fMinEv', 'minEv', 0], ['fMaxEv', 'maxEv', ''], ['fMinArb', 'minArb', 0], ['fMaxArb', 'maxArb', ''], ['fMinOdds', 'minOdds', ''],
               ['fMaxOdds', 'maxOdds', ''], ['sBank', 'bank', 0], ['sMax', 'max', 0], ['sArb', 'arbStake', 0], ['sAlert', 'alert', 0], ['sAlertArb', 'alertArb', 0],
               ['fPkEdge', 'pkEdge', ''], ['fPkMaxEdge', 'pkMaxEdge', ''], ['sUdN', 'udN', 2], ['sUdM', 'udM', 3.5], ['sPpBe', 'ppBe', 54.2], ['sSlBe', 'slBe', 54.2], ['sOtBe', 'otBe', 54.2]];

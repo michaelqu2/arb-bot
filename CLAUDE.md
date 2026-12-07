@@ -6465,3 +6465,13 @@ both teams within 3 h; ids in every spelling (`espn_football.name_ids`: hyphen j
 in no period. Regraded the pick test's voided period picks: NBA 51 of 63 graded, NFL 16 of 18; the rest are players
 who didn't play, a mismatched player, and one Owls game whose opponent ESPN doesn't have (left void, not guessed).
 Underdog map: NHL period_1_saves / period_1_goals_against added. Backup before regrading: data/bet_test.backup-20261207.db.
+
+**Long shots hidden; NHL 4+ books test — 2026-12-07** (Michael: "player odds that are extremely low ... might distort
+the results ... there should be more pick availble than 2-3"). Kickoff edge by per-pick payout (3,550 graded pick-test
+picks): under x2.2 -2.3%, x2.2-3 -5.2%, x3-6 -12.8% (x6+ only 9). "Exchange agrees"' paper profit came from 4 long shots
+(-6% without them); Broader barely has any. Now a pick paying x2.2+ (`pick_accuracy.LONG_PAY`) is hidden by default on
+the Pick'em page ("Long shots: Hide/Show"), left out by default on the results page, and never "ready" (pick_test.check).
+Volume: Broader is ~22 near-even picks a DAY (the page shows 2-3 at once because they come and go); lowering the bar
+loses (4+ books shown 0-2%: -0.7% at kickoff, 66/day). A search over ~800 simple rules found one more group whose
+kickoff edge held: NHL near-even picks with 4+ books at the number, any edge (+0.9% at kickoff 0..+2, ~20/day, 34 games)
+- registered as filter "nhl4", counted only from NHL4_TS (2026-12-07 16:10 PT); a hypothesis until new picks confirm it.

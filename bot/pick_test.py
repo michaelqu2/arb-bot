@@ -266,6 +266,8 @@ def check(p: dict, now: float) -> list[str]:
         why.append(f"edge {100 * (p['edge'] or 0):.1f}%, needs {100 * READY['edge']:.0f}%")
     if p["app"] == "prizepicks":
         why.append("payout not known")
+    if p.get("be") and p["mult"] / p["be"] >= 2.2:          # 2026-12-07: long shots lost the most at kickoff (pick_accuracy.LONG_PAY)
+        why.append(f"long shot (pays x{p['mult'] / p['be']:.2f} per pick)")
     if p["n_best"] < READY["books"]:
         why.append(f"only {p['n_best']} book{'s' if p['n_best'] != 1 else ''} at this number")
     elif p["n_fresh"] < READY["fresh"]:
