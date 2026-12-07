@@ -6451,3 +6451,17 @@ doubles; Sleeper: NCAAB, double-double, NFL defense/kicking, NHL PPP/saves/block
 (kickoff price recorded for it too); pick_accuracy / results page have a "one-sided prices" group. Result: priced
 Underdog lines ~800/750 -> ~890/890 (std/own); NCAAB still 0 (Owls has only a few far-off DraftKings rungs per player).
 Period props (1H TDs etc.) are priced but Owls' results are full-game only: they void in the pick test, not graded.
+
+**1st-quarter / 1st-half / 1st-period props graded from play-by-play — 2026-12-07** (Michael: "can we find away to grade
+1st-half/1st quarter td props"). Owls' graded player stats are full game only, so every period prop voided. Now
+`owls_feed.fetch_finished` also adds period stats from free public play-by-play (keys `<stat>-<PLAYER>-<1q|1h|1p>-ou-*`):
+`bot/espn_football.py` (NFL + CFB; ESPN core `/plays`: quarter, statYardage, passer/rusher/receiver ids) - TDs (rush +
+rec), receiving / rushing / passing yards, receptions, passing TDs; `bot/espn_basketball.py` (NBA; ESPN summary
+`plays`: scorer/assister on made shots, rebounder) - points, rebounds, assists, threes and combos;
+`nhl_stats.period_stats` (NHL's own play-by-play) - 1st-period shots, goals, assists, points, saves, goals against.
+Safety rule for all three: a player's stat is used only if his play-by-play totals of what it's built from equal the
+box score for the whole game (checked live: NFL ~94% of stat lines, NBA 99-100%, NHL 100%); one final game matching
+both teams within 3 h; ids in every spelling (`espn_football.name_ids`: hyphen joined/split, Jr kept/dropped). OT is
+in no period. Regraded the pick test's voided period picks: NBA 51 of 63 graded, NFL 16 of 18; the rest are players
+who didn't play, a mismatched player, and one Owls game whose opponent ESPN doesn't have (left void, not guessed).
+Underdog map: NHL period_1_saves / period_1_goals_against added. Backup before regrading: data/bet_test.backup-20261207.db.

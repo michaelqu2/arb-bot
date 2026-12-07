@@ -547,6 +547,18 @@ def fetch_finished(event_ids: list[str]) -> list[dict]:
                                 add_prop_scores(ev, sport, res if isinstance(res, list) else [])
                             except Exception as e:  # noqa: BLE001 - game lines still grade
                                 log.warning("owls prop results %s: %s", g.get("eventId"), e)
+                        if sport in ("nfl", "ncaaf"):      # 1Q / 1H player stats from ESPN's play-by-play (2026-12-07)
+                            try:
+                                from . import espn_football
+                                espn_football.add_scores(ev, g, sport)
+                            except Exception as e:  # noqa: BLE001 - game lines still grade
+                                log.warning("espn play-by-play %s: %s", g.get("eventId"), e)
+                        if sport == "nba":                 # 1Q / 1H player stats from ESPN's play-by-play (2026-12-07)
+                            try:
+                                from . import espn_basketball
+                                espn_basketball.add_scores(ev, g)
+                            except Exception as e:  # noqa: BLE001 - game lines still grade
+                                log.warning("espn nba play-by-play %s: %s", g.get("eventId"), e)
                         if sport == "nhl":                 # Owls has no NHL player stats: the NHL's own box score
                             try:
                                 from . import nhl_stats
