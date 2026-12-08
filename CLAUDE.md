@@ -6506,3 +6506,19 @@ books don't price them) and are skipped from then on. `python -m bot.combo_quote
 (1 + margin) "wins" when the buyer really paid at least that much; profit = quote - payout - fee (0.07xPx(1-P),
 assumed). Optimistic about being chosen and about size; Owls' fair leans optimistic (parlay margin read as correlation).
 Nothing is sent to Kalshi.
+
+**Combo categories registered + every-book leg pricing — 2026-12-08** (Michael: "register the profitable category as
+tests ... try to create more category and align all the winning ones to some sort of patterns"). A search of 52,028
+settled combos (1,027 one- and two-feature rules, data split in time, kept only if positive in BOTH halves) found the
+buyer-side groups all inside their luck range, and one clear SELLER result: quoting NFL same-game combos at Kalshi's
+legs multiplied, +4.1% per $ held (+-2.5%), +3.4% / +4.7% by half, 7,600 sales / 114 games (higher margins smaller but
+still positive; same-game combos overall lose for a seller -7.5%, NBA ~0). Pattern across everything: buyers lose most
+on cheap (<15c), many-leg and player-prop combos (-55% to -90%); naive selling at the legs multiplied loses on
+correlated same-game combos except NFL. `combo_watch.REG4` (from `REG4_TS`, 2026-12-08 02:41 PT): buy every-leg-spread,
+every-leg-total, cheaper-than-sharp-fair with 2+ sharp books per leg, NHL winners only, tennis winners only, college
+football with a spread leg; sell NFL same-game at the legs multiplied (x1.0 and x1.1, decided at 40 games, the rest at
+100). Report: `python -m bot.combo_watch --report`; card on /questions ("Combo categories registered Dec 8").
+`bot/combo_quote.py` now also prices every combo leg from EVERY book on the Owls feed (two-way at the exact number,
+margins removed, averaged; 2+ one-sided "N+" alternates; else the main-line consensus moved to the number with the
+Pick'em nearby rules), x the books' correlation factor - Pinnacle isn't required. Kalshi itself is never used to price
+its own leg here.

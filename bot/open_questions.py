@@ -357,6 +357,37 @@ def combo_registered(_rows, view: dict) -> dict:
                       "Judged on new combos only, so it can't be fished out of old data."}
 
 
+def combo_batch4(_rows, view: dict) -> dict:
+    """Registered batch 4 (bot/combo_watch.REG4, 2026-12-08): six buying categories and one selling one, judged only
+    on combos from REG4_TS on."""
+    from . import combo_watch as cw
+    c = sqlite3.connect(f"file:{cw.DB}?mode=ro", uri=True, timeout=30)
+    c.row_factory = sqlite3.Row
+    rows = [dict(r) for r in c.execute("SELECT * FROM rfq WHERE fill_price IS NOT NULL AND ts >= ?", (cw.REG4_TS,))]
+    c.close()
+    by = cw.reg4_rows(rows)
+    trs, lines, worst = [], [], 0.0
+    for k, label, side, _ in cw.REG4:
+        v = [r for r in by[k] if r["result"] in ("yes", "no")]
+        items = _combo_items(v) if side == "buyer" else cw.seller_items(v, 1.0)
+        pts = running(items)
+        last = pts[-1] if pts else None
+        need = cw.REG4_GAMES.get(k, cw.REG_GAMES)
+        games = len({r["first_game"] for r in v})
+        worst = max(worst, games / need)
+        trs.append([label, len(by[k]), len(v), f"{games} of {need}", last])
+        lines.append({"name": label, "pts": pts})
+    return {"key": "combo_batch4", "title": "Combo categories registered Dec 8 (7 tests)",
+            "question": "From a search of 52,000 settled combos (rules kept only if positive in both halves of the data): six kinds of "
+                        "combos to BUY, and selling NFL same-game combos at Kalshi's leg prices multiplied (the only clearly positive "
+                        "result: +4.1% per $ held, +-2.5%). Do they hold on new combos?",
+            "status": "early" if worst < 1 else "check", "progress": {"have": round(worst * 100), "need": 100, "unit": "% of games needed (furthest test)"},
+            "facts": [], "counts": f"{len(rows)} traded combos since registration",
+            "table": {"cols": ["Test", "Traded", "Settled", "Games", "Return (95% range)"], "rows": trs},
+            "chart": {"label": "Return per $1 (buyer) or per $ held (seller), running", "lines": lines},
+            "decide": "Each at its own game count (100; NFL selling 40): a range clear of 0 means real. Judged on new combos only."}
+
+
 def _fill_facts(reg: list, cw) -> list:
     """Test 2 diagnostic (2026-12-04): each leg's price at the FILL, not just at the request. Same rule, same rows."""
     f = [r for r in reg if r.get("fill_mid")]
@@ -456,7 +487,7 @@ def api(days: float | None = None, league: str | None = None, ud: str | None = N
     rows = _picks()
     rest = _rest_rows()
     leagues = sorted({r["league"] for r in rows if r["league"]} | {r["lg"] for r in rest if r["lg"]})
-    for fn, arg in ((underdog_exchange, rows), (nearby_estimates, rows), (resting, rest), (follow, None), (combo_registered, None), (combo_registered_ev, None), (combo_leg_edge, None), (combo_incentive_card, None)):
+    for fn, arg in ((underdog_exchange, rows), (nearby_estimates, rows), (resting, rest), (follow, None), (combo_registered, None), (combo_registered_ev, None), (combo_leg_edge, None), (combo_batch4, None), (combo_incentive_card, None)):
         try:
             out.append(fn(arg, view))
         except Exception as e:  # noqa: BLE001 - one broken card shouldn't hide the others

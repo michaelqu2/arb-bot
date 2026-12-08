@@ -46,6 +46,10 @@ def conn():
     c.execute("""CREATE TABLE IF NOT EXISTS combo_quote (
         rfq_id TEXT PRIMARY KEY, ts REAL, status TEXT, fair_p REAL, fair_why TEXT, corr REAL,
         best_book TEXT, best_dec REAL, books TEXT, venue_price REAL, n_legs INT)""")
+    cols = {r[1] for r in c.execute("PRAGMA table_info(combo_quote)")}
+    for col, typ in (("books_fair", "REAL"), ("books_n", "INT")):
+        if col not in cols:
+            c.execute(f"ALTER TABLE combo_quote ADD COLUMN {col} {typ}")
     return c
 
 
@@ -76,10 +80,155 @@ def price(legs: list[dict]) -> dict:
     books = {b["book"]: ((b.get("result") or {}).get("sgp") or {}).get("decimal")
              for b in cmp.get("books") or [] if b.get("status") == "priced"}
     best = cmp.get("best") or {}
-    return {"status": "priced" if books else "no book priced", "fair_p": ((fair.get("price") or {}).get("probability")),
+    try:
+        bf, nb = books_fair((j.get("combo") or {}).get("legs") or [], j.get("eventId"))
+    except Exception:  # noqa: BLE001 - the books' own fair is extra; never lose the row over it
+        bf, nb = None, 0
+    return {"books_fair": bf, "books_n": nb, "status": "priced" if books else "no book priced", "fair_p": ((fair.get("price") or {}).get("probability")),
             "fair_why": fair.get("why"), "corr": (fair.get("basis") or {}).get("correlationFactor"),
             "best_book": best.get("book"), "best_dec": best.get("decimal"), "books": json.dumps(books),
             "venue_price": (j.get("venuePrice") or {}).get("price") if isinstance(j.get("venuePrice"), dict) else j.get("venuePrice")}
+
+
+LEG_BOOKS_SKIP = {"kalshi", "polymarket", "polymarketus"}      # the venue itself never prices its own leg
+MAX_HOLD = 0.15                                                  # a two-way quote with more margin than this is skipped
+
+
+def _two_way(over_am, under_am) -> float | None:
+    """No-vig chance of the first side (power method), None if the pair is broken / too wide. Pure."""
+    from .devig import american_to_implied_prob, power_two_way
+    a, b = american_to_implied_prob(over_am), american_to_implied_prob(under_am)
+    if a is None or b is None or not 0.995 <= a + b <= 1 + MAX_HOLD:
+        return None
+    return power_two_way(a, b)
+
+
+# Owls' prop categories -> bot/line_shift.py stat names (the shapes fitted on Kalshi ladders)
+LS_STAT = {"receiving_yards": "receiving_yds", "rushing_yards": "rushing_yds", "passing_yards": "passing_yds",
+           "threes_made": "three_points_made", "shots_on_goal": "shots", "hockey_points": "points",
+           "hockey_assists": "assists", "passing_tds": "passing_tds", "touchdowns": "rush_rec_tds"}
+
+
+def _nearby(t: dict, game: dict, league: str) -> tuple[list, list]:
+    """No book at the leg's number (alternate lines like "35+"): the books' two-way consensus at the number most of them
+    quote, converted to the leg's number with the same shapes / trust rules as the Pick'em page (bot/line_shift.py,
+    ev_screener.nearby_estimate). Needs 2+ books at that main number. ([chance], [books]) or ([], [])."""
+    from . import ev_screener as es
+    from . import line_shift
+    from .pickem_board import norm_name
+    want, by_line = norm_name(t.get("player") or ""), {}
+    for bk in game.get("books") or []:
+        if bk.get("key") in LEG_BOOKS_SKIP:
+            continue
+        for x in bk.get("props") or []:
+            if x.get("category") == t.get("category") and norm_name(x.get("playerName") or "") == want \
+                    and x.get("underPrice") is not None:
+                q = _two_way(x.get("overPrice"), x.get("underPrice"))
+                if q is not None:
+                    by_line.setdefault(x["line"], []).append((q, bk["key"]))
+    if not by_line or t.get("line") is None:
+        return [], []
+    ln, qs = max(by_line.items(), key=lambda kv: (len(kv[1]), -abs(kv[0] - t["line"])))
+    stat = LS_STAT.get(t.get("category"), t.get("category"))
+    if len(qs) < 2 or not es.nearby_ok(stat, float(t["line"])):
+        return [], []
+    p_main = sum(q for q, _ in qs) / len(qs)
+    raw = line_shift.prob_at_line(p_main, float(ln), float(t["line"]), "higher", stat)
+    if raw is None:
+        return [], []
+    est = es.nearby_estimate(raw, abs(raw - p_main), float(t["line"]), league)
+    if not est:
+        return [], []
+    p_over = est[0]
+    return [p_over if t.get("side") == "over" else 1 - p_over], [f"{k} @ {ln} (nearby)" for _, k in qs]
+
+
+def leg_fair_from_books(leg: dict, game: dict | None, odds: dict | None, league: str = "") -> tuple[float | None, list[str]]:
+    """One translated combo leg (Owls' translation: moneyline / spread / total / player_prop) priced from EVERY book on
+    our Owls feed at exactly that number, margins removed, plain average (2026-12-08, Michael: "do we always need
+    pinnacle's price. can we use lot of other books?"; on props the books' average was as accurate as Pinnacle,
+    tools/pickem_accuracy.py). A player-prop leg with no two-way book at the number falls back to 2+ one-sided overs
+    (ev_screener.one_sided_fair). Returns (chance of the leg as taken, books used). Pure."""
+    from . import ev_screener as es
+    from .pickem_board import norm_name
+    t = leg.get("translated") or {}
+    ps, used = [], []
+    if t.get("type") == "player_prop" and game:
+        want, one = norm_name(t.get("player") or ""), []
+        for bk in game.get("books") or []:
+            if bk.get("key") in LEG_BOOKS_SKIP:
+                continue
+            for x in bk.get("props") or []:
+                if x.get("category") != t.get("category") or norm_name(x.get("playerName") or "") != want:
+                    continue
+                ln, tl = x.get("line"), t.get("line")
+                one_sided = x.get("underPrice") is None and x.get("overPrice") is not None
+                if ln == tl and not one_sided:
+                    q = _two_way(x.get("overPrice"), x.get("underPrice"))
+                    if q is not None:
+                        ps.append(q if t.get("side") == "over" else 1 - q)
+                        used.append(bk["key"])
+                elif one_sided and t.get("side") == "over" and tl is not None and ln is not None \
+                        and float(ln) % 1 == 0 and abs(float(ln) - 0.5 - float(tl)) < 1e-9:
+                    # one-sided alternates are "N or more" listed as N = over N - 0.5 (bot/owls_books.py)
+                    from .devig import american_to_implied_prob
+                    f = es.one_sided_fair(bk["key"], american_to_implied_prob(x["overPrice"]) or 0)
+                    if f is not None:
+                        one.append((f, bk["key"]))
+        if not ps and len(one) >= 2:
+            ps, used = [f for f, _ in one], [k + " (1-sided)" for _, k in one]
+        if not ps:
+            ps, used = _nearby(t, game, league)
+    elif t.get("type") in ("moneyline", "spread", "total") and odds:
+        mk = {"moneyline": "h2h", "spread": "spreads", "total": "totals"}[t["type"]]
+        for book, events in odds.items():
+            if book in LEG_BOOKS_SKIP:
+                continue
+            for e in events or []:
+                if game is None or e.get("home_team") != game.get("homeTeam") or e.get("away_team") != game.get("awayTeam"):
+                    continue
+                for bm in e.get("bookmakers") or []:
+                    for m in bm.get("markets") or []:
+                        if m.get("key") != mk:
+                            continue
+                        oc = m.get("outcomes") or []
+                        if len(oc) != 2:
+                            continue
+                        sel = str(t.get("selection") or "").lower()
+                        mine = [o for o in oc if str(o.get("name", "")).lower() == sel]
+                        if len(mine) != 1:
+                            continue
+                        other = [o for o in oc if o is not mine[0]][0]
+                        if t["type"] != "moneyline" and mine[0].get("point") != t.get("point"):
+                            continue
+                        q = _two_way(mine[0].get("price"), other.get("price"))
+                        if q is not None:
+                            ps.append(q)
+                            used.append(bm.get("key") or book)
+    return (sum(ps) / len(ps) if ps else None), used
+
+
+def books_fair(legs_translated: list[dict], event_id: str | None) -> tuple[float | None, int]:
+    """Every leg priced from the books, multiplied as if independent, and the fewest books behind any one leg; None
+    if any leg has no book price."""
+    if not event_id or ":" not in event_id:
+        return None, 0
+    sport = event_id.split(":", 1)[0]
+    props = owls_client.get(f"/api/v1/{sport}/props", cache_s=90, low=True) or {}
+    game = next((g for g in props.get("data") or [] if g.get("gameId") == event_id), None)
+    odds = (owls_client.get(f"/api/v1/{sport}/odds", cache_s=90, low=True) or {}).get("data") \
+        if any((lg.get("translated") or {}).get("type") != "player_prop" for lg in legs_translated) else None
+    if game is None and odds:
+        away, home = event_id.split(":", 1)[1].rsplit("-", 1)[0].split("@", 1)
+        game = {"awayTeam": away, "homeTeam": home, "books": []}
+    prod, fewest = 1.0, 99
+    for lg in legs_translated:
+        p, used = leg_fair_from_books(lg, game, odds, sport.upper())
+        if p is None:
+            return None, 0
+        prod *= p
+        fewest = min(fewest, len(used))
+    return prod, fewest
 
 
 def run():
@@ -110,9 +259,10 @@ def run():
         n_try += 1
         n_ok += out.get("status") == "priced"
         c.execute("""INSERT OR REPLACE INTO combo_quote (rfq_id, ts, status, fair_p, fair_why, corr, best_book, best_dec,
-                     books, venue_price, n_legs) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     books, venue_price, n_legs, books_fair, books_n) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                   (rid, time.time(), out.get("status"), out.get("fair_p"), out.get("fair_why"), out.get("corr"),
-                   out.get("best_book"), out.get("best_dec"), out.get("books"), out.get("venue_price"), len(L)))
+                   out.get("best_book"), out.get("best_dec"), out.get("books"), out.get("venue_price"), len(L),
+                   out.get("books_fair"), out.get("books_n")))
         c.commit()
         if time.time() - last_log > 600:
             log.info("priced %d of %d requests in the last 10 min; skipping series %s", n_ok, n_try, sorted(_bad_series)[:30])
@@ -137,6 +287,8 @@ def fair_of(r: dict) -> tuple[float | None, str]:
     calibrated, bot/kalshi_backtest). Pure."""
     if r.get("fair_p"):
         return r["fair_p"], "owls"
+    if r.get("books_fair") and r.get("corr"):
+        return min(.99, r["books_fair"] * r["corr"]), "every book's legs x book correlation"
     if r.get("indep_mid") and r.get("corr"):
         return min(.99, r["indep_mid"] * r["corr"]), "kalshi legs x book correlation"
     return None, "none"
@@ -180,6 +332,11 @@ def report():
         if bk:
             d = sorted(r["fill_price"] * r["best_dec"] - 1 for r in bk)
             print(f"  Kalshi fill vs best sportsbook parlay (same legs): median {d[len(d) // 2]:+.1%} (+ = Kalshi dearer)")
+    both = [r for r in rs if r.get("books_fair") and r.get("indep_mid")]
+    if both:
+        d = sorted(r["books_fair"] / r["indep_mid"] - 1 for r in both)
+        print(f"  books' legs multiplied vs Kalshi's leg prices multiplied: median {d[len(d) // 2]:+.1%} over {len(both)} combos"
+              f" (books' fair found for {sum(1 for r in rs if r.get('books_fair'))} of {len(rs)})")
     if se:
         said, hit = sum(r["fair"] for r in se), sum(r["result"] == "yes" for r in se)
         print(f"  Owls fair said {said:.1f} of {len(se)} would win, {hit} did")

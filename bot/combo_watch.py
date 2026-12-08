@@ -109,6 +109,89 @@ def registered_leg_edge(r: dict) -> bool:
     return r["fill_price"] + combo_fee(r["fill_price"]) < r["indep_sharp"]
 
 
+# Registered batch 4 (2026-12-08, Michael: "register the profitable category as tests ... align all the winning ones to
+# some sort of patterns"). Fixed at REG4_TS, judged ONLY on combos requested from then on, decision at REG_GAMES games.
+# Where they came from: tools-style search of 52,028 settled combos (1,027 rules, data split in time; a rule was kept
+# only if it was positive in BOTH halves). Buyer-side ones are all inside their luck range today - hypotheses. The
+# seller one was the only clearly-positive result: selling NFL same-game combos at Kalshi's legs multiplied made
+# +4.1% per $ held (+-2.5%), +3.4% / +4.7% in the two halves, 7,600 sales / 114 games (a sale = the buyer really paid
+# at least our quote; profit = quote - payout - estimated fee, per $ of collateral).
+REG4_TS = 1796726460.0
+_LEAGUE_KEYS = (("NBA", "KXNBA"), ("NFL", "KXNFL"), ("NHL", "KXNHL"), ("NCAAB", "KXNCAAMB"), ("NCAAB", "KXNCAAB"),
+                ("NCAAF", "KXNCAAF"), ("TENNIS", "KXATP"), ("TENNIS", "KXWTA"))
+
+
+def leg_league(ticker: str) -> str:
+    s = ticker.split("-")[0]
+    return next((n for n, k in _LEAGUE_KEYS if k in s), "OTHER")
+
+
+def _reg4_facts(r: dict) -> dict:
+    L = json.loads(r["legs"])
+    return {"kinds": {_kind(lg["ticker"]) for lg in L}, "leagues": {leg_league(lg["ticker"]) for lg in L}}
+
+
+# (key, label, side, rule): side "buyer" = buy at the price paid; "seller" = quote the legs multiplied x 1.0 / 1.1
+REG4 = [
+    ("b_spreads", "Buy: every leg a spread", "buyer", lambda r, f: f["kinds"] == {"spread"}),
+    ("b_totals", "Buy: every leg a total", "buyer", lambda r, f: f["kinds"] == {"total"}),
+    ("b_sharp2", "Buy: cheaper than sharp fair, 2+ sharp books on every leg", "buyer",
+     lambda r, f: bool(r.get("indep_sharp")) and r["indep_sharp"] > r["fill_price"] and (r.get("sharp_min_books") or 0) >= 2),
+    ("b_nhl_win", "Buy: NHL winners only", "buyer", lambda r, f: f["kinds"] == {"winner"} and f["leagues"] == {"NHL"}),
+    ("b_tennis", "Buy: tennis match winners only", "buyer", lambda r, f: f["leagues"] == {"TENNIS"}),
+    ("b_ncaaf_spread", "Buy: college football with a spread leg", "buyer",
+     lambda r, f: "NCAAF" in f["leagues"] and "spread" in f["kinds"]),
+    ("s_nfl_sg", "Sell: NFL same-game combos at the legs multiplied", "seller",
+     lambda r, f: bool(r["same_game"]) and f["leagues"] == {"NFL"}),
+]
+REG4_GAMES = {"s_nfl_sg": 40}       # ~16 NFL games a week: decide at 40 games, not 100
+
+
+def reg4_rows(rows: list[dict]) -> dict:
+    """{key: [rows]} for the batch-4 tests, combos requested from REG4_TS only."""
+    out = {k: [] for k, _, _, _ in REG4}
+    for r in rows:
+        if r["ts"] < REG4_TS or not r.get("indep_mid"):
+            continue
+        f = _reg4_facts(r)
+        for k, _, _, rule in REG4:
+            if rule(r, f):
+                out[k].append(r)
+    return out
+
+
+def seller_items(rows, m=1.0) -> list[tuple]:
+    """Paper seller sales as (t, game, profit, collateral) after the estimated fee. Pure."""
+    out = []
+    for r in rows:
+        q = min(0.99, r["indep_mid"] * m)
+        if r.get("result") in ("yes", "no") and q <= r["fill_price"]:
+            out.append(((r.get("settled_ts") or r["ts"]), r["first_game"],
+                        q - (1.0 if r["result"] == "yes" else 0.0) - combo_fee(q), 1 - q))
+    return out
+
+
+def _seller_line(rows, label, m=1.0):
+    """Paper seller: quote = legs multiplied x m; a sale when the buyer paid at least that; profit per $ of collateral
+    after the estimated fee, luck counted per game."""
+    by = defaultdict(lambda: [0.0, 0.0])
+    n = 0
+    for r in rows:
+        q = min(0.99, r["indep_mid"] * m)
+        if q > r["fill_price"]:
+            continue
+        n += 1
+        by[r["first_game"]][0] += q - (1.0 if r["won"] else 0.0) - combo_fee(q)
+        by[r["first_game"]][1] += 1 - q
+    if not by:
+        print(f"  {label:<30} no sales yet")
+        return
+    tot, held = sum(v[0] for v in by.values()), sum(v[1] for v in by.values())
+    mm = tot / held
+    se = math.sqrt(sum((v[0] - mm * v[1]) ** 2 for v in by.values())) / held
+    print(f"  {label:<30} sales={n:>5} games={len(by):>4}  seller per $ held {mm:+6.1%}  (range {mm - 1.96 * se:+.1%} to {mm + 1.96 * se:+.1%})")
+
+
 # Combo fee (2026-12-04): Kalshi's combo fee isn't published; the registered tests are SCORED after this estimate
 # (Kalshi's usual 0.07 x P x (1-P) per contract). Scoring only - it doesn't change which combos a test counts.
 COMBO_FEE_COEF = 0.07
@@ -517,6 +600,16 @@ def report():
     print(f"REGISTERED TEST 3 (from {datetime.fromtimestamp(REG3_TS):%b %d %H:%M}): every leg underpriced per the sharp books, +EV after fee - "
           f"{len({r['first_game'] for r in reg3})} of {REG_GAMES} games")
     _clustered_fee(reg3, "registered leg-edge pattern")
+    r4 = reg4_rows(rows)
+    print(f"REGISTERED BATCH 4 (from {datetime.fromtimestamp(REG4_TS):%b %d %H:%M}):")
+    for k, label, side, _ in REG4:
+        v = r4[k]
+        print(f" {label} - {len({r['first_game'] for r in v})} of {REG4_GAMES.get(k, REG_GAMES)} games")
+        if side == "buyer":
+            _clustered_fee(v, "buyer")
+        else:
+            _seller_line(v, "seller, quote x1.0", 1.0)
+            _seller_line(v, "seller, quote x1.1", 1.1)
     print("BUYER: wins the traded prices expected vs actual (luck counted per game)")
     _clustered(rows, "all")
     _clustered([r for r in rows if r["same_game"]], "some legs share a game")
