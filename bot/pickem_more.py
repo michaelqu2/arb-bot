@@ -27,7 +27,7 @@ from .pickem_board import _f, norm_name
 log = logging.getLogger("arb_bot.pickem_more")
 
 SLEEPER_STD = 1.78            # Sleeper's standard even pick; an entry's payout is the picks multiplied
-SLEEPER_EVERY_S, PICK6_EVERY_S = 60, 170
+SLEEPER_EVERY_S, PICK6_EVERY_S = 60, 10    # Pick6 was 170 s; 10 s from 2026-12-08 (Owls Hall of Fame, ~80 of 380 requests/min used)
 MAX_AGE_S = 900
 _DIR = os.path.join(os.path.dirname(__file__), "..", "data", "sleeper")
 _ET = ZoneInfo("America/New_York")
@@ -185,6 +185,27 @@ class More:
         self.ts = {"sleeper": 0.0, "pick6": 0.0}
         self.error = {"sleeper": None, "pick6": None}
         self._busy = threading.Lock()
+        self.on_pick6 = None              # called with (picks, ts) after each fast Pick6 refresh
+
+    def start_pick6(self) -> None:
+        """Refresh Pick6 every PICK6_EVERY_S in its own thread and hand each new board to on_pick6, so its rows
+        are re-priced without waiting for the screener's full scan (2026-12-08; was every 170 s inside the scan)."""
+        def loop():
+            last = None
+            while True:
+                t0 = time.time()
+                try:
+                    pks = self._pick6()
+                    self.picks["pick6"], self.ts["pick6"], self.error["pick6"] = pks, time.time(), None
+                    sig = max((p.get("updated_ts") or 0 for p in pks), default=0)
+                    if self.on_pick6 and sig != last:
+                        last = sig
+                        self.on_pick6(pks, time.time())
+                except Exception as e:  # noqa: BLE001 - keep the last board until it's too old
+                    self.error["pick6"] = str(e)[:160]
+                    log.exception("Pick6 refresh failed")
+                time.sleep(max(1.0, PICK6_EVERY_S - (time.time() - t0)))
+        threading.Thread(target=loop, daemon=True, name="pick6-fast").start()
 
     def _sleeper(self) -> list[dict]:
         lines = _get("https://api.sleeper.app/lines/available")
@@ -195,7 +216,7 @@ class More:
     def _pick6(self) -> list[dict]:
         out = []
         for lg, sp in PICK6_SPORTS.items():
-            body = owls_client.get(f"/api/v2/pick6/{sp}", cache_s=PICK6_EVERY_S - 10, low=True)
+            body = owls_client.get(f"/api/v2/pick6/{sp}", cache_s=max(2, PICK6_EVERY_S - 2), low=True)
             ts = _iso_ts((body.get("meta") or {}).get("cacheTimestamp"))
             if ts is None or time.time() - ts > MAX_AGE_S:
                 continue

@@ -6485,3 +6485,12 @@ Broader, near-even: 463 picks over 6.6 days (~70/day, 40-144 a day), kickoff +1.
 later (median 39 min after first seen), kickoff +1.0% (-0.1..+2.0). "Exchange agrees", near-even: 269 (~40/day), kickoff
 +2.3% (+1.4..+3.2). Either rule: ~72/day, +1.5%. The page already showed these live; only the report undercounted.
 Also fixed NHL4_TS (was set 80 min late).
+
+**Pick6 refreshed every 10 s — 2026-12-08** (Michael: "can we refresh pick6 faster"). Was every 170 s inside the
+screener's full scan. `pickem_more.MORE.start_pick6()` reads Owls' Pick6 copy every `PICK6_EVERY_S` (10 s) in its own
+thread and hands a changed board to `Screener.on_underdog_board(..., "pick6")`, which re-prices just the Pick6 rows
+(pickem_board.match_rows) and feeds the pick test, like Underdog's fast path. Measured after: Pick6 data 10-50 s old -
+Owls' own pre-game Pick6 copy changes about every 40-60 s, so that's the floor. Context: Pick6's two-sided prices sit a
+median 0.85 pts from DraftKings' sportsbook (97% within 3 pts, 6,854 lines); every Pick6 pick shown at 0%+ ended about
+-5% at kickoff at the assumed 3-pick 6x payout; the Pick6 line seen before an Underdog pick didn't predict the Underdog
+pick's kickoff edge (an apparent effect came from Pick6 lines recorded after the pick).

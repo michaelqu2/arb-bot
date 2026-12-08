@@ -1824,7 +1824,10 @@ class Screener:
         if not idx:
             return
         from . import pickem_board
-        rows = pickem_board.underdog_rows(picks, idx, now, app)
+        if app == "pick6":                # 2026-12-08: Pick6 every ~10 s (bot/pickem_more.py), same fast path
+            rows = pickem_board.match_rows(picks, idx, app, book_name(app), app + "_board")
+        else:
+            rows = pickem_board.underdog_rows(picks, idx, now, app)
         with self.lock:
             st = self.state
             if not st.get("updated_ts") or now - st["updated_ts"] > SCAN_STALE_S:
@@ -1859,6 +1862,9 @@ class Screener:
         pickem_board.BOARD.start()
         pickem_board.BOARD_STD.on_change = lambda picks, t: self.on_underdog_board(picks, t, "underdog_std")
         pickem_board.BOARD_STD.start()
+        from . import pickem_more
+        pickem_more.MORE.on_pick6 = lambda picks, t: self.on_underdog_board(picks, t, "pick6")
+        pickem_more.MORE.start_pick6()
         while True:
             t0 = time.time()
             try:
