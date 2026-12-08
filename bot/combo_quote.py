@@ -131,18 +131,29 @@ def rows(db: str | None = None) -> list[dict]:
     return out
 
 
+def fair_of(r: dict) -> tuple[float | None, str]:
+    """Owls' fair chance when it has one; else Kalshi's own leg mids multiplied x the books' correlation factor (Owls
+    has no fair when Pinnacle doesn't price a leg - most props / alternate lines; Kalshi prop mids are well
+    calibrated, bot/kalshi_backtest). Pure."""
+    if r.get("fair_p"):
+        return r["fair_p"], "owls"
+    if r.get("indep_mid") and r.get("corr"):
+        return min(.99, r["indep_mid"] * r["corr"]), "kalshi legs x book correlation"
+    return None, "none"
+
+
 def evaluate(rs: list[dict], margin: float) -> dict:
     """Paper quoting at fair x (1 + margin) on traded, settled requests. Pure."""
-    won = [r for r in rs if r["fair_p"] and r["fill_price"] is not None and r["result"] in ("yes", "no")
-           and min(.99, r["fair_p"] * (1 + margin)) <= r["fill_price"]]
+    won = [r for r in rs if r["fair"] and r["fill_price"] is not None and r["result"] in ("yes", "no")
+           and min(.99, r["fair"] * (1 + margin)) <= r["fill_price"]]
     pnl = []
     for r in won:
-        q = min(.99, r["fair_p"] * (1 + margin))
+        q = min(.99, r["fair"] * (1 + margin))
         pnl.append((r["first_game"], q - (r["result"] == "yes") - cw.combo_fee(q), q))
     ci = cluster([(g, p, 1.0) for g, p, _ in pnl]) if pnl else None
     return {"n": len(won), "games": len({g for g, _, _ in pnl}), "per_contract": ci,
             "staked": sum(1 - q for _, _, q in pnl), "profit": sum(p for _, p, _ in pnl),
-            "said": sum(r["fair_p"] for r in won), "hit": sum(r["result"] == "yes" for r in won)}
+            "said": sum(r["fair"] for r in won), "hit": sum(r["result"] == "yes" for r in won)}
 
 
 def report():
@@ -151,12 +162,18 @@ def report():
     for r in rs:
         st[r["status"]] = st.get(r["status"], 0) + 1
     print(f"combo quote test: {len(rs)} single-game requests sent to Owls; {st}")
-    pr = [r for r in rs if r["status"] == "priced" and r["fair_p"]]
+    for r in rs:
+        r["fair"], r["fair_src"] = fair_of(r)
+    pr = [r for r in rs if r["status"] == "priced" and r["fair"]]
+    src = {}
+    for r in pr:
+        src[r["fair_src"]] = src.get(r["fair_src"], 0) + 1
+    print(f"  fair price from: {src}")
     tr = [r for r in pr if r["fill_price"] is not None]
     se = [r for r in tr if r["result"] in ("yes", "no")]
     print(f"  priced with a fair price {len(pr)}, traded on Kalshi {len(tr)}, settled {len(se)}")
     if tr:
-        over = [r["fill_price"] / r["fair_p"] - 1 for r in tr]
+        over = [r["fill_price"] / r["fair"] - 1 for r in tr]
         over.sort()
         print(f"  buyer paid vs Owls fair: median {over[len(over) // 2]:+.1%}")
         bk = [r for r in tr if r["best_dec"]]
@@ -164,7 +181,7 @@ def report():
             d = sorted(r["fill_price"] * r["best_dec"] - 1 for r in bk)
             print(f"  Kalshi fill vs best sportsbook parlay (same legs): median {d[len(d) // 2]:+.1%} (+ = Kalshi dearer)")
     if se:
-        said, hit = sum(r["fair_p"] for r in se), sum(r["result"] == "yes" for r in se)
+        said, hit = sum(r["fair"] for r in se), sum(r["result"] == "yes" for r in se)
         print(f"  Owls fair said {said:.1f} of {len(se)} would win, {hit} did")
         print("  paper quotes at fair x (1 + margin): trades won, profit per $1 contract (95% range by game)")
         for m in MARGINS:
