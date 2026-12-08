@@ -6522,3 +6522,16 @@ football with a spread leg; sell NFL same-game at the legs multiplied (x1.0 and 
 margins removed, averaged; 2+ one-sided "N+" alternates; else the main-line consensus moved to the number with the
 Pick'em nearby rules), x the books' correlation factor - Pinnacle isn't required. Kalshi itself is never used to price
 its own leg here.
+
+**Polymarket US combo recorder; Kalshi quoting check — 2026-12-08** (Michael: "check if my kalshi account can send quotes.
+additionally i want to build it for polymarket too"). Kalshi, read-only: `/account/limits` = usage_tier basic, write 100/100,
+read 600/200, no grants; a quote costs 2 write tokens; Kalshi's docs show no approval step for quoting (only a `409
+quote_timed_out` restriction after unconfirmed quotes; combos give 3 s to confirm). Only sending one quote would prove it -
+NOT done (needs Michael's OK). `bot/pm_combo_watch.py` (kept up by keep_ev_running.sh, data/pm_combo_watch.db, paper,
+sends nothing): Polymarket US's Retail API shows everyone's open combo requests (`/v1/rfqs`, ~1,700/min) and combo trades
+(`/v1/rfqs/trades`, ~160/min). Samples 2 new requests per 3 s poll (2-8 legs, every leg open and two-sided; SIDE_BUY =
+long, SIDE_SELL = short at 1 - long), stores each leg's bid/ask from `/v1/market/slug/{slug}` and the legs multiplied;
+the first trade on the same combo symbol within 180 s = the fill; settled from each leg market's outcomePrices once
+closed (a 0.5-type fair settlement leaves the leg unsettled; void after 10 days). `--report`: buyer return before fees
+(Polymarket's combo fee isn't known here) and a paper seller at legs x M, same as Kalshi. Note: the same combo symbol is
+requested over and over (often by one user), so a trade may belong to another request of the same combo.
