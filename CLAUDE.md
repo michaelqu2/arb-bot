@@ -6494,3 +6494,15 @@ Owls' own pre-game Pick6 copy changes about every 40-60 s, so that's the floor. 
 median 0.85 pts from DraftKings' sportsbook (97% within 3 pts, 6,854 lines); every Pick6 pick shown at 0%+ ended about
 -5% at kickoff at the assumed 3-pick 6x payout; the Pick6 line seen before an Underdog pick didn't predict the Underdog
 pick's kickoff edge (an apparent effect came from Pick6 lines recorded after the pick).
+
+**Paper quoting test for Kalshi combos — 2026-12-08** (Michael: "ook do that"). `bot/combo_quote.py` (process kept up by
+tools/keep_ev_running.sh; log logs/combo_quote_*.log; table `combo_quote` in data/combo_watch.db). Buyers of Kalshi
+combos overpay as a group, so this asks whether QUOTING (selling) them would pay. For single-game sports requests that
+bot/combo_watch.py records (all legs one game; crypto/15-minute series skipped), within 30 s of the request it calls
+Owls' `POST /api/v1/sgp/combo-compare` (`venue: kalshi`, legs `{marketTicker, side}`, `fair: true`; the books' prices
+sit under `compare`) and stores Owls' fair chance, the correlation factor and each book's same-game parlay price
+(`COMBO_QUOTE_PER_MIN`, default 12). Many legs fail to translate (alternate lines, 1H team totals, "PROT" series - the
+books don't price them) and are skipped from then on. `python -m bot.combo_quote --report`: a pretend quote of fair x
+(1 + margin) "wins" when the buyer really paid at least that much; profit = quote - payout - fee (0.07xPx(1-P),
+assumed). Optimistic about being chosen and about size; Owls' fair leans optimistic (parlay margin read as correlation).
+Nothing is sent to Kalshi.

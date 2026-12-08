@@ -21,5 +21,6 @@ while true; do
   pgrep -f 'ython -m bot[.]move_lab( |$)' > /dev/null || start bot.move_lab
   pgrep -f 'ython -m bot[.]combo_watch( |$)' > /dev/null || start bot.combo_watch
   pgrep -f 'ython -m bot[.]live_rec( |$)' > /dev/null || start bot.live_rec
+  pgrep -f 'ython -m bot[.]combo_quote( |$)' > /dev/null || start bot.combo_quote
   sleep 60
 done
