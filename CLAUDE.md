@@ -6475,3 +6475,13 @@ Volume: Broader is ~22 near-even picks a DAY (the page shows 2-3 at once because
 loses (4+ books shown 0-2%: -0.7% at kickoff, 66/day). A search over ~800 simple rules found one more group whose
 kickoff edge held: NHL near-even picks with 4+ books at the number, any edge (+0.9% at kickoff 0..+2, ~20/day, 34 games)
 - registered as filter "nhl4", counted only from NHL4_TS (2026-12-07 16:10 PT); a hypothesis until new picks confirm it.
+
+**Picks counted when they first qualify, not when they first appear — 2026-12-07** (Michael: "still 22 picks are too
+little"). pick_accuracy / the results page judged each pick at the first moment it showed up at 0%+; a pick re-recorded
+later at a higher edge (app line stale while books moved, payout raised...) was never counted under the filter it passed
+then. `pick_accuracy.load_all()` + `first_passing(by_key, f)` now count each pick at the first moment it passes each
+filter; `pick_results.rows()` emits one row per such moment, tagged only with the filters whose first moment it is.
+Broader, near-even: 463 picks over 6.6 days (~70/day, 40-144 a day), kickoff +1.5% (+0.6..+2.3); of these 218 qualified
+later (median 39 min after first seen), kickoff +1.0% (-0.1..+2.0). "Exchange agrees", near-even: 269 (~40/day), kickoff
++2.3% (+1.4..+3.2). Either rule: ~72/day, +1.5%. The page already showed these live; only the report undercounted.
+Also fixed NHL4_TS (was set 80 min late).

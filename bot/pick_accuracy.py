@@ -42,7 +42,7 @@ def basis(p: dict) -> str:
 # that are extremely low ... might distort the results"): kickoff edge by per-pick payout over 3,550 graded picks -
 # under x2.2 -2.3%, x2.2-3 -5.2%, x3-6 -12.8%; Exchange agrees' paper profit came from 4 long shots (-6% without them).
 LONG_PAY = 2.2
-NHL4_TS = 1796693400.0          # 2026-12-07 16:10 PT: the NHL 4+ books test counts from here
+NHL4_TS = 1796688600.0          # 2026-12-07 16:10 PT: the NHL 4+ books test counts from here
 
 
 def bar(p: dict) -> float:
@@ -62,23 +62,37 @@ def broad(p: dict) -> bool:
     return ex or (dk is not None and dk * p["mult"] / p["be"] - 1 >= .02) or (p["n_best"] >= 3 and (p.get("spread") or 1) <= .03)
 
 
-def load(db: str | None = None) -> list[dict]:
+def load_all(db: str | None = None) -> dict[str, list[dict]]:
+    """Every recorded moment of every pick at 0%+, oldest first, by pick (bkey). A pick is re-recorded when its
+    class changes (payout, books, edge tier), so a pick shown at +0.5% can clear a filter 40 minutes later."""
     c = sqlite3.connect(f"file:{db or bt.DB}?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
     rows = [dict(r) for r in c.execute(
         "SELECT ts, app, bkey, event_id, league, game, player, stat, start, line, side, mult, be, p_best, p_exch, n_best, spread, edge, close_p, close_done, result, actual, detail "
         "FROM picks WHERE edge IS NOT NULL AND edge >= 0 AND p_best IS NOT NULL ORDER BY ts")]
     c.close()
-    first = {}
+    out: dict[str, list[dict]] = {}
     for r in rows:
-        if r["app"] in APPS and r["bkey"] not in first:
-            try:
-                d = json.loads(r.pop("detail") or "{}") or {}
-                r["books"], r["fbasis"] = d.get("books") or {}, d.get("basis")
-            except ValueError:
-                r["books"], r["fbasis"] = {}, None
-            first[r["bkey"]] = r
-    return list(first.values())
+        if r["app"] not in APPS:
+            continue
+        try:
+            d = json.loads(r.pop("detail") or "{}") or {}
+            r["books"], r["fbasis"] = d.get("books") or {}, d.get("basis")
+        except ValueError:
+            r["books"], r["fbasis"] = {}, None
+        out.setdefault(r["bkey"], []).append(r)
+    return out
+
+
+def first_passing(by_key: dict[str, list[dict]], f) -> list[dict]:
+    """Each pick once, at the FIRST moment it passes f (2026-12-07: counting only the first moment a pick showed up
+    missed the 218 of 462 Broader picks that qualified later - median 39 min later; the page shows them then). Pure."""
+    return [next(r for r in rs if f(r)) for rs in by_key.values() if any(f(r) for r in rs)]
+
+
+def load(db: str | None = None) -> list[dict]:
+    """Each pick at the first moment it showed up at 0%+."""
+    return [rs[0] for rs in load_all(db).values()]
 
 
 def judge(ps: list[dict]) -> dict | None:
@@ -116,13 +130,12 @@ FILTERS = [
 
 
 def compute(db: str | None = None) -> dict:
-    ps = load(db)
+    by_key = load_all(db)
+    ps = [rs[0] for rs in by_key.values()]
     out = {"ts": time.time(), "n": len(ps), "filters": [], "by_edge": {}, "by_basis": {}, "by_app": {}}
     for key, name, f in FILTERS:
-        v = [p for p in ps if f(p)]
+        v = first_passing(by_key, f)
         out["filters"].append({"key": key, "name": name, **(judge(v) or {"n": 0})})
-    for key, name, f in FILTERS:
-        v = [p for p in ps if f(p)]
         g = collections.defaultdict(list)
         for p in v:
             g[band(p["edge"])].append(p)
@@ -136,8 +149,7 @@ def compute(db: str | None = None) -> dict:
             gb[band(p["edge"])].append(p)
         out["by_basis"][b] = {"all": judge(g[b]), "bands": [{"band": n, **(judge(gb[n]) or {"n": 0})} for _, _, n in EDGE_BANDS]}
     for a in APPS:
-        v = [p for p in ps if p["app"] == a and p["edge"] >= bar(p)]
-        out["by_app"][APP_NAME[a]] = judge(v)
+        out["by_app"][APP_NAME[a]] = judge(first_passing(by_key, lambda p, a=a: p["app"] == a and p["edge"] >= bar(p)))
     return out
 
 
