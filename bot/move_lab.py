@@ -28,7 +28,7 @@ import time
 
 import requests
 
-from . import devig, line_shift, sgo_sharp
+from . import config, devig, line_shift, sgo_sharp
 
 log = logging.getLogger("arb_bot.move_lab")
 DB = os.getenv("MOVE_LAB_DB", "data/move_lab.db")
@@ -41,7 +41,7 @@ BOOKS = SHARP + EXCHANGES + ("fanduel", "draftkings", "caesars", "betrivers")
 # real change first is table feed_changes / race()
 OWLS_PROPS = ("fanduel", "draftkings", "pinnacle")
 OWLS_GAP_S = 7.0
-FEE = {"kalshi": 0.07, "polymarket": 0.11}     # Polymarket US raised its taker fee to 0.11 (checked 2026-12-02)
+FEE = {"kalshi": 0.07, "polymarket": config.POLYMARKET_FEE_COEF}     # Polymarket US raised its taker fee to 0.11 (checked 2026-12-02)
 HORIZON_S = 20 * 3600           # games starting within this are watched (rules only use the last 6 h)
 MIN_TO_START_S = 600
 WINDOW = (MIN_TO_START_S, 6 * 3600)       # a rule's default: moves 10 min to 6 h before the start

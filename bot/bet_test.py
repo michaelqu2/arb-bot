@@ -24,14 +24,14 @@ import sqlite3
 import threading
 import time
 
-from . import ev_screener as es
+from . import config, ev_screener as es
 from .move_lab import cluster, top
 
 log = logging.getLogger("arb_bot.bet_test")
 DB = os.getenv("BET_TEST_DB") or os.path.join(os.path.dirname(__file__), "..", "data", "bet_test.db")
 STAKE = 10.0
 EXCHANGES = ("kalshi_bot", "polymarket_bot", "cdna")
-FEE = {"kalshi_bot": 0.07, "polymarket_bot": 0.11, "cdna": 0.07}   # Polymarket: 0.11 since at least 2026-12-01
+FEE = {"kalshi_bot": 0.07, "polymarket_bot": config.POLYMARKET_FEE_COEF, "cdna": 0.07}   # Polymarket: 0.11 since at least 2026-12-01
 MAX_EV = 0.20
 MIN_BOOK_EV = 0.02                      # regular sportsbooks (comparison only)
 MAX_LIVE_SHARP_S = 20.0

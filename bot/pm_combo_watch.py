@@ -38,6 +38,7 @@ MAX_LEGS = 8
 FILL_WINDOW_S = 180
 SETTLE_EVERY_S = 900
 MARKET_CACHE_S = 30
+MAKER_FEE = 0.03                 # Polymarket US combo maker fee 0.03 x P x (1-P), no maker rebate (docs 2026-12-08)
 MARGINS = (1.00, 1.05, 1.10, 1.20, 1.30)
 _client = None
 _mcache: dict = {}
@@ -60,6 +61,8 @@ def conn():
         indep_ask REAL, same_game INT, first_game TEXT, leagues TEXT,
         fill_checked INT DEFAULT 0, fill_price REAL, fill_qty REAL, fill_ts REAL, result TEXT, settled_ts REAL)""")
     c.execute("CREATE INDEX IF NOT EXISTS rfq_sym ON rfq(symbol)")
+    if "payout" not in {r[1] for r in c.execute("PRAGMA table_info(rfq)")}:
+        c.execute("ALTER TABLE rfq ADD COLUMN payout REAL")       # what a $1 combo paid (fair-price legs < 1)
     c.execute("""CREATE TABLE IF NOT EXISTS trade (id TEXT PRIMARY KEY, symbol TEXT, ts REAL, price REAL, qty REAL,
         aggressor TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS trade_sym ON trade(symbol, ts)")
@@ -161,8 +164,9 @@ def check_fills(c, now: float) -> None:
     c.commit()
 
 
-def leg_result(slug: str, side: str, now: float) -> bool | None:
-    """True / False once the leg's market has settled at 1/0; None while open or settled at a fair price."""
+def leg_value(slug: str, side: str, now: float) -> float | None:
+    """What one leg of our side is worth once settled: 1 / 0, or Polymarket's fair price when the game couldn't be
+    settled normally (combos pay full payout x each leg's value). None while still open / not yet resolved."""
     m = market(slug, now, max_age=600)
     if not m or not m.get("closed"):
         return None
@@ -171,21 +175,25 @@ def leg_result(slug: str, side: str, now: float) -> bool | None:
     except (ValueError, IndexError, TypeError):
         return None
     if p_long >= 0.99:
-        return side == "long"
-    if p_long <= 0.01:
-        return side == "short"
-    return None
+        p_long = 1.0
+    elif p_long <= 0.01:
+        p_long = 0.0
+    elif m.get("status") != "MARKET_STATUS_RESOLVED":
+        return None                      # closed but not resolved yet: an in-between price may still be the last trade
+    return p_long if side == "long" else 1.0 - p_long
 
 
 def settle(c, now: float) -> None:
     rows = c.execute("SELECT id, legs, ts FROM rfq WHERE fill_price IS NOT NULL AND result IS NULL AND ts < ?",
                      (now - 2 * 3600,)).fetchall()
     for rid, legs, ts in rows[:300]:
-        res = [leg_result(lg["slug"], lg["side"], now) for lg in json.loads(legs)]
-        if any(x is False for x in res):
-            c.execute("UPDATE rfq SET result = 'no', settled_ts = ? WHERE id = ?", (now, rid))
-        elif all(x is True for x in res):
-            c.execute("UPDATE rfq SET result = 'yes', settled_ts = ? WHERE id = ?", (now, rid))
+        vals = [leg_value(lg["slug"], lg["side"], now) for lg in json.loads(legs)]
+        if any(v == 0.0 for v in vals):
+            c.execute("UPDATE rfq SET result = 'no', payout = 0, settled_ts = ? WHERE id = ?", (now, rid))
+        elif all(v is not None for v in vals):
+            pay = math.prod(vals)
+            res = "yes" if pay == 1.0 else "fair"
+            c.execute("UPDATE rfq SET result = ?, payout = ?, settled_ts = ? WHERE id = ?", (res, pay, now, rid))
         elif now - ts > 10 * 86400:
             c.execute("UPDATE rfq SET result = 'void', settled_ts = ? WHERE id = ?", (now, rid))
     c.commit()
@@ -227,7 +235,7 @@ def run():
                 log.warning("settle: %s", str(e)[:200])
             last_settle = now
         if now - last_log > 600:
-            tot, filled, settled = c.execute("SELECT COUNT(*), SUM(fill_price IS NOT NULL), SUM(result IN ('yes','no')) FROM rfq").fetchone()
+            tot, filled, settled = c.execute("SELECT COUNT(*), SUM(fill_price IS NOT NULL), SUM(result IN ('yes','no','fair')) FROM rfq").fetchone()
             log.info("recorded %d new; on file %d requests, %d traded, %d settled", n_new, tot, filled or 0, settled or 0)
             n_new, last_log = 0, now
             c.execute("DELETE FROM trade WHERE ts < ?", (now - 2 * 86400,))
@@ -245,12 +253,12 @@ def _buyer(rows, label):
         return
     by = defaultdict(float)
     for r in rows:
-        by[r["first_game"]] += (r["result"] == "yes") - r["fill_price"]
+        by[r["first_game"]] += r["pay"] - r["fill_price"]
     exp = sum(r["fill_price"] for r in rows)
-    won = sum(r["result"] == "yes" for r in rows)
+    won = sum(r["pay"] for r in rows)
     se = math.sqrt(sum(v * v for v in by.values())) or 1e-9
     ratio = exp / max(1e-9, sum(r["indep_mid"] for r in rows))
-    print(f"  {label:<34} n={len(rows):>5} games={len(by):>4}  paid/legs {ratio:4.2f}  expected {exp:7.1f}  won {won:5d}  "
+    print(f"  {label:<34} n={len(rows):>5} games={len(by):>4}  paid/legs {ratio:4.2f}  expected {exp:7.1f}  won {won:7.1f}  "
           f"buyer {(won - exp) / max(1e-9, exp):+6.1%} (before fee)  z {(won - exp) / se:+.2f}")
 
 
@@ -262,7 +270,7 @@ def _seller(rows, m):
         if q > r["fill_price"]:
             continue
         n += 1
-        by[r["first_game"]][0] += q - (r["result"] == "yes")
+        by[r["first_game"]][0] += q - r["pay"] - MAKER_FEE * q * (1 - q)
         by[r["first_game"]][1] += 1 - q
     if not by:
         return f"x{m:.2f}: no sales"
@@ -276,7 +284,9 @@ def report():
     c = conn()
     c.row_factory = sqlite3.Row
     tot, filled = c.execute("SELECT COUNT(*), SUM(fill_price IS NOT NULL) FROM rfq").fetchone()
-    rows = [dict(r) for r in c.execute("SELECT * FROM rfq WHERE fill_price IS NOT NULL AND result IN ('yes','no')")]
+    rows = [dict(r) for r in c.execute("SELECT * FROM rfq WHERE fill_price IS NOT NULL AND result IN ('yes','no','fair')")]
+    for r in rows:
+        r["pay"] = r["payout"] if r["payout"] is not None else float(r["result"] == "yes")
     print(f"Polymarket US combos: {tot} requests recorded, {filled or 0} traded, {len(rows)} traded and settled")
     groups = [("all", lambda r: True), ("same game", lambda r: r["same_game"]), ("different games", lambda r: not r["same_game"]),
               ("2-3 legs", lambda r: r["n_legs"] <= 3), ("4+ legs", lambda r: r["n_legs"] >= 4),
@@ -288,7 +298,7 @@ def report():
         v = [r for r in rows if g(r)]
         if len(v) >= 30 or name == "all":
             _buyer(v, name)
-    print("SELLER (paper): quote = legs multiplied x M; a sale when the buyer paid at least that; no maker fee/rebate")
+    print("SELLER (paper): quote = legs multiplied x M; a sale when the buyer paid at least that; after the 0.03 x P x (1-P) quoting fee")
     for name, g in groups[:3]:
         v = [r for r in rows if g(r)]
         for m in MARGINS:

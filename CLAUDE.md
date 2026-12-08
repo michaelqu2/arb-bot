@@ -6535,3 +6535,19 @@ the first trade on the same combo symbol within 180 s = the fill; settled from e
 closed (a 0.5-type fair settlement leaves the leg unsettled; void after 10 days). `--report`: buyer return before fees
 (Polymarket's combo fee isn't known here) and a paper seller at legs x M, same as Kalshi. Note: the same combo symbol is
 requested over and over (often by one user), so a trade may belong to another request of the same combo.
+
+**Kalshi Advanced; Polymarket fees + combo quoting research — 2026-12-08** (Michael: "you can do it. also for polymarket
+lets do some more research for it", then "sure if you think it makes it better"). Kalshi account upgraded Basic ->
+Advanced (self-service, permanent): write 300 tokens/s (Basic was 100), about 30 orders or 150 combo quotes a second
+(quote = 2 tokens, order = 10). Expert+ is granted only by volume share. Polymarket US (docs.polymarket.us, read
+2026-12-08): retail accounts CAN quote combos via the Retail API (`POST /v1/rfqs/quotes`, 400/s, answer within ~200 ms,
+best price wins, 3 s last look to confirm/decline); combo maker fee 0.03 x P x (1-P), no rebate; RFQ/trade lists 1 GET
+per second each; 3,000 combo creations a week. A leg that can't settle normally counts at its last fair market price
+(combo pays full payout x each leg's value). **Fee fix**: the 0.11 markets report is the APP fee; API orders (all bots)
+pay 0.0695 with a 70% rebate until 2026-12-31 -> `config.POLYMARKET_FEE_COEF` now = `polymarket_api_fee()` (0.02085,
+0.0695 from 2027-01-01 ET; fixed at process start - RESTART bots after New Year), `POLYMARKET_APP_FEE_COEF` = 0.11;
+bet_test / move_lab read it (stored Polymarket bets are re-priced at load, so old bets now show the API fee too).
+pm_combo_watch: new `payout` column, fair-price legs count at their value once the market is MARKET_STATUS_RESOLVED
+(result 'fair'), paper seller pays the 0.03 maker fee. First day (234 settled): buyers +7% (luck range); paper seller
+loses at every markup (-6% to -17% per $ held) - quoting Polymarket combos doesn't look profitable yet. The AWS server
+copy was NOT redeployed (cross-venue is paused there).

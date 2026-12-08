@@ -610,9 +610,26 @@ SIMULATED_ORDER_LATENCY_MS = int(os.environ.get("SIMULATED_ORDER_LATENCY_MS", "3
 KALSHI_FEE_BASE_RATE = 0.07
 KALSHI_MLB_FEE_MULTIPLIER = 0.5
 KALSHI_FEE_COEF = KALSHI_FEE_BASE_RATE * KALSHI_MLB_FEE_MULTIPLIER  # 0.035
-# 2026-12-02: every Polymarket US market checked (40, all types incl. NBA/NHL lines and props) reports
-# feeCoefficient 0.11, not 0.06 - the taker fee went up. Override with POLYMARKET_FEE_COEF.
-POLYMARKET_FEE_COEF = float(os.getenv("POLYMARKET_FEE_COEF", "0.11"))
+# Polymarket US taker fee. Markets report feeCoefficient 0.11 (checked 2026-12-02) - that is the APP / web
+# fee (tier 1). Orders sent through the API (every bot here) pay 0.0695, and from 2026-11-21 to 2026-12-31
+# Polymarket refunds 70% of it (docs.polymarket.us/fees, read 2026-12-08): effective 0.0695 x 0.30 = 0.02085.
+# Fixed when the process starts - a process running past 2027-01-01 (ET) keeps the rebate rate until restarted.
+# Override with POLYMARKET_FEE_COEF (e.g. 0.11 to price app trades).
+POLYMARKET_APP_FEE_COEF = 0.11
+POLYMARKET_API_FEE_BASE = 0.0695
+POLYMARKET_API_REBATE = 0.70
+POLYMARKET_API_REBATE_END = 1798779600.0          # 2027-01-01 00:00 ET
+
+
+def polymarket_api_fee(ts: float | None = None) -> float:
+    """Polymarket US API taker fee coefficient at time ts (now if None), after the 70% rebate while it runs."""
+    import time as _time
+    t = _time.time() if ts is None else ts
+    rebate = POLYMARKET_API_REBATE if t < POLYMARKET_API_REBATE_END else 0.0
+    return POLYMARKET_API_FEE_BASE * (1 - rebate)
+
+
+POLYMARKET_FEE_COEF = float(os.getenv("POLYMARKET_FEE_COEF") or polymarket_api_fee())
 
 # CFB, added 2026-09-12: Kalshi's five KXNCAAF* series all report
 # `fee_multiplier: 1` (confirmed live via /series/<ticker>) - the 0.5
