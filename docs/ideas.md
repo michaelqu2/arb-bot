@@ -13,3 +13,11 @@ else can be a warning instead of an edge. Build:
 Data already on hand: data/owls_hist/ (every recorded price per book, last 24 h before each game,
 with results - tools/fetch_prop_history.py) and the pick'em lab (pk_lab table) going forward.
 Pick'em angle: a sharp book alone at another number than the rest may be exactly this case.
+
+## Hide props whose Underdog line already moved toward the pick (saved 2026-12-08, probably not)
+Re-entering a prop after Underdog moved its line/payout our way is the loudest "chasing" signal in the Oct 2026 Champions
+case study (Kyren Williams under 17.05 -> 16.55 -> 16.25). We record every Underdog line/payout over time, so the page could
+hide or mark such picks. Cost: some of them are still real edges. Before building, measure how many daily picks it removes
+and their edge at the start. Michael (2026-12-08): "save the idea but probably not".
+Also dropped the same day: a "last 30 minutes" test/tag. Late picks showed less visible movement (40% vs ~75%, n=30), but only
+~4 qualify a day, so it isn't practical even if real.

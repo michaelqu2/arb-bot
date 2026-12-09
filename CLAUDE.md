@@ -6560,3 +6560,8 @@ deleted, 2.1 GB -> 0.3 GB - it was never pruned). `tools/keep_ev_running.sh` now
 free disk + swap to logs/mem.log, kills any bot over MEM_LIMIT_MB (3000), stops every bot below DISK_STOP_GB (12) free
 (Mac notification, no restarts until there's room), and hourly deletes Owls cache files over a day old and gzips logs
 untouched for a day. Still growing: data/live_rec (~0.3-0.4 GB/day), data/arb_bot.db (4 GB, old price_snapshots/evals).
+Same night, 22:00-22:30: free space swung 148 -> 51 -> 0.02 -> 156 GB with every bot STOPPED and their -wal files a few MB
+- the bots are not the filler. iCloud Photos (cloudphotod/photolibraryd/mediaanalysisd), Spotlight reindexing and a pending
+macOS update download were the busy writers; no Time Machine snapshots. Freed ~5 GB of app caches (update/installer caches,
+Homebrew, pip, Spotify, Chrome, Codex), old bet_test/sim backups and logs older than 3 days. Advised Michael: Photos ->
+Settings -> iCloud -> Optimize Mac Storage, and free space in System Settings -> General -> Storage.
