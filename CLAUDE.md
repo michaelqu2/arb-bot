@@ -6551,3 +6551,12 @@ pm_combo_watch: new `payout` column, fair-price legs count at their value once t
 (result 'fair'), paper seller pays the 0.03 maker fee. First day (234 settled): buyers +7% (luck range); paper seller
 loses at every markup (-6% to -17% per $ held) - quoting Polymarket combos doesn't look profitable yet. The AWS server
 copy was NOT redeployed (cross-venue is paused there).
+
+**Mac froze twice — disk full, 2026-12-08 evening.** The Mac's disk sits ~93-95% full (most of it isn't the bots -
+likely the Photos library), and at the freeze it had 3.4 GB free: swap couldn't grow, combo_watch/move_lab died with
+"unable to open database file", then the whole Mac hung (19:50 watchdog reset, 20:06 power-button restart). Freed ~12 GB
+(logs older than a day gzipped 10 GB -> 0.7 GB; September gameday DBs/old jsonl gzipped; Owls cache files over a day old
+deleted, 2.1 GB -> 0.3 GB - it was never pruned). `tools/keep_ev_running.sh` now: every 15 s logs each bot's memory +
+free disk + swap to logs/mem.log, kills any bot over MEM_LIMIT_MB (3000), stops every bot below DISK_STOP_GB (12) free
+(Mac notification, no restarts until there's room), and hourly deletes Owls cache files over a day old and gzips logs
+untouched for a day. Still growing: data/live_rec (~0.3-0.4 GB/day), data/arb_bot.db (4 GB, old price_snapshots/evals).
