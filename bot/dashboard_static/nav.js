@@ -2,7 +2,7 @@
 (function () {
   const G = [
     ['Find bets', [['/screener', '+EV', 'topEv'], ['/pickem', "Pick'em", 'topPk'], ['/arbs', 'Arbs', 'topArb'], ['/game', 'Game'], ['/predicts', 'FanDuel / DK Predictions']]],
-    ['Test', [['/pickem/results', "Pick'em results"], ['/questions', 'Open questions'], ['/sim', 'Simulation'], ['/moves', 'Book moves'], ['/sim/archive', 'Past runs']]],
+    ['Test', [['/pickem/alerts', 'Real-money alerts'], ['/pickem/results', "Pick'em results"], ['/questions', 'Open questions'], ['/sim', 'Simulation'], ['/moves', 'Book moves'], ['/sim/archive', 'Past runs']]],
     ['Track', [['/', 'My bets'], ['/status', 'Feed status']]],
   ];
   const here = location.pathname.replace(/\.html$/, '').replace(/^\/index$/, '/').replace(/^\/sim\/run$/, '/sim/archive');

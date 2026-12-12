@@ -1736,6 +1736,8 @@ class Screener:
         try:
             from . import board_health, pick_test
             pick_test.T.step(out["pickem"], now)
+            from . import pick_alert
+            pick_alert.A.step(now)
             board_health.update(all_events, now)
             from . import entry
             entry.tick(now)
@@ -1837,6 +1839,8 @@ class Screener:
             try:
                 from . import pick_test
                 pick_test.T.step(rows, now, {app})
+                from . import pick_alert
+                pick_alert.A.step(now)
             except Exception:  # noqa: BLE001
                 log.exception("pick test failed")
             for x in rows:

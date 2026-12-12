@@ -6565,3 +6565,15 @@ Same night, 22:00-22:30: free space swung 148 -> 51 -> 0.02 -> 156 GB with every
 macOS update download were the busy writers; no Time Machine snapshots. Freed ~5 GB of app caches (update/installer caches,
 Homebrew, pip, Spotify, Chrome, Codex), old bet_test/sim backups and logs older than 3 days. Advised Michael: Photos ->
 Settings -> iCloud -> Optimize Mac Storage, and free space in System Settings -> General -> Storage.
+
+**Real-money pick'em alerts — 2026-12-12** (Michael: "pick'em with proper category should be good. lets try starting building
+the alert system specifically designed to test with real money"). `bot/pick_alert.py` (`A.step`, called right after every
+`pick_test.T.step` - full scans and every Underdog board change). Rule FIXED before the first alert (`RULE`, counts from
+2026-12-12 04:15 PT): Underdog only (entries + own-price singles), "clears its bar + exchange agrees", no long shots (x2.2+),
+no check flags, 10+ min before the start, on the board 30 s+, book prices fresh (nothing after the Mac slept). Back-test of
+that rule on Dec 1-12 picks: ~25-60 alerts a day while the Mac was awake, kickoff edge +2.2% (+1.4..+2.9), 319 picks / 118
+games. Each pick alerted once; saved in `pick_alerts` (data/bet_test.db). Delivery: Mac notification; Discord too when
+PICK_ALERT_DISCORD_WEBHOOK (or SCREENER_DISCORD_WEBHOOK) is set. Entry picks list a partner pick from another game.
+Page /pickem/alerts (`/api/pickem/alerts`): every alert with "still there 1 min later", the books' kickoff edge, result,
+whether it was placed (matched to entries saved with "I placed it" by player + line + side), and the real money on entries
+since the start. Suggested stake PICK_ALERT_UNIT ($10). Off: PICK_ALERTS=0. `python -m bot.pick_alert` = report.

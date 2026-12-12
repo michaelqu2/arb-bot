@@ -227,6 +227,15 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 log.exception("entry api")
                 self._send_json({"error": str(e)[:200]}, 500)
+        elif url.path in ("/pickem/alerts", "/alerts.html"):
+            self._send_file("alerts.html", "text/html")
+        elif url.path == "/api/pickem/alerts":
+            try:
+                from . import pick_alert
+                self._send_json(pick_alert.report_data())
+            except Exception as e:  # noqa: BLE001
+                log.exception("alerts")
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/pickem/ready":
             try:
                 from . import pick_test

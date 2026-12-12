@@ -1,0 +1,253 @@
+"""Real-money pick'em alerts (2026-12-12, Michael: "pick'em with proper category should be good. lets try starting
+building the alert system specifically designed to test with real money").
+
+The rule is FIXED here before any alert is sent, so the real-money record is a fair test (not re-picked afterwards):
+  - Underdog only (entries = standard board, singles = own-price lines): the one app whose picks held up.
+  - "Clears its bar + exchange agrees" - the page default, the filter whose kickoff edge stayed above zero
+    (bot/pick_accuracy.py: +2.3%, range +2..+3, 379 picks / 81 games by 2026-12-12).
+  - No long shots (per-pick payout x2.2+), no check flags, at least 10 min before the start, on the board 30 s+
+    (a price that flickers on and off can't be placed), and the book prices are fresh (no alerts after the Mac slept).
+Each pick is alerted once. Every alert is saved in `pick_alerts` (data/bet_test.db) with what was shown; the report
+joins it to the pick test (the books' kickoff price for that exact pick) and to entries placed with "I placed it".
+
+Delivery: a Mac notification always; Discord too when PICK_ALERT_DISCORD_WEBHOOK (or SCREENER_DISCORD_WEBHOOK) is set.
+Off switch: PICK_ALERTS=0. Nothing is ever placed - you place the bet yourself.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+
+from . import bet_test as bt
+from . import pick_accuracy as pa
+from . import pick_test as pt
+
+log = logging.getLogger("arb_bot.pick_alert")
+
+RULE = {"name": "Underdog, clears its bar + exchange agrees, no long shots",
+        "since": 1797077700.0,                  # 2026-12-12 04:15 PT: alerts and the real-money record count from here
+        "apps": ("underdog_std", "underdog"), "exch_edge": 0.02, "max_pay": pa.LONG_PAY,
+        "lead_s": 600, "held_s": 30}
+UNIT = float(os.getenv("PICK_ALERT_UNIT") or 10)            # suggested $ per entry / single
+WEBHOOK = os.getenv("PICK_ALERT_DISCORD_WEBHOOK") or os.getenv("SCREENER_DISCORD_WEBHOOK") or ""
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS pick_alerts (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT UNIQUE, app TEXT, event_id TEXT, league TEXT,
+ game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
+ n_books INTEGER, basis TEXT, sent TEXT);"""
+_schema: set = set()
+
+
+def enabled() -> bool:
+    return os.getenv("PICK_ALERTS", "1") != "0"
+
+
+def conn():
+    c = bt.conn()
+    if bt.DB not in _schema:
+        c.executescript(SCHEMA)
+        c.commit()
+        _schema.add(bt.DB)
+    return c
+
+
+def qualifies(p: dict, now: float) -> bool:
+    """The fixed real-money rule. `p` = a pick from pick_test (sides()). Pure."""
+    if p["app"] not in RULE["apps"] or p.get("flags") or p.get("edge") is None or p.get("p_best") is None:
+        return False
+    if p["start"] - now < RULE["lead_s"] or p.get("seen_s", 0) < RULE["held_s"] or p["mult"] / p["be"] >= RULE["max_pay"]:
+        return False
+    q = {**p, "fbasis": (p.get("detail") or {}).get("basis")}
+    if p["edge"] < pa.bar(q):
+        return False
+    return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= RULE["exch_edge"]
+
+
+def pick_text(p: dict) -> str:
+    when = datetime.fromtimestamp(p["start"]).strftime("%a %-I:%M%p")
+    app = "Underdog single" if p["app"] == "underdog" else "Underdog entry pick"
+    pay = f"x{p['mult']:.2f}" if p["app"] == "underdog" else f"x{p['mult']:.2f} standard"
+    return (f"{p['player']} {p['side'].title()} {p['line']:g} {p['stat']} - {app}, pays {pay}. "
+            f"Books {100 * p['p_best']:.1f}% (needs {100 * p['be'] / p['mult']:.1f}%), edge +{100 * p['edge']:.1f}%, "
+            f"exchanges {100 * p['p_exch']:.1f}%. {p['game']} ({p['league']}) {when}")
+
+
+def message(new: list[dict], open_std: list[dict]) -> str:
+    """One alert covering the new picks; entry picks list partners from other games. Pure."""
+    lines = []
+    for p in new:
+        lines.append("NEW: " + pick_text(p))
+        if p["app"] == "underdog_std":
+            mates = [x for x in open_std if x["bkey"] != p["bkey"] and x["event_id"] != p["event_id"]]
+            if mates:
+                m = max(mates, key=lambda x: x["edge"])
+                lines.append(f"  pair with: {m['player']} {m['side'].title()} {m['line']:g} {m['stat']} (+{100 * m['edge']:.1f}%) -> 2-pick ${UNIT:g}")
+            else:
+                lines.append("  no partner pick yet (an entry needs 2 picks from different games) - wait for the next alert")
+        else:
+            lines.append(f"  single: ${UNIT:g}")
+    return "\n".join(lines)
+
+
+def _notify(title: str, text: str) -> None:
+    if sys.platform != "darwin" or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    t = text.replace('"', "'").replace("\\", "")[:240]
+    try:
+        subprocess.Popen(["osascript", "-e", f'display notification "{t}" with title "{title}" sound name "Glass"'])
+    except OSError:
+        pass
+
+
+def _discord(text: str) -> bool:
+    if not WEBHOOK or os.getenv("PYTEST_CURRENT_TEST"):
+        return False
+    import requests
+    try:
+        return requests.post(WEBHOOK, json={"content": text[:1900]}, timeout=10).ok
+    except requests.RequestException:
+        log.warning("pick alert: Discord send failed")
+        return False
+
+
+class Alerts:
+    def __init__(self):
+        self.sent: set | None = None
+        self.lock = threading.Lock()
+        self.last = {"ts": 0.0, "open": 0, "new": 0}
+        self._logged = 0.0
+
+    def step(self, now: float | None = None) -> list[dict]:
+        """Check the pick test's current picks; alert and save the ones newly passing the rule."""
+        now = time.time() if now is None else now
+        why = "off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now) else ""
+        if why:
+            self.last = {"ts": now, "open": 0, "new": 0, "skipped": why}
+            return []
+        with pt.T.lock:
+            ps = [dict(p) for p in pt.T.now_picks]
+        ok = [p for p in ps if qualifies(p, now)]
+        with self.lock:
+            with bt._lock:
+                c = conn()
+                if self.sent is None:
+                    self.sent = {r[0] for r in c.execute("SELECT bkey FROM pick_alerts")}
+                new = [p for p in sorted(ok, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent]
+                for p in new:
+                    self.sent.add(p["bkey"])
+                    c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent) "
+                              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                              (now, p["bkey"], p["app"], p["event_id"], p["league"], p["game"], p["start"], p["player"], p["stat"], p["odd_id"], p["line"], p["side"],
+                               p["mult"], p["be"], p["p_best"], p["p_exch"], p["edge"], p["n_best"], (p.get("detail") or {}).get("basis"), ""))
+                c.commit()
+            self.last = {"ts": now, "open": len(ok), "new": len(new), "picks": len(ps)}
+            if now - self._logged > 600:
+                self._logged = now
+                log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
+        if new:
+            # delivery off the caller's thread: a slow Discord post must never hold up the screener
+            threading.Thread(target=self._send, args=(new, [p for p in ok if p["app"] == "underdog_std"]), daemon=True).start()
+        return new
+
+
+    @staticmethod
+    def _send(new: list[dict], open_std: list[dict]) -> None:
+        text = message(new, open_std)
+        log.info("PICK ALERT\n%s", text)
+        _notify(f"Pick'em alert: {len(new)} new", text.split("\n")[0][5:])
+        via = ["mac"] + (["discord"] if _discord(text) else [])
+        with bt._lock:
+            c = conn()
+            c.executemany("UPDATE pick_alerts SET sent=? WHERE bkey=?", [(",".join(via), p["bkey"]) for p in new])
+            c.commit()
+
+
+A = Alerts()
+
+
+# --- reading ---------------------------------------------------------------------------
+
+def _placed_legs() -> list[tuple[float, dict, dict]]:
+    """(entry ts, entry row, leg) for every entry placed with 'I placed it'."""
+    from . import entry
+    with bt._lock:
+        c = entry.conn()
+        rows = [dict(r) for r in c.execute("SELECT * FROM entries ORDER BY ts")]
+    out = []
+    for e in rows:
+        for lg in json.loads(e["legs"] or "[]"):
+            out.append((e["ts"], e, lg))
+    return out
+
+
+def _same_pick(a: dict, lg: dict) -> bool:
+    try:
+        return (str(lg.get("player") or "").lower() == a["player"].lower() and float(lg.get("line")) == a["line"]
+                and str(lg.get("side") or "").lower() == a["side"])
+    except (TypeError, ValueError):
+        return False
+
+
+def report_data() -> dict:
+    """Every alert with what happened after: still there 1 min later, the books' kickoff edge for that exact pick,
+    the result, and whether it was placed. Plus the placed entries' real money."""
+    with bt._lock:
+        c = conn()
+        al = [dict(r) for r in c.execute("SELECT * FROM pick_alerts ORDER BY ts")]
+        info = {r["bkey"]: dict(r) for r in c.execute(
+            "SELECT bkey, close_p, close_done, result, marks FROM picks WHERE bkey IN (SELECT bkey FROM pick_alerts) ORDER BY id")}
+    legs = _placed_legs()
+    placed_ids = set()
+    for a in al:
+        i = info.get(a["bkey"]) or {}
+        marks = json.loads(i.get("marks") or "{}")
+        a["there_1m"] = marks.get("60")
+        a["kick_edge"] = i["close_p"] * a["mult"] / a["be"] - 1 if i.get("close_done") and i.get("close_p") is not None else None
+        a["result"] = i.get("result")
+        hit = [(ts, e) for ts, e, lg in legs if ts >= a["ts"] - 60 and _same_pick(a, lg)]
+        a["placed"] = bool(hit)
+        placed_ids |= {e["id"] for _, e in hit}
+    with bt._lock:
+        from . import entry
+        ents = [dict(r) for r in entry.conn().execute("SELECT * FROM entries WHERE ts >= ? ORDER BY ts", (RULE["since"],))]
+    for e in ents:
+        e["from_alert"] = e["id"] in placed_ids
+    done = [e for e in ents if e.get("result") in ("won", "lost")]      # entry.settle: won / lost / check (a push - settle by hand)
+    staked = sum(e["stake"] for e in done)
+    won = sum(e.get("won") or 0 for e in done)
+    exp = sum(e["stake"] * ((e.get("chance") or 0) * e["payout"] - 1) for e in ents if e.get("chance"))
+    k = [a["kick_edge"] for a in al if a["kick_edge"] is not None]
+    g = [a for a in al if a["result"] in ("win", "loss")]
+    return {"rule": RULE, "unit": UNIT, "discord": bool(WEBHOOK), "alerts": al[::-1][:300], "n_alerts": len(al),
+            "kick": {"n": len(k), "avg": sum(k) / len(k) if k else None, "pos": sum(x > 0 for x in k)},
+            "there_1m": [sum(1 for a in al if a["there_1m"] == 1), sum(1 for a in al if a["there_1m"] is not None)],
+            "graded": {"n": len(g), "won": sum(a["result"] == "win" for a in g), "said": sum(a["p"] for a in g)},
+            "entries": ents[::-1], "money": {"placed": len(ents), "settled": len(done), "staked": staked, "returned": won,
+                                             "profit": won - staked, "expected": exp}, "last": A.last}
+
+
+def report() -> None:
+    d = report_data()
+    print(f"Real-money pick'em alerts - rule: {RULE['name']}, from {datetime.fromtimestamp(RULE['since']):%b %d %H:%M}")
+    print(f"  alerts sent {d['n_alerts']}, Discord {'on' if d['discord'] else 'off (Mac notifications only)'}")
+    t, n = d["there_1m"]
+    if n:
+        print(f"  still on the app 1 min later: {t} of {n}")
+    k = d["kick"]
+    if k["n"]:
+        print(f"  books' kickoff edge on alerted picks: avg {100 * k['avg']:+.1f}% over {k['n']} ({k['pos']} above zero)")
+    g = d["graded"]
+    if g["n"]:
+        print(f"  alerted picks graded {g['n']}: won {g['won']} vs {g['said']:.1f} the books said")
+    m = d["money"]
+    print(f"  your entries since: {m['placed']} placed, {m['settled']} settled, staked ${m['staked']:.2f}, profit ${m['profit']:+.2f} "
+          f"(expected ${m['expected']:+.2f} from the books' chances)")
+
+
+if __name__ == "__main__":
+    report()
