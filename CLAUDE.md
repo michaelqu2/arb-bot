@@ -6577,3 +6577,12 @@ PICK_ALERT_DISCORD_WEBHOOK (or SCREENER_DISCORD_WEBHOOK) is set. Entry picks lis
 Page /pickem/alerts (`/api/pickem/alerts`): every alert with "still there 1 min later", the books' kickoff edge, result,
 whether it was placed (matched to entries saved with "I placed it" by player + line + side), and the real money on entries
 since the start. Suggested stake PICK_ALERT_UNIT ($10). Off: PICK_ALERTS=0. `python -m bot.pick_alert` = report.
+
+**Combos split by game state — 2026-12-13** (Michael: "start testing the combo at live games too"). Both combo recorders
+always recorded requests whatever the game state; now they say which. `combo_watch`: each leg's game start from Kalshi
+/milestones (cached per game, `game_start`), `n_live` = legs in play at the request, and an in-play leg is re-priced from
+its own /orderbook (the REST listing lags live books; `live_px` = 1). `pm_combo_watch`: start from each leg market's
+`gameStartTime`, `n_live` (Polymarket's per-market quote is current, no re-pricing). Both reports split pre-game / some
+legs in play / every leg in play (buyer and paper seller); Kalshi's also has "from Dec 13 on" (`LIVE_TS`, order-book
+prices only). `--backfill-live` set n_live on older rows (Kalshi ones keep their listing prices). Note: a backfill
+process matches the watchdog's pgrep pattern, so while one runs the watchdog won't restart that recorder.

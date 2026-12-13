@@ -274,7 +274,8 @@ def conn():
     c.execute("CREATE TABLE IF NOT EXISTS seen_rate (ts REAL, seen INT, recorded INT)")
     cols = {r[1] for r in c.execute("PRAGMA table_info(rfq)")}
     for col, typ in (("sharp_legs", "INT"), ("indep_sharp", "REAL"), ("sharp_min_books", "INT"),
-                     ("any_live", "INT"), ("fill_legs", "TEXT"), ("fill_mid", "REAL"), ("fill_mid_after", "REAL")):
+                     ("any_live", "INT"), ("fill_legs", "TEXT"), ("fill_mid", "REAL"), ("fill_mid_after", "REAL"),
+                     ("n_live", "INT"), ("live_px", "INT")):
         if col not in cols:
             c.execute(f"ALTER TABLE rfq ADD COLUMN {col} {typ}")
     return c
@@ -309,6 +310,69 @@ def price_legs(legs):
     return out
 
 
+# In-game combos (2026-12-13, Michael: "start testing the combo at live games too"). Requests were always recorded
+# whatever the game state, but never split, and an in-play leg was priced from the REST listing, which lags the live
+# book by a few cents. Now each leg's game start comes from Kalshi's /milestones (cached per game), and a leg whose
+# game has started is re-priced from its own order book (/markets/{t}/orderbook - current). Stored: `n_live` (legs in
+# play at the request) and `live_px` (1 = in-play legs priced from the order book; 0 / NULL = listing, i.e. rows
+# back-filled from before this change). The report splits pre-game / mixed / every leg in play.
+_START: dict = {}          # game key -> (start ts or None, looked up at)
+START_RETRY_S = 3600
+
+
+def game_start(event: str, now: float | None = None, fetch=None) -> float | None:
+    """The game's scheduled start (Kalshi milestone), cached; None if Kalshi has none."""
+    now = now or time.time()
+    g = game_of(event)
+    hit = _START.get(g)
+    if hit and (hit[0] is not None or now - hit[1] < START_RETRY_S):
+        return hit[0]
+    j = (fetch or get)("/milestones", related_event_ticker=event, limit=5) or {}
+    ts = []
+    for m in j.get("milestones") or []:
+        if event in (m.get("related_event_tickers") or []) + (m.get("primary_event_tickers") or []) and m.get("start_date"):
+            try:
+                ts.append(parse_ts(m["start_date"]))
+            except ValueError:
+                pass
+    s = min(ts) if ts else None
+    _START[g] = (s, now)
+    return s
+
+
+def book_bid_ask(book: dict):
+    """(yes bid, yes ask) from Kalshi's `orderbook_fp`, or None if one side is empty. Pure."""
+    yes_bids = [float(p) for p, q in (book.get("yes_dollars") or []) if float(q) > 0]
+    no_bids = [float(p) for p, q in (book.get("no_dollars") or []) if float(q) > 0]
+    if not yes_bids or not no_bids:
+        return None
+    bid, ask = max(yes_bids), round(1 - max(no_bids), 4)
+    return (bid, ask) if 0 < ask < 1 and bid <= ask else None
+
+
+def mark_live(legs: list[dict], req_ts: float, starts=None, book=None) -> int:
+    """Tag each leg with its game start and whether it was in play at req_ts; re-price in-play legs from the order
+    book (when `book` is given and answers). Returns how many legs were in play."""
+    starts = starts or game_start
+    n = 0
+    for lg in legs:
+        s = starts(lg["event"])
+        lg["start"] = s
+        lg["live"] = bool(s and s <= req_ts)
+        if lg["live"]:
+            n += 1
+            if book:
+                ba = book(lg["ticker"])
+                if ba:
+                    lg["yes_bid"], lg["yes_ask"], lg["px"] = ba[0], ba[1], "book"
+    return n
+
+
+def _book_now(ticker: str):
+    j = get(f"/markets/{ticker}/orderbook")
+    return book_bid_ask((j or {}).get("orderbook_fp") or {})
+
+
 def leg_p(lg, which="mid"):
     """Chance of the leg as taken (its side), from the yes bid/ask."""
     if which == "mid":
@@ -328,6 +392,8 @@ def record(c, r) -> bool:
     legs = price_legs(r["mve_selected_legs"])
     if not legs:
         return False
+    req_ts = parse_ts(r["created_ts"])
+    n_live = mark_live(legs, req_ts, book=_book_now)
     games = [game_of(lg["event"]) for lg in legs]
     fairs = leg_fairs()
     sharp = []
@@ -339,17 +405,39 @@ def record(c, r) -> bool:
     whole = len(sharp) == len(legs)
     c.execute("""INSERT OR IGNORE INTO rfq (id, ts, ticker, collection, n_legs, legs, contracts,
         target_cost, indep_mid, indep_bid, indep_ask, same_game, first_game, sharp_legs, indep_sharp,
-        sharp_min_books, any_live)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-              (r["id"], parse_ts(r["created_ts"]), r["market_ticker"], r.get("mve_collection_ticker"),
+        sharp_min_books, any_live, n_live, live_px)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              (r["id"], req_ts, r["market_ticker"], r.get("mve_collection_ticker"),
                len(legs), json.dumps(legs), _num(r.get("contracts_fp")), _num(r.get("target_cost_dollars")),
                math.prod(leg_p(lg) for lg in legs), math.prod(leg_p(lg, "bid") for lg in legs),
                math.prod(leg_p(lg, "ask") for lg in legs), int(len(set(games)) < len(games)), games[0],
                len(sharp), math.prod(p for p, _ in sharp) if whole else None,
                min(n for _, n in sharp) if whole else None,
-               int(any(lg.get("sharp_live") for lg in legs)) if sharp else None))
+               int(any(lg.get("sharp_live") for lg in legs)) if sharp else None,
+               n_live, int(any(lg.get("px") == "book" for lg in legs)) if n_live else 0))
     c.commit()
     return True
+
+
+def backfill_live(limit: int | None = None, pace_s: float = 0.2) -> int:
+    """Set n_live on rows recorded before 2026-12-13 from each leg's game start (prices stay the listing's:
+    live_px = 0). Returns rows updated."""
+    c = conn()
+    rows = c.execute("SELECT id, ts, legs FROM rfq WHERE n_live IS NULL ORDER BY ts DESC" + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
+    done = 0
+    for rid, ts, legs_s in rows:
+        legs = json.loads(legs_s)
+        before = len(_START)
+        n = mark_live(legs, ts)
+        if len(_START) > before:
+            time.sleep(pace_s)
+        c.execute("UPDATE rfq SET n_live=?, live_px=0, legs=? WHERE id=?", (n, json.dumps(legs), rid))
+        done += 1
+        if done % 500 == 0:
+            c.commit()
+            log.info("backfill in-play: %d of %d rows, %d games looked up", done, len(rows), len(_START))
+    c.commit()
+    return done
 
 
 # Leg prices at the FILL, not just at the request (2026-12-04, Michael: "do this too" - the fill comes ~27 s (up to 3 min)
@@ -579,6 +667,32 @@ def fill_view(rows):
             _clustered_fee(v, "  " + lbl)
 
 
+LIVE_TS = 1797193200.0     # 2026-12-13 12:20 PT: in-play legs priced from the order book from here on
+
+
+def live_state(r: dict) -> str | None:
+    """'pre-game' / 'mixed' / 'in play' from n_live; None when not known yet. Pure."""
+    n = r.get("n_live")
+    if n is None:
+        return None
+    return "pre-game" if n == 0 else "in play" if n >= r["n_legs"] else "mixed"
+
+
+def live_view(rows):
+    print("IN-GAME vs PRE-GAME (game state of each leg at the request; before Dec 13 in-play legs used the lagging listing price)")
+    for st in ("pre-game", "mixed", "in play"):
+        v = [r for r in rows if live_state(r) == st]
+        _clustered_fee(v, f"{st}, buyer")
+        _seller_line(v, f"{st}, seller x1.0", 1.0)
+        _seller_line(v, f"{st}, seller x1.1", 1.1)
+    new = [r for r in rows if r["ts"] >= LIVE_TS and live_state(r) in ("mixed", "in play")]
+    print(f" from Dec 13 on (in-play legs priced from the order book): {len(new)} settled in-game combos")
+    _clustered_fee(new, "in-game, buyer")
+    _seller_line(new, "in-game, seller x1.0", 1.0)
+    _seller_line(new, "in-game, seller x1.1", 1.1)
+    _seller_line(new, "in-game, seller x1.2", 1.2)
+
+
 def report():
     c = conn()
     c.row_factory = sqlite3.Row
@@ -619,6 +733,7 @@ def report():
     for lo, hi in ((0, .95), (.95, 1.1), (1.1, 1.3), (1.3, 99)):
         _clustered([r for r in rows if lo <= r["fill_price"] / max(1e-9, r["indep_mid"]) < hi],
                    f"paid/indep {lo}-{hi}")
+    live_view(rows)
     sh = [r for r in rows if r.get("indep_sharp")]
     print(f"BUYER vs SHARP: {len(sh)} traded+settled combos with a sharp price on every leg "
           f"(edge = sharp fair / price paid - 1)")
@@ -661,5 +776,8 @@ def report():
 if __name__ == "__main__":
     if "--report" in sys.argv:
         report()
+    elif "--backfill-live" in sys.argv:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+        print(backfill_live(), "rows updated")
     else:
         run()

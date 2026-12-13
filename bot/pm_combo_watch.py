@@ -63,6 +63,8 @@ def conn():
     c.execute("CREATE INDEX IF NOT EXISTS rfq_sym ON rfq(symbol)")
     if "payout" not in {r[1] for r in c.execute("PRAGMA table_info(rfq)")}:
         c.execute("ALTER TABLE rfq ADD COLUMN payout REAL")       # what a $1 combo paid (fair-price legs < 1)
+    if "n_live" not in {r[1] for r in c.execute("PRAGMA table_info(rfq)")}:
+        c.execute("ALTER TABLE rfq ADD COLUMN n_live INT")        # legs whose game had started at the request (2026-12-13)
     c.execute("""CREATE TABLE IF NOT EXISTS trade (id TEXT PRIMARY KEY, symbol TEXT, ts REAL, price REAL, qty REAL,
         aggressor TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS trade_sym ON trade(symbol, ts)")
@@ -122,8 +124,53 @@ def leg_prices(legs: list[dict], now: float) -> list[dict] | None:
             return None
         long = lg.get("side") == "SIDE_BUY"
         out.append({"slug": lg["symbol"], "side": "long" if long else "short", "bid": bid if long else 1 - ask,
-                    "ask": ask if long else 1 - bid, "type": m.get("sportsMarketType") or m.get("marketType")})
+                    "ask": ask if long else 1 - bid, "type": m.get("sportsMarketType") or m.get("marketType"),
+                    "start": _start(m)})
     return out
+
+
+# In-game combos (2026-12-13, Michael: "start testing the combo at live games too"): each leg's market carries its
+# game's `gameStartTime`; `n_live` = legs whose game had started at the request. Polymarket's per-market quote is read
+# fresh (not a lagging listing), so in-play legs need no re-pricing. Report splits pre-game / mixed / in play.
+def _start(m: dict) -> float | None:
+    try:
+        return parse_ts(m["gameStartTime"]) if m.get("gameStartTime") else None
+    except ValueError:
+        return None
+
+
+def n_live_of(legs: list[dict], ts: float) -> int:
+    """Legs whose game had started by ts. Pure."""
+    return sum(1 for p in legs if p.get("start") and p["start"] <= ts)
+
+
+def backfill_live(pace_s: float = 0.25) -> int:
+    """n_live for rows recorded before 2026-12-13, from each leg market's gameStartTime (one read per game)."""
+    c = conn()
+    rows = c.execute("SELECT id, ts, legs FROM rfq WHERE n_live IS NULL ORDER BY ts DESC").fetchall()
+    starts: dict = {}
+    done = 0
+    for rid, ts, legs_s in rows:
+        legs = json.loads(legs_s)
+        for p in legs:
+            g = game_of(p["slug"])
+            if g not in starts:
+                try:
+                    starts[g] = _start(market(p["slug"], time.time(), max_age=1e12) or {})
+                except Exception as e:   # noqa: BLE001 - one bad read leaves that game unknown
+                    log.warning("backfill %s: %s", p["slug"], e)
+                    starts[g] = None
+                time.sleep(pace_s)
+            p["start"] = starts[g]
+        unknown = any(p["start"] is None for p in legs)
+        c.execute("UPDATE rfq SET n_live=?, legs=? WHERE id=?", (None if unknown and not n_live_of(legs, ts) else n_live_of(legs, ts),
+                                                               json.dumps(legs), rid))
+        done += 1
+        if done % 500 == 0:
+            c.commit()
+            log.info("backfill in-play: %d of %d rows, %d games", done, len(rows), len(starts))
+    c.commit()
+    return done
 
 
 def record(c, r: dict, now: float) -> bool:
@@ -134,12 +181,14 @@ def record(c, r: dict, now: float) -> bool:
     if not px:
         return False
     games = [game_of(p["slug"]) for p in px]
+    ts = parse_ts(r["createdTime"])
     c.execute("""INSERT OR IGNORE INTO rfq (id, ts, symbol, n_legs, legs, qty, indep_mid, indep_bid, indep_ask, same_game,
-        first_game, leagues) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-              (r["id"], parse_ts(r["createdTime"]), r["symbol"], len(px), json.dumps(px), _f(r.get("cashOrderQty")),
+        first_game, leagues, n_live) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              (r["id"], ts, r["symbol"], len(px), json.dumps(px), _f(r.get("cashOrderQty")),
                math.prod((p["bid"] + p["ask"]) / 2 for p in px), math.prod(p["bid"] for p in px),
                math.prod(p["ask"] for p in px), int(len(set(games)) < len(games)), games[0],
-               ",".join(sorted({league_of(p["slug"]) for p in px}))))
+               ",".join(sorted({league_of(p["slug"]) for p in px})),
+               None if any(p["start"] is None for p in px) and not n_live_of(px, ts) else n_live_of(px, ts)))
     c.commit()
     return True
 
@@ -290,7 +339,9 @@ def report():
     print(f"Polymarket US combos: {tot} requests recorded, {filled or 0} traded, {len(rows)} traded and settled")
     groups = [("all", lambda r: True), ("same game", lambda r: r["same_game"]), ("different games", lambda r: not r["same_game"]),
               ("2-3 legs", lambda r: r["n_legs"] <= 3), ("4+ legs", lambda r: r["n_legs"] >= 4),
-              ("price < 15c", lambda r: r["fill_price"] < .15), ("price 15c+", lambda r: r["fill_price"] >= .15)]
+              ("price < 15c", lambda r: r["fill_price"] < .15), ("price 15c+", lambda r: r["fill_price"] >= .15),
+              ("pre-game", lambda r: r["n_live"] == 0), ("some legs in play", lambda r: (r["n_live"] or 0) > 0 and r["n_live"] < r["n_legs"]),
+              ("every leg in play", lambda r: r["n_live"] is not None and r["n_live"] >= r["n_legs"])]
     for lg in sorted({x for r in rows for x in (r["leagues"] or "").split(",") if x}):
         groups.append((f"only {lg}", lambda r, lg=lg: (r["leagues"] or "") == lg))
     print("BUYER (luck counted per game):")
@@ -299,11 +350,17 @@ def report():
         if len(v) >= 30 or name == "all":
             _buyer(v, name)
     print("SELLER (paper): quote = legs multiplied x M; a sale when the buyer paid at least that; after the 0.03 x P x (1-P) quoting fee")
-    for name, g in groups[:3]:
+    for name, g in groups[:3] + groups[7:10]:
         v = [r for r in rows if g(r)]
         for m in MARGINS:
             print(f"  {name:<16} {_seller(v, m)}")
 
 
 if __name__ == "__main__":
-    report() if "--report" in sys.argv else run()
+    if "--report" in sys.argv:
+        report()
+    elif "--backfill-live" in sys.argv:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+        print(backfill_live(), "rows updated")
+    else:
+        run()
