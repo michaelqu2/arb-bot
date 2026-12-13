@@ -6639,3 +6639,8 @@ the singles. Discord still needs PICK_ALERT_DISCORD_WEBHOOK in .env (not set as 
 iMessage delivery, 2026-12-13 (Michael: "lets do imessage"): `pick_alert._imessage` sends each alert through this Mac's
 Messages app (osascript, `participant` of the iMessage account) to every number / Apple ID in PICK_ALERT_IMESSAGE (.env,
 comma-separated; Michael's own number added after a test message went through). Needs the Mac on and signed into Messages.
+Shared +EV page (2026-12-13, Michael chose Tailscale): `bot/share_proxy.py` (127.0.0.1:8766, kept up by the watchdog)
+passes through only GET /screener, /nav.js, /entry.js and /api/screener (Michael's logged bets blanked); everything else
+404, non-GET 403. Published with `tailscale serve --bg --http=80 http://127.0.0.1:8766` (tailnet only; HTTPS certs
+failed to enable). Link: http://michaels-macbook-pro.tail5037e2.ts.net/screener. Friend gets access via Tailscale's
+"Share" on the Mac (admin console). The dashboard itself stays on 127.0.0.1 only.
