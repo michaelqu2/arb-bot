@@ -6636,3 +6636,6 @@ out only when 2+ PLACEABLE picks from 2+ games pass the rule (`pick_alert.placea
 if another entry pick from a different game passes too; own-price singles always count. A lone pick waits (not marked
 sent) until a partner appears. The message lists every placeable pick (NEW / still open), the best 2-pick entry and
 the singles. Discord still needs PICK_ALERT_DISCORD_WEBHOOK in .env (not set as of this note).
+iMessage delivery, 2026-12-13 (Michael: "lets do imessage"): `pick_alert._imessage` sends each alert through this Mac's
+Messages app (osascript, `participant` of the iMessage account) to every number / Apple ID in PICK_ALERT_IMESSAGE (.env,
+comma-separated; Michael's own number added after a test message went through). Needs the Mac on and signed into Messages.
