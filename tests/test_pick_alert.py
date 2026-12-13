@@ -38,32 +38,46 @@ def test_rule_rejects(change):
     assert not al.qualifies(pick(**change), NOW)
 
 
-def test_message_pairs_an_entry_pick_with_another_game():
+def test_placeable_needs_a_partner_from_another_game():
+    a, same = pick(), pick(bkey="e1|y", player="Same Game")
+    assert al.placeable([a, same]) == []                               # two entry picks, one game: can't build an entry
+    b = pick(bkey="e2|x", event_id="e2", player="Bo Other", edge=0.05)
+    assert len(al.placeable([a, same, b])) == 3
+    s1 = pick(bkey="e3|s", event_id="e3", app="underdog", mult=1.9, be=pt.breakeven("underdog"))
+    assert al.placeable([a, s1]) == [s1]                               # a lone entry pick doesn't count, a single does
+    assert not al.ready([s1]) and al.ready(al.placeable([a, b]))
+
+
+def test_message_lists_all_picks_and_the_best_entry():
     a, b = pick(), pick(bkey="e2|x", event_id="e2", player="Bo Other", edge=0.05)
-    same = pick(bkey="e1|y", player="Same Game")
-    txt = al.message([a], [a, b, same])
-    assert "pair with: Bo Other" in txt and "Same Game" not in txt
-    assert "no partner" in al.message([a], [a, same])
+    txt = al.message([b], [a, b])
+    assert txt.startswith("2 picks available (1 new)")
+    assert "NEW: Bo Other" in txt and "still open: Al Player" in txt and "ENTRY (2-pick, standard): Bo Other" in txt
 
 
-def test_step_alerts_once_and_saves(tmp_path, monkeypatch):
+def _setup(tmp_path, monkeypatch, picks):
     monkeypatch.setattr(bt, "DB", str(tmp_path / "t.db"))
     monkeypatch.setattr(al, "_schema", set())
     monkeypatch.setattr(pt, "_ready_schema", set())
     monkeypatch.setitem(al.RULE, "since", 0.0)
     sent = []
-    monkeypatch.setattr(al.Alerts, "_send", staticmethod(lambda new, std: sent.append([p["bkey"] for p in new])))
+    monkeypatch.setattr(al.Alerts, "_send", staticmethod(lambda new, avail: sent.append(sorted(p["bkey"] for p in new))))
     monkeypatch.setattr(al.threading, "Thread", lambda target, args, daemon: type("T", (), {"start": lambda self: target(*args)})())
-    monkeypatch.setattr(pt.T, "now_picks", [pick(), pick(bkey="e3|z", event_id="e3", app="sleeper")])
+    monkeypatch.setattr(pt.T, "now_picks", picks)
     monkeypatch.setattr(pt.T, "scan_ts", NOW)
+    return sent
+
+
+def test_lone_pick_waits_for_a_partner(tmp_path, monkeypatch):
+    sent = _setup(tmp_path, monkeypatch, [pick(), pick(bkey="e3|z", event_id="e3", app="sleeper")])
     a = al.Alerts()
-    assert [p["bkey"] for p in a.step(NOW)] == ["e1|pts-A|underdog_std|20.5|over"]
-    assert a.step(NOW + 5) == []                                      # never twice
-    assert sent == [["e1|pts-A|underdog_std|20.5|over"]]
-    assert al.Alerts().step(NOW + 10) == []                           # survives a restart (read back from the table)
+    assert a.step(NOW) == [] and sent == []                            # only one placeable pick: no alert yet
+    pt.T.now_picks = [pick(), pick(bkey="e2|x", event_id="e2", player="Bo")]
+    assert sorted(p["bkey"] for p in a.step(NOW + 5)) == ["e1|pts-A|underdog_std|20.5|over", "e2|x"]
+    assert a.step(NOW + 10) == []                                     # never twice
+    assert al.Alerts().step(NOW + 20) == []                           # survives a restart (read back from the table)
     with bt._lock:
-        n = al.conn().execute("SELECT COUNT(*) FROM pick_alerts").fetchone()[0]
-    assert n == 1
+        assert al.conn().execute("SELECT COUNT(*) FROM pick_alerts").fetchone()[0] == 2
 
 
 def test_no_alerts_when_book_prices_are_old(monkeypatch):

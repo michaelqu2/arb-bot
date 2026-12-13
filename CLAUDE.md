@@ -6631,3 +6631,8 @@ NBA +1%, NFL -3%), while winner legs 70c+ -0.6% and total legs 70c+ -1.7%. Fits 
 spread LADDERS (likely rungs underpriced, longshot rungs overpriced - spread legs under 50c / big-margin rungs lose).
 Registered: spread_legs test C (spread legs 70-90c, from 13:50 PT) and combo_fair tests 5/6 (all-spread 35c+ vs
 all-winner 35c+ control).
+Alerts, 2026-12-13 (Michael: "make sure that every time there's an alert there are 2+ picks available"): an alert goes
+out only when 2+ PLACEABLE picks from 2+ games pass the rule (`pick_alert.placeable`/`ready`): an entry pick counts only
+if another entry pick from a different game passes too; own-price singles always count. A lone pick waits (not marked
+sent) until a partner appears. The message lists every placeable pick (NEW / still open), the best 2-pick entry and
+the singles. Discord still needs PICK_ALERT_DISCORD_WEBHOOK in .env (not set as of this note).

@@ -7,7 +7,7 @@ The rule is FIXED here before any alert is sent, so the real-money record is a f
     (bot/pick_accuracy.py: +2.3%, range +2..+3, 379 picks / 81 games by 2026-12-12).
   - No long shots (per-pick payout x2.2+), no check flags, at least 10 min before the start, on the board 30 s+
     (a price that flickers on and off can't be placed), and the book prices are fresh (no alerts after the Mac slept).
-Each pick is alerted once. Every alert is saved in `pick_alerts` (data/bet_test.db) with what was shown; the report
+Each pick is alerted once, and only in an alert with 2+ placeable picks (an entry pick needs a partner from another game). Every alert is saved in `pick_alerts` (data/bet_test.db) with what was shown; the report
 joins it to the pick test (the books' kickoff price for that exact pick) and to entries placed with "I placed it".
 
 Delivery: a Mac notification always; Discord too when PICK_ALERT_DISCORD_WEBHOOK (or SCREENER_DISCORD_WEBHOOK) is set.
@@ -77,20 +77,47 @@ def pick_text(p: dict) -> str:
             f"exchanges {100 * p['p_exch']:.1f}%. {p['game']} ({p['league']}) {when}")
 
 
-def message(new: list[dict], open_std: list[dict]) -> str:
-    """One alert covering the new picks; entry picks list partners from other games. Pure."""
-    lines = []
-    for p in new:
-        lines.append("NEW: " + pick_text(p))
-        if p["app"] == "underdog_std":
-            mates = [x for x in open_std if x["bkey"] != p["bkey"] and x["event_id"] != p["event_id"]]
-            if mates:
-                m = max(mates, key=lambda x: x["edge"])
-                lines.append(f"  pair with: {m['player']} {m['side'].title()} {m['line']:g} {m['stat']} (+{100 * m['edge']:.1f}%) -> 2-pick ${UNIT:g}")
-            else:
-                lines.append("  no partner pick yet (an entry needs 2 picks from different games) - wait for the next alert")
-        else:
-            lines.append(f"  single: ${UNIT:g}")
+MIN_PICKS = 2
+
+
+def placeable(ok: list[dict]) -> list[dict]:
+    """The picks you could actually place right now (2026-12-13, Michael: "make sure that every time there's an alert
+    there are 2+ picks available"): an Underdog entry pick only counts when there's another entry pick from a
+    DIFFERENT game to pair it with (an entry needs 2); an own-price single always counts. Pure."""
+    std = [p for p in ok if p["app"] == "underdog_std"]
+    std = std if len({p["event_id"] for p in std}) >= 2 else []
+    return std + [p for p in ok if p["app"] == "underdog"]
+
+
+def ready(avail: list[dict]) -> bool:
+    """An alert goes out only with 2+ placeable picks from at least 2 different games. Pure."""
+    return len(avail) >= MIN_PICKS and len({p["event_id"] for p in avail}) >= 2
+
+
+def best_pair(std: list[dict]):
+    """The two highest-edge entry picks from different games, or None. Pure."""
+    std = sorted(std, key=lambda p: -p["edge"])
+    for i, a in enumerate(std):
+        for b in std[i + 1:]:
+            if b["event_id"] != a["event_id"]:
+                return a, b
+    return None
+
+
+def message(new: list[dict], avail: list[dict]) -> str:
+    """One alert: every placeable pick (new ones marked), the best 2-pick entry, and singles. Pure."""
+    keys = {p["bkey"] for p in new}
+    lines = [f"{len(avail)} picks available ({len(new)} new) - suggested ${UNIT:g} each"]
+    for p in sorted(avail, key=lambda p: -p["edge"]):
+        lines.append(("NEW: " if p["bkey"] in keys else "still open: ") + pick_text(p))
+    pair = best_pair([p for p in avail if p["app"] == "underdog_std"])
+    if pair:
+        a, b = pair
+        lines.append(f"ENTRY (2-pick, standard): {a['player']} {a['side'].title()} {a['line']:g} {a['stat']} + "
+                     f"{b['player']} {b['side'].title()} {b['line']:g} {b['stat']} -> ${UNIT:g}")
+    singles = [p for p in avail if p["app"] == "underdog"]
+    if singles:
+        lines.append("SINGLES: " + "; ".join(f"{p['player']} {p['side'].title()} {p['line']:g} {p['stat']} ${UNIT:g}" for p in singles))
     return "\n".join(lines)
 
 
@@ -149,7 +176,9 @@ class Alerts:
                 c = conn()
                 if self.sent is None:
                     self.sent = {r[0] for r in c.execute("SELECT bkey FROM pick_alerts")}
-                new = [p for p in sorted(ok, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent]
+                avail = placeable(ok)
+                # a pick with no partner yet waits (not marked sent) until a second placeable pick shows up
+                new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent] if ready(avail) else []
                 for p in new:
                     self.sent.add(p["bkey"])
                     c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent) "
@@ -157,21 +186,21 @@ class Alerts:
                               (now, p["bkey"], p["app"], p["event_id"], p["league"], p["game"], p["start"], p["player"], p["stat"], p["odd_id"], p["line"], p["side"],
                                p["mult"], p["be"], p["p_best"], p["p_exch"], p["edge"], p["n_best"], (p.get("detail") or {}).get("basis"), ""))
                 c.commit()
-            self.last = {"ts": now, "open": len(ok), "new": len(new), "picks": len(ps)}
+            self.last = {"ts": now, "open": len(ok), "placeable": len(avail), "new": len(new), "picks": len(ps)}
             if now - self._logged > 600:
                 self._logged = now
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
         if new:
             # delivery off the caller's thread: a slow Discord post must never hold up the screener
-            threading.Thread(target=self._send, args=(new, [p for p in ok if p["app"] == "underdog_std"]), daemon=True).start()
+            threading.Thread(target=self._send, args=(new, avail), daemon=True).start()
         return new
 
 
     @staticmethod
-    def _send(new: list[dict], open_std: list[dict]) -> None:
-        text = message(new, open_std)
+    def _send(new: list[dict], avail: list[dict]) -> None:
+        text = message(new, avail)
         log.info("PICK ALERT\n%s", text)
-        _notify(f"Pick'em alert: {len(new)} new", text.split("\n")[0][5:])
+        _notify(f"Pick'em alert: {len(avail)} picks", text.split("\n")[0])
         via = ["mac"] + (["discord"] if _discord(text) else [])
         with bt._lock:
             c = conn()
