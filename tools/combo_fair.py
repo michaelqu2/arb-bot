@@ -148,6 +148,10 @@ REG = {
         and r["indep_sharp"] / r["fill_price"] < 1.0,
     "4. every leg a spread, every leg sharp-priced, fair 3%+ over price": lambda r: r["kinds"] == {"spread"}
         and r["indep_sharp"] and r["indep_sharp"] / r["fill_price"] >= 1.03,
+    # 13:50 PT, before its data: all-spread combos priced 35c+ (mostly 2-leg, high-chance legs) made +28.7% Dec 2-13
+    # (+17.7% counting each distinct combo once, +23.5% without Dec 4; both halves up), vs -4.5% for 35c+ all-winner
+    "5. every leg a spread, priced 35c+": lambda r: r["ts"] >= 1797198600.0 and r["kinds"] == {"spread"} and r["fill_price"] >= .35,
+    "6. every leg a winner, priced 35c+ (control)": lambda r: r["ts"] >= 1797198600.0 and r["kinds"] == {"winner"} and r["fill_price"] >= .35,
 }
 
 

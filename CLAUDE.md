@@ -6621,3 +6621,13 @@ had a leg whose sharp price was taken in play (our in-play sharp copy lags). Leg
 both prices, results cache data/combo_leg_results.json): when our sharp price is 5%+ above Kalshi's, Kalshi was right
 (in play: sharp 49.2%, Kalshi 41.2%, won 41.0%); Kalshi's Brier score beat the sharp copy in every disagreement group,
 pre-game included. So the "under fair" gap is mostly our sharp price being stale/off, not Kalshi mispricing.
+All-spread combos, deeper (same day; Michael: "no way spread gives so much more profit"): of the +21% (730 combos),
+much is repeats and one day - each distinct combo once +9.7% (-6..+26), without the top 1/3/5 games +8%/+1%/-2%;
+Dec 4 alone 53 won vs 27.8 expected. But one part held: all-spread combos priced 35c+ (mostly 2 legs) +28.7%
+(+13..+45; +17.7% once per distinct combo; +23.5% without Dec 4; both halves up), vs -4.5% for all-winner combos at
+35c+. Leg level (every leg in settled combo requests, results cache data/combo_leg_results.json): spread legs priced
+70c+ won 85.9% vs 82.3% (+4.4%, +0.6..+8.2, 568 games, both halves up; NCAAF +17%, NHL +5%, soccer +6%, NCAAMB +3.5%,
+NBA +1%, NFL -3%), while winner legs 70c+ -0.6% and total legs 70c+ -1.7%. Fits a favourite-longshot tilt on Kalshi's
+spread LADDERS (likely rungs underpriced, longshot rungs overpriced - spread legs under 50c / big-margin rungs lose).
+Registered: spread_legs test C (spread legs 70-90c, from 13:50 PT) and combo_fair tests 5/6 (all-spread 35c+ vs
+all-winner 35c+ control).

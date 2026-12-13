@@ -215,7 +215,12 @@ REG_TS = 1797195000.0          # 2026-12-13 12:50 PT
 REG = {"A. NHL favourite -1.5 covers": lambda o, fav, res: "NHLSPREAD" in o["ticker"] and res["strike"] == 1.5
        and fav.get(o["event"]) == team_of(o["ticker"]) and o["side"] == "yes",
        "B. NCAAMB favourite covers": lambda o, fav, res: o["ticker"].startswith("KXNCAAMBSPREAD")
-       and fav.get(o["event"]) == team_of(o["ticker"]) and o["side"] == "yes"}
+       and fav.get(o["event"]) == team_of(o["ticker"]) and o["side"] == "yes",
+       # added 13:50 PT the same day, before any of its data: spread legs priced 70-90c (either side, full game) won
+       # 85.9% vs 82.3% priced in Dec 2-13 combo requests (+4.4%, 568 games, both halves up); winner / total legs at
+       # 70c+ did not (-0.6% / -1.7%). Judged from games starting after C_TS.
+       "C. any spread leg priced 70-90c": lambda o, fav, res: o["start"] >= C_TS and .70 <= p_taken(o) < .90}
+C_TS = 1797198600.0            # 2026-12-13 13:50 PT
 
 
 def registered(obs, res, fav):
