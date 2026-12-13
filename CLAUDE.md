@@ -6615,3 +6615,9 @@ leg (11,212 different-game combos), (C) Kalshi legs corrected by the priced legs
 parlay fair (45 so far). Result: no link between "priced under fair" and winning - buyers lose ~10-20% in nearly every
 band, cheaper-than-fair bands included; the only group with both halves up and range above 0 is "only NHL" (the streak).
 Registered forward tests 1-4 from 13:10 PT (REG_TS, 100 games each), now that Pinnacle alternates price far more legs.
+Follow-up, why "3%+ under fair" combos lose (2,184 different-game combos): wins happened 401 vs 486 the sharp fair
+said, 440 Kalshi's legs said, 427 the price paid said - the sharp fair was the one that was wrong. 80% of those combos
+had a leg whose sharp price was taken in play (our in-play sharp copy lags). Leg level (26,651 settled combo legs with
+both prices, results cache data/combo_leg_results.json): when our sharp price is 5%+ above Kalshi's, Kalshi was right
+(in play: sharp 49.2%, Kalshi 41.2%, won 41.0%); Kalshi's Brier score beat the sharp copy in every disagreement group,
+pre-game included. So the "under fair" gap is mostly our sharp price being stale/off, not Kalshi mispricing.
