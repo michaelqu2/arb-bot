@@ -45,14 +45,17 @@ def test_placeable_needs_a_partner_from_another_game():
     assert len(al.placeable([a, same, b])) == 3
     s1 = pick(bkey="e3|s", event_id="e3", app="underdog", mult=1.9, be=pt.breakeven("underdog"))
     assert al.placeable([a, s1]) == [s1]                               # a lone entry pick doesn't count, a single does
-    assert not al.ready([s1]) and al.ready(al.placeable([a, b]))
+    assert al.ready([s1]) and al.ready(al.placeable([a, b]))          # a lone single can go out on its own
+    assert not al.ready(al.placeable([a]))
 
 
 def test_message_lists_all_picks_and_the_best_entry():
     a, b = pick(), pick(bkey="e2|x", event_id="e2", player="Bo Other", edge=0.05)
-    txt = al.message([b], [a, b])
-    assert txt.startswith("2 picks available (1 new)")
-    assert "NEW: Bo Other" in txt and "still open: Al Player" in txt and "ENTRY (2-pick, standard): Bo Other" in txt
+    s1 = pick(bkey="e3|s", event_id="e3", app="underdog", player="Cy Single", mult=1.9, be=pt.breakeven("underdog"))
+    txt = al.message([b, s1], [a, b, s1])
+    assert txt.startswith("Underdog alert · 3 picks · $10 each")
+    assert "2-PICK ENTRY\n• Bo Other" in txt and "• Al Player" in txt and "SINGLE\n• Cy Single" in txt and "pays 1.90x" in txt
+    assert txt.count("NEW") == 2 and "MORE ENTRY PICKS" not in txt
 
 
 def _setup(tmp_path, monkeypatch, picks):

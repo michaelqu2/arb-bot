@@ -101,8 +101,9 @@ def placeable(ok: list[dict]) -> list[dict]:
 
 
 def ready(avail: list[dict]) -> bool:
-    """An alert goes out only with 2+ placeable picks from at least 2 different games. Pure."""
-    return len(avail) >= MIN_PICKS and len({p["event_id"] for p in avail}) >= 2
+    """An alert goes out with 2+ placeable picks from at least 2 different games - or with any own-price single, which
+    can be placed on its own (2026-12-13, Michael: "if there's a single underdog pick send that too"). Pure."""
+    return any(p["app"] == "underdog" for p in avail) or (len(avail) >= MIN_PICKS and len({p["event_id"] for p in avail}) >= 2)
 
 
 def best_pair(std: list[dict]):
@@ -115,21 +116,39 @@ def best_pair(std: list[dict]):
     return None
 
 
+def _short(p: dict) -> str:
+    return f"{p['player']} {p['side'].title()} {p['line']:g} {p['stat']}"
+
+
+def _info(p: dict, new: set) -> str:
+    when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M %p")
+    tag = " · NEW" if p["bkey"] in new else ""
+    return (f"   {p['game']} · {p['league']} · {when}\n"
+            f"   hits {100 * p['p_best']:.0f}% (needs {100 * p['be'] / p['mult']:.0f}%) · edge +{100 * p['edge']:.1f}%{tag}")
+
+
 def message(new: list[dict], avail: list[dict]) -> str:
-    """One alert: every placeable pick (new ones marked), the best 2-pick entry, and singles. Pure."""
+    """One clean alert (2026-12-13, Michael: "make the alert message cleaner"): the best 2-pick entry, singles, then
+    any other entry picks. Pure."""
     keys = {p["bkey"] for p in new}
-    lines = [f"{len(avail)} picks available ({len(new)} new) - suggested ${UNIT:g} each"]
-    for p in sorted(avail, key=lambda p: -p["edge"]):
-        lines.append(("NEW: " if p["bkey"] in keys else "still open: ") + pick_text(p))
-    pair = best_pair([p for p in avail if p["app"] == "underdog_std"])
+    out = [f"Underdog alert · {len(avail)} pick{'s' if len(avail) != 1 else ''} · ${UNIT:g} each"]
+    std = [p for p in avail if p["app"] == "underdog_std"]
+    pair = best_pair(std)
     if pair:
-        a, b = pair
-        lines.append(f"ENTRY (2-pick, standard): {a['player']} {a['side'].title()} {a['line']:g} {a['stat']} + "
-                     f"{b['player']} {b['side'].title()} {b['line']:g} {b['stat']} -> ${UNIT:g}")
-    singles = [p for p in avail if p["app"] == "underdog"]
+        out += ["", "2-PICK ENTRY"]
+        for p in pair:
+            out += [f"• {_short(p)}", _info(p, keys)]
+    singles = sorted((p for p in avail if p["app"] == "underdog"), key=lambda p: -p["edge"])
     if singles:
-        lines.append("SINGLES: " + "; ".join(f"{p['player']} {p['side'].title()} {p['line']:g} {p['stat']} ${UNIT:g}" for p in singles))
-    return "\n".join(lines)
+        out += ["", "SINGLE" + ("S" if len(singles) > 1 else "")]
+        for p in singles:
+            out += [f"• {_short(p)} · pays {p['mult']:.2f}x", _info(p, keys)]
+    rest = [p for p in sorted(std, key=lambda p: -p["edge"]) if not pair or p not in pair]
+    if rest:
+        out += ["", "MORE ENTRY PICKS (pair any two from different games)"]
+        for p in rest:
+            out += [f"• {_short(p)}", _info(p, keys)]
+    return "\n".join(out)
 
 
 def _notify(title: str, text: str) -> None:
@@ -229,8 +248,8 @@ class Alerts:
     def _send(new: list[dict], avail: list[dict]) -> None:
         text = message(new, avail)
         log.info("PICK ALERT\n%s", text)
-        _notify(f"Pick'em alert: {len(avail)} picks", text.split("\n")[0])
-        via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage("Pick'em alert\n" + text) else [])
+        _notify("Underdog alert", text.split("\n")[0])
+        via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage(text) else [])
         with bt._lock:
             c = conn()
             c.executemany("UPDATE pick_alerts SET sent=? WHERE bkey=?", [(",".join(via), p["bkey"]) for p in new])
