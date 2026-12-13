@@ -6598,3 +6598,12 @@ Two patterns, both halves positive: NHL favourite -1.5 covers (priced 38.8%, won
 326 games, z 2.0). Registered as forward tests A/B from 2026-12-13 12:50 PT (REG_TS), 100 games each. Key point for
 combos: the ~3% markup is per COMBO, so a per-leg edge e compounds to ~(1+e)^k/1.03 - 1. Caveat: only legs someone put
 in a combo are observed.
+Same day (Michael: "also incorporate polymarket", "add pinnacle alternative lines too"): `owls_pinnacle._add_alts` keeps
+Pinnacle's ALTERNATE spreads/totals as entry["alts"]["pinnacle"] (both sides' entries, props' alts shape);
+`ev_screener.kalshi_leg_fairs` uses a sharp alternate at the exact line when no sharp main line matches (`alt: True`) and
+takes a `venue`; `save_kalshi_leg_fairs` also writes data/pm_leg_fair.json (Polymarket slug -> long side's chance), which
+`pm_combo_watch` stores on each leg (`sharp_p`, side taken). First run: 422 Kalshi legs priced (105 from alternates),
+811 Polymarket (312 from alternates). `tools/spread_legs.py` adds a "price vs sharp fair" section; `--pm` runs the same
+study on Polymarket spread legs (results cache data/pm_spread_leg_results.json). First Kalshi check (main lines only,
+3,361 legs): Kalshi spreads sit within 2% of sharp fair 7 times in 10 and cheaper-than-fair legs did NOT win more;
+"10%+ cheaper" lost badly (stale sharp prices).

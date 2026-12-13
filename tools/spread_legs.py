@@ -44,8 +44,10 @@ def load_obs():
             if k in seen:
                 continue
             seen.add(k)
+            sp = lg.get("sharp_p_yes")
             obs.append({"ts": ts, "ticker": lg["ticker"], "event": lg["event"], "side": lg["side"],
-                        "bid": lg["yes_bid"], "ask": lg["yes_ask"], "live": lg.get("live"), "start": lg.get("start")})
+                        "bid": lg["yes_bid"], "ask": lg["yes_ask"], "live": lg.get("live"), "start": lg.get("start"),
+                        "fair": None if sp is None else (sp if lg["side"] == "yes" else 1 - sp)})
     return obs
 
 
@@ -198,6 +200,7 @@ def main():
     for _, name, v in sorted(found, key=lambda x: -x[0])[:25]:
         line(name[:34], v)
     print(f"\n({len(found)} of the two-condition groups had both halves above zero)")
+    fair_view("KALSHI", [o for o in rows if o.get("fair")])
     registered(obs, res, fav)
 
 
@@ -239,5 +242,83 @@ def registered(obs, res, fav):
               f"{m + 1.96 * se:+.1%})  as a 3-leg combo ~{(1 + m) ** 3 / 1.03 - 1:+.0%}")
 
 
+# --- Polymarket US (2026-12-13, Michael: "also incorporate polymarket with kalshi too") ----------------------------
+PM_DB = os.path.join(os.path.dirname(__file__), "..", "data", "pm_combo_watch.db")
+PM_CACHE = os.path.join(os.path.dirname(__file__), "..", "data", "pm_spread_leg_results.json")
+
+
+def pm_results(slugs):
+    """{slug: {"long": settled value of the long side or None, "sign": "+"/"-" of the covering line, "status"}}, cached."""
+    import re
+    from bot import pm_combo_watch as pm
+    cache = json.load(open(PM_CACHE)) if os.path.exists(PM_CACHE) else {}
+    todo = [x for x in slugs if x not in cache or cache[x].get("long") is None]
+    now = time.time()
+    for i, slug in enumerate(todo):
+        try:
+            m = pm.market(slug, now, max_age=0) or {}
+        except Exception:  # noqa: BLE001 - leave it for next time
+            continue
+        mm = re.search(r"covers? an? ([+-])\s*\d", m.get("description") or "")
+        cache[slug] = {"long": pm.leg_value(slug, "long", now), "sign": mm.group(1) if mm else None}
+        time.sleep(0.25)
+        if i % 200 == 199:
+            json.dump(cache, open(PM_CACHE, "w"))
+    json.dump(cache, open(PM_CACHE, "w"))
+    return cache
+
+
+def pm_main():
+    from bot import pm_combo_watch as pm
+    c = sqlite3.connect(PM_DB)
+    seen, obs = set(), []
+    for ts, legs_s in c.execute("SELECT ts, legs FROM rfq WHERE legs LIKE '%spread%'"):
+        for lg in json.loads(legs_s):
+            if "spread" not in (lg.get("type") or ""):
+                continue
+            k = (lg["slug"], lg["side"], int(ts // 3600))
+            if k in seen:
+                continue
+            seen.add(k)
+            obs.append({"ts": ts, "slug": lg["slug"], "side": lg["side"], "p": (lg["bid"] + lg["ask"]) / 2, "pa": lg["ask"],
+                        "live": None if not lg.get("start") else ts >= lg["start"], "fair": lg.get("sharp_p"),
+                        "game": pm.game_of(lg["slug"]), "lg": pm.league_of(lg["slug"])})
+    res = pm_results(sorted({o["slug"] for o in obs}))
+    rows = []
+    for o in obs:
+        r = res.get(o["slug"]) or {}
+        if r.get("long") is None or not .02 < o["p"] < .98:
+            continue
+        v = r["long"] if o["side"] == "long" else 1 - r["long"]
+        fav = None if not r.get("sign") else (r["sign"] == "-") == (o["side"] == "long")
+        rows.append(o | {"won": v, "fav": fav})
+    print(f"\nPOLYMARKET US: {len(rows)} settled spread-leg observations, {len({o['game'] for o in rows})} games "
+          f"(one per leg per hour; price = mid)")
+    G = [("all", lambda o: True), ("favourite covers", lambda o: o["fav"] is True), ("favourite doesn't", lambda o: o["fav"] is False),
+         ("pre-game", lambda o: o["live"] is False), ("in play", lambda o: o["live"] is True)]
+    for lo, hi in ((0, .25), (.25, .45), (.45, .55), (.55, .75), (.75, 1)):
+        G.append((f"price {lo:.0%}-{hi:.0%}", lambda o, lo=lo, hi=hi: lo <= o["p"] < hi))
+    for lg in ("CBB", "NBA", "NFL", "NHL", "CFB", "WCBB", "UCL"):
+        G.append((f"league {lg}", lambda o, lg=lg: o["lg"] == lg))
+    for lg in ("CBB", "NHL"):
+        G.append((f"{lg} favourite covers", lambda o, lg=lg: o["lg"] == lg and o["fav"] is True))
+    for name, f in G:
+        line(name, [o for o in rows if f(o)])
+    fair_view("POLYMARKET US", [o for o in rows if o.get("fair")])
+
+
+def fair_view(title, rows):
+    """Do legs priced under the sharp books' fair price win more? (fair recorded from 2026-12-13 for Polymarket and
+    alternate Kalshi rungs; Kalshi main lines since 2026-12-02)."""
+    print(f"\n{title}: price vs sharp fair - {len(rows)} legs with a fair price")
+    E = lambda o: o["fair"] / o["p"] - 1   # noqa: E731
+    for lo, hi in ((-9, -.05), (-.05, -.02), (-.02, .02), (.02, .05), (.05, .10), (.10, 9)):
+        line(f"fair vs mid {lo:+.0%}..{hi:+.0%}", [o for o in rows if lo <= E(o) < hi])
+    line("fair above the ASK", [o | {"p": o["pa"]} for o in rows if o["fair"] > o["pa"]])
+
+
 if __name__ == "__main__":
-    main()
+    if "--pm" in sys.argv:
+        pm_main()
+    else:
+        main()

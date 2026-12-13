@@ -112,9 +112,29 @@ def market(slug: str, now: float, max_age: float = MARKET_CACHE_S) -> dict | Non
     return m
 
 
+LEG_FAIR_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "pm_leg_fair.json")
+LEG_FAIR_MAX_AGE_S = 600
+_fair = {"mtime": 0.0, "legs": {}, "ts": 0.0}
+
+
+def leg_fairs(now: float) -> dict:
+    """The tracker's sharp no-vig chance per Polymarket US market slug ({slug: {"p_yes" = LONG side's chance, ...}},
+    bot/ev_screener.save_kalshi_leg_fairs, 2026-12-13), when the file is fresh."""
+    try:
+        mt = os.path.getmtime(LEG_FAIR_FILE)
+        if mt != _fair["mtime"]:
+            with open(LEG_FAIR_FILE) as f:
+                d = json.load(f)
+            _fair.update(mtime=mt, legs=d.get("legs") or {}, ts=d.get("ts") or 0.0)
+    except (OSError, ValueError):
+        return {}
+    return _fair["legs"] if now - _fair["ts"] <= LEG_FAIR_MAX_AGE_S else {}
+
+
 def leg_prices(legs: list[dict], now: float) -> list[dict] | None:
     """Each leg's chance as taken from its long bid/ask; None if any leg isn't open and two-sided."""
     out = []
+    fairs = leg_fairs(now)
     for lg in legs:
         m = market(lg["symbol"], now)
         if not m or m.get("closed") or not m.get("active"):
@@ -126,6 +146,9 @@ def leg_prices(legs: list[dict], now: float) -> list[dict] | None:
         out.append({"slug": lg["symbol"], "side": "long" if long else "short", "bid": bid if long else 1 - ask,
                     "ask": ask if long else 1 - bid, "type": m.get("sportsMarketType") or m.get("marketType"),
                     "start": _start(m)})
+        f = fairs.get(lg["symbol"])
+        if f:                                # sharp fair for the side taken (2026-12-13)
+            out[-1].update(sharp_p=f["p_yes"] if long else 1 - f["p_yes"], sharp_n=f.get("n_sharp"), sharp_alt=f.get("alt"))
     return out
 
 

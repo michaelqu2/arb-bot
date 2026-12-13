@@ -225,6 +225,43 @@ def _period_ok(per: str, markets: list[dict], code: int) -> bool:
     return whole > 0 and lo <= part / whole <= hi
 
 
+# Pinnacle's ALTERNATE spreads and totals (2026-12-13, Michael: price every Kalshi spread rung against a sharp fair
+# price, not just the main line). Kept beside the main price as entry["alts"]["pinnacle"] = [[line, this side's
+# american, other side's american, updated], ...] - the same shape bot/owls_books.py uses for props - on BOTH sides'
+# entries (home spread rows carry the home line). Nothing on the board reads game-line alts except
+# ev_screener.kalshi_leg_fairs (combo legs); the main line is untouched.
+def _add_alts(ev: dict, m: dict, pmap: dict, upd_iso: str | None) -> int:
+    n = 0
+    fresh: dict = {}
+    for x in m.get("markets") or []:
+        per = pmap.get(x.get("period"))
+        prices = x.get("prices") or []
+        if not x.get("isAlternate") or x.get("status", "open") != "open" or not per or len(prices) != 2:
+            continue
+        by = {p.get("designation"): p for p in prices}
+        t = x.get("type")
+        if t == "spread" and set(by) == {"home", "away"}:
+            sides = (("home", "away"), ("away", "home"))
+            ids = {d: f"points-{d}-{per}-sp-{d}" for d in ("home", "away")}
+        elif t == "total" and set(by) == {"over", "under"}:
+            sides = (("over", "under"), ("under", "over"))
+            ids = {d: f"points-all-{per}-ou-{d}" for d in ("over", "under")}
+        else:
+            continue
+        for d, o in sides:
+            a, b = _am(by[d].get("price")), _am(by[o].get("price"))
+            if a is None or b is None or by[d].get("points") is None:
+                continue
+            fresh.setdefault(ids[d], []).append([float(by[d]["points"]), a, b, upd_iso])
+    for odd_id, rows in fresh.items():
+        entry = ev["odds"].get(odd_id)
+        if entry is None:
+            continue                        # no main line for this market on the board: nothing to sit beside
+        entry.setdefault("alts", {})["pinnacle"] = rows
+        n += len(rows)
+    return n
+
+
 def add_games(league: str, events: list[dict], data: dict, upd_iso: str | None = None) -> int:
     """Pinnacle's main (non-alternate) game lines into the matching board events: full game
     where the board has no Pinnacle price, plus halves / quarters / periods and team totals.
@@ -243,6 +280,7 @@ def add_games(league: str, events: list[dict], data: dict, upd_iso: str | None =
             for p in m.get("participants") or []:
                 if p.get("alignment") in ("home", "away") and p.get("name"):
                     ev["teams"][p["alignment"]]["names"]["school"] = p["name"]
+        n += _add_alts(ev, m, pmap, upd_iso)
         mks = [x for x in m.get("markets") or [] if not x.get("isAlternate") and x.get("status", "open") == "open"]
         for x in mks:
             per = pmap.get(x.get("period"))

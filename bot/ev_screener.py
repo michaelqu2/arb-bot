@@ -1337,7 +1337,7 @@ def fair_by_bet_key(events: list[dict], sharp_books=None) -> dict:
 KALSHI_LEG_FAIR_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "kalshi_leg_fair.json")
 
 
-def kalshi_leg_fairs(events: list[dict], quotes: list[dict], sharp_books=None) -> dict:
+def kalshi_leg_fairs(events: list[dict], quotes: list[dict], sharp_books=None, venue: str = "kalshi_bot") -> dict:
     """{Kalshi ticker: {"p_yes", "n_sharp", "books", "event_id", "odd_id", "line", "live"}}: the
     sharp books' no-vig chance (power method, same weights as everywhere) that each Kalshi market
     matched to a game settles YES - at exactly that market's line. For bot/combo_watch.py, which
@@ -1348,7 +1348,7 @@ def kalshi_leg_fairs(events: list[dict], quotes: list[dict], sharp_books=None) -
     out = {}
     for q in quotes:
         tk = q.get("ref")
-        if q.get("venue") != "kalshi_bot" or not tk or tk in out or q.get("side") not in ("yes", "no"):
+        if q.get("venue") != venue or not tk or tk in out or q.get("side") not in ("yes", "no", "long", "short"):
             continue
         ev = by_ev.get(q.get("event_id"))
         odds = (ev or {}).get("odds") or {}
@@ -1364,23 +1364,44 @@ def kalshi_leg_fairs(events: list[dict], quotes: list[dict], sharp_books=None) -
                 p = devig.power_two_way(1 / qa[b][1], 1 / qb[b][1])
                 if p is not None:
                     ps[b] = p
+        alt = False
+        if not ps and q.get("line") is not None:
+            # no sharp main line at this number: the sharp books' ALTERNATE line at exactly it (Pinnacle's, from
+            # bot/owls_pinnacle._add_alts) - 2026-12-13, so alternate Kalshi spread / total rungs get a fair price too
+            for b, rows in (entry.get("alts") or {}).items():
+                if b not in sharp_books:
+                    continue
+                for r in rows:
+                    if r[2] is not None and same(r[0], q.get("line")):
+                        da, db = american_to_decimal(r[1]), american_to_decimal(r[2])
+                        if da and db and (p := devig.power_two_way(1 / da, 1 / db)) is not None:
+                            ps[b], alt = p, True
         if not ps:
             continue
         p = sum(v * SHARP_WEIGHTS.get(b, 1.0) for b, v in ps.items()) / sum(SHARP_WEIGHTS.get(b, 1.0) for b in ps)
         st = ev.get("status") or {}
-        out[tk] = {"p_yes": p if q["side"] == "yes" else 1 - p, "n_sharp": len(ps), "books": sorted(ps),
+        # p_yes = chance the market's YES (Kalshi) / LONG (Polymarket) side wins
+        out[tk] = {"p_yes": p if q["side"] in ("yes", "long") else 1 - p, "n_sharp": len(ps), "books": sorted(ps), "alt": alt,
                    "event_id": q.get("event_id"), "odd_id": q["odd_id"], "line": q.get("line"),
                    "live": bool(st.get("live") or st.get("started"))}
     return out
 
 
+PM_LEG_FAIR_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "pm_leg_fair.json")
+
+
 def save_kalshi_leg_fairs(events: list[dict], quotes: list[dict], now: float) -> int:
-    legs = kalshi_leg_fairs(events, quotes)
-    tmp = KALSHI_LEG_FAIR_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"ts": now, "legs": legs}, f)
-    os.replace(tmp, KALSHI_LEG_FAIR_FILE)
-    return len(legs)
+    """Kalshi legs -> data/kalshi_leg_fair.json (bot/combo_watch.py); Polymarket US legs, keyed by market slug with
+    p_yes = the LONG side's chance -> data/pm_leg_fair.json (bot/pm_combo_watch.py, 2026-12-13)."""
+    n = 0
+    for venue, path in (("kalshi_bot", KALSHI_LEG_FAIR_FILE), ("polymarket_bot", PM_LEG_FAIR_FILE)):
+        legs = kalshi_leg_fairs(events, quotes, venue=venue)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"ts": now, "legs": legs}, f)
+        os.replace(tmp, path)
+        n += len(legs)
+    return n
 
 
 GAME_ENTITIES = ("home", "away", "all")
