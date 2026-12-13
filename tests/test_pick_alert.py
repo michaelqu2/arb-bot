@@ -78,3 +78,14 @@ def test_switch_off(monkeypatch):
     assert not importlib.reload(al).enabled()
     monkeypatch.delenv("PICK_ALERTS")
     importlib.reload(al)
+
+
+def test_no_alerts_while_underdog_board_silent(monkeypatch):
+    from bot import pick_alert as pa, pickem_board as pb
+    monkeypatch.setattr(pb.BOARD, "ok_ts", 1000.0)
+    monkeypatch.setattr(pb.BOARD_STD, "ok_ts", 1000.0)
+    assert not pa._board_down(1100.0)
+    assert pa._board_down(1000.0 + pa.BOARD_MAX_SILENCE_S + 1)
+    monkeypatch.setattr(pb.BOARD, "ok_ts", 0.0)
+    monkeypatch.setattr(pb.BOARD_STD, "ok_ts", 0.0)
+    assert not pa._board_down(5000.0)      # never loaded: other checks handle it

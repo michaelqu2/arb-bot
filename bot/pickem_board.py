@@ -292,6 +292,7 @@ class Board:
         self.changed_ts = 0.0       # last time the board actually changed
         self.version = 0
         self.error: str | None = None
+        self.ok_ts = 0.0            # last time Underdog answered (changed or 304)
         self._etag: str | None = None
         self._thread = None
         self.on_change = None
@@ -301,6 +302,7 @@ class Board:
         try:
             board, self._etag = fetch_board(self._etag, self.params)
             self.error = None
+            self.ok_ts = now
             if board is not None:
                 self.picks = parse_board(board)
                 self.version += 1

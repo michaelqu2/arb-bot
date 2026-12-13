@@ -115,6 +115,17 @@ def _discord(text: str) -> bool:
         return False
 
 
+BOARD_MAX_SILENCE_S = 120
+
+
+def _board_down(now: float) -> bool:
+    """Underdog's board hasn't answered for 2+ minutes: its lines may be out of date, so no alerts (2026-12-13, after a
+    network failure left the last good board in place)."""
+    from . import pickem_board as pb
+    ok = max(pb.BOARD.ok_ts, pb.BOARD_STD.ok_ts)
+    return bool(ok) and now - ok > BOARD_MAX_SILENCE_S
+
+
 class Alerts:
     def __init__(self):
         self.sent: set | None = None
@@ -125,7 +136,8 @@ class Alerts:
     def step(self, now: float | None = None) -> list[dict]:
         """Check the pick test's current picks; alert and save the ones newly passing the rule."""
         now = time.time() if now is None else now
-        why = "off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now) else ""
+        why = ("off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now)
+               else "Underdog board not answering" if _board_down(now) else "")
         if why:
             self.last = {"ts": now, "open": 0, "new": 0, "skipped": why}
             return []
