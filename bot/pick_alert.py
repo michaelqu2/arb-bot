@@ -10,7 +10,7 @@ The rule is FIXED here before any alert is sent, so the real-money record is a f
 Each pick is alerted once, and only in an alert with 2+ placeable picks (an entry pick needs a partner from another game). Every alert is saved in `pick_alerts` (data/bet_test.db) with what was shown; the report
 joins it to the pick test (the books' kickoff price for that exact pick) and to entries placed with "I placed it".
 
-Delivery: a Mac notification always; Discord too when PICK_ALERT_DISCORD_WEBHOOK (or SCREENER_DISCORD_WEBHOOK) is set.
+Delivery: a Mac notification always; iMessage to PICK_ALERT_IMESSAGE recipients; Discord too when PICK_ALERT_DISCORD_WEBHOOK (or SCREENER_DISCORD_WEBHOOK) is set.
 Off switch: PICK_ALERTS=0. Nothing is ever placed - you place the bet yourself.
 """
 from __future__ import annotations
@@ -36,6 +36,17 @@ RULE = {"name": "Underdog, clears its bar + exchange agrees, no long shots",
         "lead_s": 600, "held_s": 30}
 UNIT = float(os.getenv("PICK_ALERT_UNIT") or 10)            # suggested $ per entry / single
 WEBHOOK = os.getenv("PICK_ALERT_DISCORD_WEBHOOK") or os.getenv("SCREENER_DISCORD_WEBHOOK") or ""
+# iMessage (2026-12-13, Michael: "lets do imessage"): sent by this Mac's own Messages app to each phone number / Apple ID
+# email in PICK_ALERT_IMESSAGE (comma-separated). Needs the Mac signed into Messages; nothing goes through a third party.
+IMESSAGE_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE") or "").split(",") if x.strip()]
+_IMSG_SCRIPT = """on run argv
+  set msg to item 1 of argv
+  set who to item 2 of argv
+  tell application "Messages"
+    set svc to 1st account whose service type = iMessage
+    send msg to participant who of svc
+  end tell
+end run"""
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS pick_alerts (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT UNIQUE, app TEXT, event_id TEXT, league TEXT,
  game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
@@ -142,6 +153,24 @@ def _discord(text: str) -> bool:
         return False
 
 
+def _imessage(text: str, to: list[str] | None = None) -> list[str]:
+    """Send `text` by iMessage to each recipient; returns the ones that went through."""
+    to = IMESSAGE_TO if to is None else to
+    if not to or sys.platform != "darwin" or os.getenv("PYTEST_CURRENT_TEST"):
+        return []
+    ok = []
+    for who in to:
+        try:
+            r = subprocess.run(["osascript", "-e", _IMSG_SCRIPT, text[:3000], who], capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                ok.append(who)
+            else:
+                log.warning("pick alert: iMessage to %s failed: %s", who[-4:], (r.stderr or "").strip()[:200])
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("pick alert: iMessage failed: %s", e)
+    return ok
+
+
 BOARD_MAX_SILENCE_S = 120
 
 
@@ -201,7 +230,7 @@ class Alerts:
         text = message(new, avail)
         log.info("PICK ALERT\n%s", text)
         _notify(f"Pick'em alert: {len(avail)} picks", text.split("\n")[0])
-        via = ["mac"] + (["discord"] if _discord(text) else [])
+        via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage("Pick'em alert\n" + text) else [])
         with bt._lock:
             c = conn()
             c.executemany("UPDATE pick_alerts SET sent=? WHERE bkey=?", [(",".join(via), p["bkey"]) for p in new])
