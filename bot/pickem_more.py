@@ -186,26 +186,40 @@ class More:
         self.error = {"sleeper": None, "pick6": None}
         self._busy = threading.Lock()
         self.on_pick6 = None              # called with (picks, ts) after each fast Pick6 refresh
+        self.on_sleeper = None            # same for Sleeper (2026-12-13)
+        self.fast: set = set()            # apps refreshed by their own thread - _run() leaves them alone
 
-    def start_pick6(self) -> None:
-        """Refresh Pick6 every PICK6_EVERY_S in its own thread and hand each new board to on_pick6, so its rows
-        are re-priced without waiting for the screener's full scan (2026-12-08; was every 170 s inside the scan)."""
+    def _start_loop(self, app: str, fn, every: float, cb_attr: str) -> None:
+        """Refresh one board every `every` s in its own thread and hand each changed board to the screener."""
+        self.fast.add(app)
+
         def loop():
             last = None
             while True:
                 t0 = time.time()
                 try:
-                    pks = self._pick6()
-                    self.picks["pick6"], self.ts["pick6"], self.error["pick6"] = pks, time.time(), None
-                    sig = max((p.get("updated_ts") or 0 for p in pks), default=0)
-                    if self.on_pick6 and sig != last:
+                    pks = fn()
+                    self.picks[app], self.ts[app], self.error[app] = pks, time.time(), None
+                    sig = (len(pks), max((p.get("updated_ts") or 0 for p in pks), default=0))
+                    cb = getattr(self, cb_attr)
+                    if cb and sig != last:
                         last = sig
-                        self.on_pick6(pks, time.time())
+                        cb(pks, time.time())
                 except Exception as e:  # noqa: BLE001 - keep the last board until it's too old
-                    self.error["pick6"] = str(e)[:160]
-                    log.exception("Pick6 refresh failed")
-                time.sleep(max(1.0, PICK6_EVERY_S - (time.time() - t0)))
-        threading.Thread(target=loop, daemon=True, name="pick6-fast").start()
+                    self.error[app] = str(e)[:160]
+                    log.exception("%s refresh failed", app)
+                time.sleep(max(1.0, every - (time.time() - t0)))
+        threading.Thread(target=loop, daemon=True, name=f"{app}-fast").start()
+
+    def start_pick6(self) -> None:
+        """Pick6 every PICK6_EVERY_S in its own thread (2026-12-08; was every 170 s inside the scan)."""
+        self._start_loop("pick6", self._pick6, PICK6_EVERY_S, "on_pick6")
+
+    def start_sleeper(self) -> None:
+        """Sleeper every SLEEPER_EVERY_S in its own thread (2026-12-13). It used to refresh only from inside the full
+        scan through _run(), which shared one lock with a Pick6 refresh; when that run stalled, Sleeper stopped
+        refreshing and its board aged out to 0 picks (seen live: Sleeper sending ~1,100 usable lines, the board 0)."""
+        self._start_loop("sleeper", self._sleeper, SLEEPER_EVERY_S, "on_sleeper")
 
     def _sleeper(self) -> list[dict]:
         lines = _get("https://api.sleeper.app/lines/available")
@@ -226,7 +240,7 @@ class More:
     def _run(self, now: float) -> None:
         try:
             for app, fn, every in (("sleeper", self._sleeper, SLEEPER_EVERY_S), ("pick6", self._pick6, PICK6_EVERY_S)):
-                if now - self.ts[app] < every:
+                if app in self.fast or now - self.ts[app] < every:
                     continue
                 try:
                     self.picks[app], self.ts[app], self.error[app] = fn(), time.time(), None

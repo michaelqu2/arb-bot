@@ -1847,7 +1847,7 @@ class Screener:
         if not idx:
             return
         from . import pickem_board
-        if app == "pick6":                # 2026-12-08: Pick6 every ~10 s (bot/pickem_more.py), same fast path
+        if app in ("pick6", "sleeper"):   # Pick6 every ~10 s (2026-12-08), Sleeper every 60 s (2026-12-13), same fast path
             rows = pickem_board.match_rows(picks, idx, app, book_name(app), app + "_board")
         else:
             rows = pickem_board.underdog_rows(picks, idx, now, app)
@@ -1890,6 +1890,8 @@ class Screener:
         from . import pickem_more
         pickem_more.MORE.on_pick6 = lambda picks, t: self.on_underdog_board(picks, t, "pick6")
         pickem_more.MORE.start_pick6()
+        pickem_more.MORE.on_sleeper = lambda picks, t: self.on_underdog_board(picks, t, "sleeper")
+        pickem_more.MORE.start_sleeper()
         while True:
             t0 = time.time()
             try:
