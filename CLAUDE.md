@@ -6607,3 +6607,11 @@ takes a `venue`; `save_kalshi_leg_fairs` also writes data/pm_leg_fair.json (Poly
 study on Polymarket spread legs (results cache data/pm_spread_leg_results.json). First Kalshi check (main lines only,
 3,361 legs): Kalshi spreads sit within 2% of sharp fair 7 times in 10 and cheaper-than-fair legs did NOT win more;
 "10%+ cheaper" lost badly (stale sharp prices).
+
+**Combo price vs fair — 2026-12-13** (Michael: "keep testing what types of kalshi combos might be profitable (focus on
+the price line, like how the fair price compared)"). `tools/combo_fair.py`: 87,164 traded+settled Kalshi combos, buyer
+return after the estimated fee by how the price paid compares with (A) Kalshi's legs multiplied, (B) sharp fair on every
+leg (11,212 different-game combos), (C) Kalshi legs corrected by the priced legs' sharp/Kalshi ratios, (D) Owls' same-game
+parlay fair (45 so far). Result: no link between "priced under fair" and winning - buyers lose ~10-20% in nearly every
+band, cheaper-than-fair bands included; the only group with both halves up and range above 0 is "only NHL" (the streak).
+Registered forward tests 1-4 from 13:10 PT (REG_TS, 100 games each), now that Pinnacle alternates price far more legs.
