@@ -6586,3 +6586,15 @@ its own /orderbook (the REST listing lags live books; `live_px` = 1). `pm_combo_
 legs in play / every leg in play (buyer and paper seller); Kalshi's also has "from Dec 13 on" (`LIVE_TS`, order-book
 prices only). `--backfill-live` set n_live on older rows (Kalshi ones keep their listing prices). Note: a backfill
 process matches the watchdog's pgrep pattern, so while one runs the watchdog won't restart that recorder.
+
+**Which spread legs are mispriced — 2026-12-13** (Michael: "a specific category of maybe mispriced spread ... multiple
+mispriced spread that combined together have huge profits"). `tools/spread_legs.py`: every spread leg in a recorded
+Kalshi combo request (combo_watch.db) as a priced observation, settled from Kalshi /markets (cache
+data/spread_leg_results.json), game starts from /milestones (data/spread_leg_starts.json), favourite = the team whose
+PRE-GAME rungs reached the higher price (a first version used in-game prices too, so "favourite" meant the eventual
+winner - fake +15%/-83% results; fixed). Last pre-game price per leg, 8,069 legs / 1,125 games: overall +1.8% vs mid.
+Two patterns, both halves positive: NHL favourite -1.5 covers (priced 38.8%, won 54.9%, 71 games, z 3.0 - but Pinnacle's
++1.5 also lost: 46% won vs 63% fair, so likely a streak, not a Kalshi mispricing) and NCAAMB favourite covers (+7.2%,
+326 games, z 2.0). Registered as forward tests A/B from 2026-12-13 12:50 PT (REG_TS), 100 games each. Key point for
+combos: the ~3% markup is per COMBO, so a per-leg edge e compounds to ~(1+e)^k/1.03 - 1. Caveat: only legs someone put
+in a combo are observed.
