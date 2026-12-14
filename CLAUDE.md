@@ -6691,3 +6691,14 @@ books' chance until the start; Kalshi's result. Report: per filter kickoff edge,
 simulated 2/3/4/6-leg combos (different games, same day, mids x 1.03 + assumed 0.07 fee). Context: all-spread combos by
 leg count (all history, after fee): 2 legs +7% (99 games), 3 +8%, 4 +56% (56 games), 5 +22%, 6+ +58% (52 games) - every
 range includes zero; all combos 5+ legs lose 12-23%. First live scan: 187 legs / 47 games.
+
+**Live combo tests registered — 2026-12-13** (Michael: "we can start testing all of these"). `bot/combo_watch.py`
+REG5 (from REG5_TS = 2026-12-13 23:51 PT, decision at 100 games each, sports legs only): near-locked legs (every leg
+85-97c, different games, a leg in play), buy during a break vs during play (control), every leg a spread with a leg in
+play, sell during a break at legs x1.1/x1.2 vs during play (control). Break detection from Kalshi's own live data:
+GET /milestones (category Sports) -> GET /live_data/{type}/milestone/{id} (cached 15 s per game); `is_break()`:
+basketball/hockey `period_remaining_time` 0:00 or `last_event_is_timeout`, football `clock` 0:00, any status naming a
+half/intermission/break; tennis has no clock -> unknown. Each in-play leg stores `gs` (status/period/clock/score/brk);
+rfq.live_break = 1 all in-play games stopped / 0 some in play / NULL unknown. Every new status wording is logged to
+data/kalshi_game_status.jsonl - check the break rule against it after the first live night (in-progress wording for
+basketball/hockey/football not yet seen when this was written).

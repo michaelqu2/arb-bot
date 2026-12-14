@@ -147,6 +147,41 @@ REG4 = [
 REG4_GAMES = {"s_nfl_sg": 40}       # ~16 NFL games a week: decide at 40 games, not 100
 
 
+# Registered batch 5 - LIVE combos (2026-12-13, Michael: "we can start testing all of these"). Fixed at REG5_TS before
+# any of its data; judged only on combos requested from then on, decision at REG_GAMES games. Sports legs only (no
+# crypto). In-play legs priced from the order book; break = Kalshi's live data says halftime / end of a period /
+# timeout for every in-play leg's game (bot.combo_watch.is_break - its wording is checked against data/kalshi_game_status.jsonl).
+REG5_TS = 1797234686
+def _sports(f): return "OTHER" not in f["leagues"]
+def _mids(r): return [leg_p(lg) for lg in json.loads(r["legs"])]
+REG5 = [
+    ("l_locked", "Live: near-locked legs (every leg 85-97c, different games, a leg in play)", "buyer",
+     lambda r, f: _sports(f) and not r["same_game"] and (r.get("n_live") or 0) >= 1 and all(.85 <= p <= .97 for p in _mids(r))),
+    ("l_break_buy", "Live: buy during a break (every in-play game stopped)", "buyer",
+     lambda r, f: _sports(f) and (r.get("n_live") or 0) >= 1 and r.get("live_break") == 1),
+    ("l_play_buy", "Live: buy during play (control)", "buyer",
+     lambda r, f: _sports(f) and (r.get("n_live") or 0) >= 1 and r.get("live_break") == 0),
+    ("l_spreads", "Live: every leg a spread, a leg in play", "buyer",
+     lambda r, f: f["kinds"] == {"spread"} and (r.get("n_live") or 0) >= 1),
+    ("l_break_sell", "Live: sell during a break at the legs multiplied x1.1 / x1.2", "seller12",
+     lambda r, f: _sports(f) and (r.get("n_live") or 0) >= 1 and r.get("live_break") == 1),
+    ("l_play_sell", "Live: sell during play (control)", "seller12",
+     lambda r, f: _sports(f) and (r.get("n_live") or 0) >= 1 and r.get("live_break") == 0),
+]
+
+
+def reg5_rows(rows: list[dict]) -> dict:
+    out = {k: [] for k, _, _, _ in REG5}
+    for r in rows:
+        if r["ts"] < REG5_TS or not r.get("indep_mid"):
+            continue
+        f = _reg4_facts(r)
+        for k, _, _, rule in REG5:
+            if rule(r, f):
+                out[k].append(r)
+    return out
+
+
 def reg4_rows(rows: list[dict]) -> dict:
     """{key: [rows]} for the batch-4 tests, combos requested from REG4_TS only."""
     out = {k: [] for k, _, _, _ in REG4}
@@ -275,7 +310,7 @@ def conn():
     cols = {r[1] for r in c.execute("PRAGMA table_info(rfq)")}
     for col, typ in (("sharp_legs", "INT"), ("indep_sharp", "REAL"), ("sharp_min_books", "INT"),
                      ("any_live", "INT"), ("fill_legs", "TEXT"), ("fill_mid", "REAL"), ("fill_mid_after", "REAL"),
-                     ("n_live", "INT"), ("live_px", "INT")):
+                     ("n_live", "INT"), ("live_px", "INT"), ("live_break", "INT")):
         if col not in cols:
             c.execute(f"ALTER TABLE rfq ADD COLUMN {col} {typ}")
     return c
@@ -350,7 +385,62 @@ def book_bid_ask(book: dict):
     return (bid, ask) if 0 < ask < 1 and bid <= ask else None
 
 
-def mark_live(legs: list[dict], req_ts: float, starts=None, book=None) -> int:
+_MS: dict = {}            # game -> ((milestone type, id) or None, looked-up ts)
+_GS: dict = {}            # game -> (state, read ts)
+GS_TTL_S = 15
+_GS_SEEN: set = set()
+GS_LOG = os.path.join(os.path.dirname(__file__), "..", "data", "kalshi_game_status.jsonl")
+
+
+def is_break(d: dict) -> bool | None:
+    """Is a game in a stoppage right now - halftime / end of a period / timeout? From Kalshi's live data (2026-12-13).
+    Basketball/hockey report `period_remaining_time` + `last_event_is_timeout`, football `clock` + `quarter`; tennis has
+    no clock (status 'live', `match_status` '2nd_set') - left unknown. None = not a game in progress, or unknown. Pure."""
+    st = (d.get("status") or "").lower()
+    if not st or st in ("scheduled", "closed", "final", "finished") or d.get("widget_status") == "finished":
+        return None
+    if any(w in st for w in ("half", "intermission", "break", "end_of", "timeout")):
+        return True
+    clock = d.get("period_remaining_time", d.get("clock"))
+    if clock is None:
+        return None
+    return bool(d.get("last_event_is_timeout")) or str(clock).strip() in ("0:00", "00:00", "0:00.0", "0")
+
+
+def game_state(event: str, now: float | None = None, fetch=None) -> dict | None:
+    """Kalshi's live game state for a leg's game (period, clock, score, timeout), cached GS_TTL_S; None for markets
+    with no live sports data (crypto, etc.)."""
+    now = now or time.time()
+    fetch = fetch or get
+    g = game_of(event)
+    hit = _GS.get(g)
+    if hit and now - hit[1] < GS_TTL_S:
+        return hit[0]
+    ms = _MS.get(g)
+    if ms is None or (ms[0] is None and now - ms[1] > 3600):
+        j = fetch("/milestones", related_event_ticker=event, limit=5) or {}
+        m = next((m for m in j.get("milestones") or [] if m.get("category") == "Sports"), None)
+        ms = _MS[g] = ((m["type"], m["id"]) if m else None, now)
+    if ms[0] is None:
+        _GS[g] = (None, now)
+        return None
+    d = ((fetch(f"/live_data/{ms[0][0]}/milestone/{ms[0][1]}") or {}).get("live_data") or {}).get("details") or {}
+    st = {"status": d.get("status"), "period": d.get("period", d.get("quarter")), "clock": d.get("period_remaining_time", d.get("clock")),
+          "timeout": d.get("last_event_is_timeout"), "score": [d.get("away_points"), d.get("home_points")],
+          "brk": is_break(d)}
+    key = (d.get("status"), d.get("widget_status"), d.get("period_type"))
+    if key not in _GS_SEEN:                  # every distinct status wording, to check the break rule against
+        _GS_SEEN.add(key)
+        try:
+            with open(GS_LOG, "a") as f:
+                f.write(json.dumps({"ts": now, "event": event, "details": d}) + "\n")
+        except OSError:
+            pass
+    _GS[g] = (st, now)
+    return st
+
+
+def mark_live(legs: list[dict], req_ts: float, starts=None, book=None, state=None) -> int:
     """Tag each leg with its game start and whether it was in play at req_ts; re-price in-play legs from the order
     book (when `book` is given and answers). Returns how many legs were in play."""
     starts = starts or game_start
@@ -361,6 +451,11 @@ def mark_live(legs: list[dict], req_ts: float, starts=None, book=None) -> int:
         lg["live"] = bool(s and s <= req_ts)
         if lg["live"]:
             n += 1
+            if state:
+                try:
+                    lg["gs"] = state(lg["event"])
+                except Exception:  # noqa: BLE001 - game state is a bonus
+                    lg["gs"] = None
             if book:
                 ba = book(lg["ticker"])
                 if ba:
@@ -393,7 +488,7 @@ def record(c, r) -> bool:
     if not legs:
         return False
     req_ts = parse_ts(r["created_ts"])
-    n_live = mark_live(legs, req_ts, book=_book_now)
+    n_live = mark_live(legs, req_ts, book=_book_now, state=game_state)
     games = [game_of(lg["event"]) for lg in legs]
     fairs = leg_fairs()
     sharp = []
@@ -415,8 +510,21 @@ def record(c, r) -> bool:
                min(n for _, n in sharp) if whole else None,
                int(any(lg.get("sharp_live") for lg in legs)) if sharp else None,
                n_live, int(any(lg.get("px") == "book" for lg in legs)) if n_live else 0))
+    c.execute("UPDATE rfq SET live_break=? WHERE id=?", (live_break(legs), r["id"]))
     c.commit()
     return True
+
+
+def live_break(legs: list[dict]) -> int | None:
+    """1 = every in-play leg's game is in a stoppage, 0 = some in-play leg's game is in play, None = no in-play legs
+    or a state is unknown. Pure."""
+    live = [lg for lg in legs if lg.get("live")]
+    if not live:
+        return None
+    b = [(lg.get("gs") or {}).get("brk") for lg in live]
+    if any(x is False for x in b):
+        return 0
+    return 1 if all(x is True for x in b) else None
 
 
 def backfill_live(limit: int | None = None, pace_s: float = 0.2) -> int:
@@ -724,6 +832,16 @@ def report():
         else:
             _seller_line(v, "seller, quote x1.0", 1.0)
             _seller_line(v, "seller, quote x1.1", 1.1)
+    r5 = reg5_rows(rows)
+    print(f"REGISTERED BATCH 5 - LIVE (from {datetime.fromtimestamp(REG5_TS):%b %d %H:%M}):")
+    for k, label, side, _ in REG5:
+        v = r5[k]
+        print(f" {label} - {len({r['first_game'] for r in v})} of {REG_GAMES} games")
+        if side == "buyer":
+            _clustered_fee(v, "buyer")
+        else:
+            _seller_line(v, "seller, quote x1.1", 1.1)
+            _seller_line(v, "seller, quote x1.2", 1.2)
     print("BUYER: wins the traded prices expected vs actual (luck counted per game)")
     _clustered(rows, "all")
     _clustered([r for r in rows if r["same_game"]], "some legs share a game")
