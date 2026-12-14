@@ -6665,3 +6665,16 @@ and answers by iMessage: "used 1 2" (entry from the latest alert, <= 12 h old; "
 the alert report). Refuses started picks, a lone entry pick, same-game entry picks. NEEDS Full Disk Access for the Python
 app (macOS blocks chat.db otherwise; the log says "text replies off" once). State: data/text_replies.json (last message
 ROWID; first run starts from now, never replays old texts).
+
+**Exchange-moves-first recorder — 2026-12-13** (Michael: "kalshi moves and underdog hasn't. usually underdog tends to
+follow up no?" ... "add the recording ... maybe we can increase the opportunity for sleeper"). `bot/follow_rec.py`
+(`R.step`, called next to every `pick_test.T.step`; table `follows` in data/bet_test.db; `python -m bot.follow_rec` =
+report). On each full scan, for each Underdog / Sleeper / Pick6 line: exchanges (pick_test.EXCH) and sportsbooks agreed
+within 2 pts at the app's number at the previous scan (<= 3 min ago), now the exchanges moved 3+ pts, and the app kept
+the same line and payout on the side the move favours -> one record per line+side per 30 min. Follow-ups at the ORIGINAL
+number at 15 s / 1 / 5 / 15 / 60 min (app line + payout, exchanges, sportsbooks), sportsbooks' last chance before the
+start, result. Exchange prices only refresh with a full scan (~1 min), so moves are seen up to a scan late. Earlier
+snapshot study (same day, not this recorder): when an exchange sat 3+ pts above the books, Underdog later moved its line
+against the pick 31% of the time (vs 9% when the exchange was below), but those picks were ~+0.3% at kickoff and the
+books usually moved AWAY from the exchange (38 of 54) - this recorder tests real moves instead. Sleeper is checked every
+15 s now (was 60 s).
