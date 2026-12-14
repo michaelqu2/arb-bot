@@ -1797,6 +1797,12 @@ class Screener:
                 save_kalshi_leg_fairs(all_events, quotes, now)
         except Exception:  # noqa: BLE001
             log.exception("kalshi leg fairs failed")
+        try:                                 # Kalshi spread legs priced like pick'em picks (bot/spread_test.py)
+            if quotes is not None:
+                from . import spread_test
+                spread_test.T.step(all_events, quotes, now)
+        except Exception:  # noqa: BLE001
+            log.exception("spread test failed")
         _t.append(("depth", time.time()))
         try:
             fl = fair_lines(all_events, now=now)

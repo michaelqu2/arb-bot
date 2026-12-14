@@ -6678,3 +6678,16 @@ snapshot study (same day, not this recorder): when an exchange sat 3+ pts above 
 against the pick 31% of the time (vs 9% when the exchange was below), but those picks were ~+0.3% at kickoff and the
 books usually moved AWAY from the exchange (38 of 54) - this recorder tests real moves instead. Sleeper is checked every
 15 s now (was 60 s).
+
+**Kalshi spread legs priced like pick'em — 2026-12-13** (Michael: "do spread leg ... 6 leg or more parlay ... model this
+off pick'em ... multiple sharp book, exchange book, broader"). `bot/spread_test.py` (`T.step(events, quotes, now)` after
+save_kalshi_leg_fairs in the screener scan; table `spread_legs` in data/bet_test.db; `python -m bot.spread_test` =
+report). Every pre-game Kalshi spread rung matched by kalshi_map, both sides (YES = team -L, NO = other team +L): Kalshi's
+mid (live book, else REST listing), every sportsbook's no-vig chance at EXACTLY that number (main lines + Pinnacle
+alternates; plain average, exchanges kept separate), exchanges (Polymarket US, Crypto.com, Novig...) at that number.
+Edge = books' chance / Kalshi mid - 1 (combos are priced off leg mids). Recorded first at 0%+, then the first moment it
+passes each pick'em filter (bar 2% with 3+ books / 4% with 1-2, bar + exchange 2%+, broader, 3+ books 2%+); Kalshi mid and
+books' chance until the start; Kalshi's result. Report: per filter kickoff edge, Kalshi's own mid move, results, and
+simulated 2/3/4/6-leg combos (different games, same day, mids x 1.03 + assumed 0.07 fee). Context: all-spread combos by
+leg count (all history, after fee): 2 legs +7% (99 games), 3 +8%, 4 +56% (56 games), 5 +22%, 6+ +58% (52 games) - every
+range includes zero; all combos 5+ legs lose 12-23%. First live scan: 187 legs / 47 games.
