@@ -53,10 +53,10 @@ def test_message_numbers_every_pick_in_one_list():
     a, b = pick(), pick(bkey="e2|x", event_id="e2", player="Bo Other", edge=0.05)
     s1 = pick(bkey="e3|s", event_id="e3", app="underdog", player="Cy Single", mult=1.9, be=pt.breakeven("underdog"))
     txt = al.message([b, s1], [a, b, s1])
-    assert txt.startswith("Underdog alert · 3 picks · $10 each")
-    assert "1. Bo Other" in txt and "2. Al Player" in txt and "3. Cy Single" in txt and "single 1.90x" in txt
-    assert "Best 2-pick entry: 1 + 2" in txt and 'Reply "used 1 2"' in txt
-    assert txt.count("NEW") == 2 and "MORE ENTRY PICKS" not in txt
+    assert txt.startswith("Underdog · 3 picks · $10")
+    assert "1) Other O20.5 points *" in txt and "2) Player O20.5 points\n" in txt and "3) Single O20.5 points *" in txt
+    assert "1.90x" in txt and "Best: 1+2 · pays 3.50x" in txt and "Placed? Text: 1 2" in txt
+    assert max(len(l) for l in txt.splitlines()) <= 32                 # fits a phone line
 
 
 def _setup(tmp_path, monkeypatch, picks):
@@ -134,8 +134,8 @@ def test_partner_fills_an_entry_but_never_alerts_alone(tmp_path, monkeypatch):
         assert al.conn().execute("SELECT COUNT(*) FROM pick_alerts").fetchone()[0] == 2
     avail = al.placeable([a, same] + al.partners_for([a, same], [near]))
     txt = al.message(new, avail)
-    assert txt.startswith("Underdog alert · 2 picks") and "partner (near break-even)" in txt
-    assert "3. Pa Rtner" in txt and "Best 2-pick entry: 1 + 3" in txt and 'Reply "used 1 3"' in txt
+    assert txt.startswith("Underdog · 2 picks") and "~ partner" in txt
+    assert "3) Rtner O20.5 points ~" in txt and "Best: 1+3 · pays 3.50x" in txt and "Placed? Text: 1 3" in txt
     pair = al.best_pair([p for p in avail if p["app"] == "underdog_std"])
     assert {pair[0]["player"], pair[1]["player"]} == {"Al Player", "Pa Rtner"}
 

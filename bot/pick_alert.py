@@ -157,14 +157,33 @@ def best_pair(std: list[dict]):
     return None
 
 
+_WORDS = [("3-Pointers Made", "3PM"), ("Pts + Rebs + Asts", "PRA"), ("Fantasy Points", "Fantasy"), ("Points", "Pts"),
+          ("Rebounds", "Reb"), ("Assists", "Ast"), ("Blocks", "Blk"), ("Steals", "Stl"), ("Yards", "Yds"),
+          ("Receptions", "Rec"), ("Receiving", "Rec"), ("Rushing", "Rush"), ("Passing", "Pass"), ("Touchdowns", "TDs"),
+          ("Shots on Goal", "SOG"), ("Attempts", "Att"), ("Completions", "Comp"), ("Strikeouts", "Ks")]
+_SUFFIX = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+
+
+def _stat(s: str) -> str:
+    for a, b in _WORDS:
+        s = s.replace(a, b)
+    return s
+
+
+def _last(name: str) -> str:
+    w = [x for x in name.split() if x.lower() not in _SUFFIX]
+    return w[-1] if w else name
+
+
 def _short(p: dict) -> str:
-    return f"{p['player']} {p['side'].title()} {p['line']:g} {p['stat']}"
+    """Narrow enough for a phone line (2026-12-13, Michael: "the text are too long or too wide")."""
+    return f"{_last(p['player'])} {p['side'][:1].upper()}{p['line']:g} {_stat(p['stat'])}"
 
 
 def _info(p: dict, new: set) -> str:
-    when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M %p")
-    return (f"   {p['game']} · {p['league']} · {when}\n"
-            f"   hits {100 * p['p_best']:.0f}% (needs {100 * p['be'] / p['mult']:.0f}%) · edge {100 * p['edge']:+.1f}%")
+    when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M%p").lower()[:-1]
+    tag = f" {p['mult']:.2f}x" if p["app"] == "underdog" else ""
+    return f"   {100 * p['edge']:+.1f}%{tag} · {p['game'].replace(' @ ', '@')} {when}"
 
 
 def ordered(avail: list[dict]) -> list[dict]:
@@ -181,19 +200,31 @@ def message(new: list[dict], avail: list[dict]) -> str:
     keys = {p["bkey"] for p in new}
     picks = ordered(avail)
     n = sum(1 for p in picks if not p.get("partner"))
-    out = [f"Underdog alert · {n} pick{'s' if n != 1 else ''} · ${UNIT:g} each", ""]
+    out = [f"Underdog · {n} pick{'s' if n != 1 else ''} · ${UNIT:g}", ""]
     for i, p in enumerate(picks, 1):
-        kind = (f"single {p['mult']:.2f}x" if p["app"] == "underdog" else "entry pick, partner (near break-even)" if p.get("partner")
-                else "entry pick")
-        out += [f"{i}. {_short(p)}", f"   {kind}" + (" · NEW" if p["bkey"] in keys else ""), _info(p, keys)]
+        mark = "~" if p.get("partner") else "*" if p["bkey"] in keys else ""
+        out += [f"{i}) {_short(p)}{(' ' + mark) if mark else ''}", _info(p, keys)]
     pair = best_pair([p for p in picks if p["app"] == "underdog_std"])
     out.append("")
+    legend = []
+    if any(p["bkey"] in keys and not p.get("partner") for p in picks):
+        legend.append("* new")
+    if any(p.get("partner") for p in picks):
+        legend.append("~ partner")
+    if any(p["app"] == "underdog" for p in picks):
+        legend.append("1.9x = single")
     ex = "1"
     if pair:
         i, j = sorted((picks.index(pair[0]) + 1, picks.index(pair[1]) + 1))
-        out.append(f"Best 2-pick entry: {i} + {j}")
+        x, y = pair
+        pays = x["mult"] * y["mult"]
+        both = x["p_best"] * y["p_best"]
+        out.append(f"Best: {i}+{j} · pays {pays:.2f}x")
+        out.append(f"   both hit {100 * both:.0f}% · edge {100 * (pays * both - 1):+.1f}%")
         ex = f"{i} {j}"
-    out.append(f'Placed it? Reply "used {ex}" (add "$20" for another amount)')
+    if legend:
+        out.append(" · ".join(legend))
+    out.append(f"Placed? Text: {ex}")
     return "\n".join(out)
 
 

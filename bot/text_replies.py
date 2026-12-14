@@ -36,7 +36,7 @@ CHAT_DB = os.path.expanduser(os.getenv("MESSAGES_DB") or "~/Library/Messages/cha
 STATE = os.path.join(os.path.dirname(__file__), "..", "data", "text_replies.json")
 POLL_S = 10
 ALERT_MAX_AGE_S = 12 * 3600           # "used 1 2" refers to the latest alert, if it's from the last 12 hours
-HELP = ('Replies: "used 1 2" = picks 1 and 2 from the latest alert as one entry ($' + f"{al.UNIT:g}" + ' unless you add "$20"; '
+HELP = ('Replies: "1 2" (or "used 1 2") = picks 1 and 2 from the latest alert as one entry ($' + f"{al.UNIT:g}" + ' unless you add "$20"; '
         'add "x6" if the entry pays a different amount). "used 4" = a single. "undo" = remove the last one. '
         '"sync" = what\'s logged today.')
 
@@ -73,9 +73,12 @@ def parse(text: str) -> dict | None:
     if t in ("undo", "help", "sync", "?"):
         return {"cmd": "help" if t == "?" else t}
     m = re.match(r"^(used|use|placed|place|u)\b(.*)$", t)
-    if not m:
+    if m:
+        rest = m.group(2)
+    elif re.fullmatch(r"[\d\s,+&$x.]+", t) and re.search(r"(?<![$x.\d])\d", t):
+        rest = t  # bare numbers ("1 3") mean "used 1 3" (2026-12-13, Michael)
+    else:
         return None
-    rest = m.group(2)
     stake = re.search(r"\$\s*(\d+(?:\.\d+)?)", rest)
     pay = re.search(r"\bx\s*(\d+(?:\.\d+)?)", rest)
     rest = re.sub(r"\$\s*\d+(?:\.\d+)?|\bx\s*\d+(?:\.\d+)?", " ", rest)
