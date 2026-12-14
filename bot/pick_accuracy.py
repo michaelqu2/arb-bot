@@ -121,6 +121,9 @@ FILTERS = [
      and p["p_exch"] * p["mult"] / p["be"] - 1 >= .02),
     ("b3", "3+ books, 2%+", lambda p: p["n_best"] >= 3 and p["edge"] >= .02),
     ("broad", "Broader agreement (2+ books; exchange or DraftKings 2%+ or books within 3 pts)", lambda p: broad(p)),
+    # 2026-12-13 (Michael: "broader is good and good for exchange"): Broader, and an exchange also says 2%+.
+    ("broad_exch", "Broader + exchange agrees (2+ books, 2%+, exchange 2%+)", lambda p: broad(p) and p["p_exch"] is not None
+     and p["p_exch"] * p["mult"] / p["be"] - 1 >= .02),
     # 2026-12-07: found by searching ~800 simple rules on near-even picks (the one with the most picks whose kickoff
     # edge range stayed above zero, besides Broader): +0.9% at kickoff (0..+2), 142 picks / 34 games. A search finds
     # something by luck, so it's a hypothesis - judged only on picks after NHL4_TS.

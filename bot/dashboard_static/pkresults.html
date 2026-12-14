@@ -364,9 +364,10 @@ const usd = x => x == null ? '—' : `${x < 0 ? '−' : '+'}$${Math.abs(x).toLoc
 const cls = x => x == null ? '' : x > 0 ? 'pos' : x < 0 ? 'neg' : '';
 const DAY = 86400;
 const SHORT = {all: 'Every pick at 0%+', bar: 'Clears its bar', bar_exch: 'Bar + exchange agrees', b3: '3+ books, 2%+', broad: 'Broader agreement',
-  nhl4: 'NHL, 4+ books (new test)'};
+  broad_exch: 'Broader + exchange agrees', nhl4: 'NHL, 4+ books (new test)'};
 const TEXT = {all: 'Everything the page showed above 0%', bar: "The page's default safety bar", bar_exch: 'Bar, and an exchange also says 2%+',
   b3: 'Priced by 3+ books, 2%+ edge', broad: '2+ books, plus an exchange, DraftKings or tight agreement',
+  broad_exch: 'Broader, and an exchange also says 2%+',
   nhl4: 'NHL near-even picks priced by 4+ books, any edge - found by a search on Dec 7, counted only from then on'};
 const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', long: 'hide', stake: 10, mode: 'flat', bank: 1000, frac: .25, cap: 3, calBy: 'pk', by: 'app', q: '', shown: 60},
   JSON.parse(localStorage.getItem('pkResults') || '{}'));
