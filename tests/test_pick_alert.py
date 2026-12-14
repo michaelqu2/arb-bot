@@ -106,3 +106,39 @@ def test_no_alerts_while_underdog_board_silent(monkeypatch):
     monkeypatch.setattr(pb.BOARD, "ok_ts", 0.0)
     monkeypatch.setattr(pb.BOARD_STD, "ok_ts", 0.0)
     assert not pa._board_down(5000.0)      # never loaded: other checks handle it
+
+
+def test_partner_rule():
+    near = pick(bkey="e2|n", event_id="e2", edge=0.008, p_exch=0.54, p_best=0.54)
+    assert al.is_partner(near, NOW) and not al.qualifies(near, NOW)
+    assert not al.is_partner(pick(**{**near, "p_exch": 0.52}), NOW)     # exchanges below break-even
+    assert not al.is_partner(pick(**{**near, "edge": -0.005}), NOW)     # under 0%
+    assert not al.is_partner(pick(**{**near, "app": "underdog"}), NOW)  # singles never partner
+    assert not al.is_partner(pick(**{**near, "mult": 2.3}), NOW)        # long shot
+    assert not al.is_partner(pick(), NOW)                               # a pick that passes the rule isn't a "partner"
+
+
+def test_partner_fills_an_entry_but_never_alerts_alone(tmp_path, monkeypatch):
+    monkeypatch.setitem(al.PARTNER, "since", 0.0)
+    a, same = pick(), pick(bkey="e1|y", player="Same Game")
+    near = pick(bkey="e2|n", event_id="e2", player="Pa Rtner", edge=0.008, p_exch=0.54, p_best=0.54)
+    sent = _setup(tmp_path, monkeypatch, [near])
+    al_ = al.Alerts()
+    assert al_.step(NOW) == []                                           # a partner alone: nothing
+    pt.T.now_picks = [a, same, near]
+    new = al_.step(NOW + 5)
+    assert sorted(p["bkey"] for p in new) == sorted([a["bkey"], same["bkey"]])   # the partner isn't "new"
+    with bt._lock:
+        assert al.conn().execute("SELECT COUNT(*) FROM pick_alert_partners").fetchone()[0] == 1
+        assert al.conn().execute("SELECT COUNT(*) FROM pick_alerts").fetchone()[0] == 2
+    avail = al.placeable([a, same] + al.partners_for([a, same], [near]))
+    txt = al.message(new, avail)
+    assert txt.startswith("Underdog alert · 2 picks") and "partner (near break-even)" in txt
+    pair = al.best_pair([p for p in avail if p["app"] == "underdog_std"])
+    assert {pair[0]["player"], pair[1]["player"]} == {"Al Player", "Pa Rtner"}
+
+
+def test_no_partner_needed_when_rule_picks_span_two_games():
+    a, b = pick(), pick(bkey="e2|x", event_id="e2")
+    near = pick(bkey="e3|n", event_id="e3", edge=0.008, p_exch=0.54)
+    assert al.partners_for([a, b], [near]) == []

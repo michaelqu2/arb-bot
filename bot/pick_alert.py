@@ -50,7 +50,10 @@ end run"""
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS pick_alerts (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT UNIQUE, app TEXT, event_id TEXT, league TEXT,
  game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
- n_books INTEGER, basis TEXT, sent TEXT);"""
+ n_books INTEGER, basis TEXT, sent TEXT);
+CREATE TABLE IF NOT EXISTS pick_alert_partners (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT, app TEXT, event_id TEXT, league TEXT,
+ game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
+ n_books INTEGER, basis TEXT, with_bkey TEXT, UNIQUE(bkey, with_bkey));"""
 _schema: set = set()
 
 
@@ -79,6 +82,42 @@ def qualifies(p: dict, now: float) -> bool:
     return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= RULE["exch_edge"]
 
 
+PARTNER = {"since": None, "min_edge": 0.0, "exch_edge": 0.0}   # since = when partners were switched on (set below)
+PARTNER["since"] = 1797224400.0                              # 2026-12-13 20:20 PT
+
+
+def is_partner(p: dict, now: float) -> bool:
+    """A near-miss entry pick that may fill the second slot of an entry next to a pick that passes the rule (2026-12-13,
+    Michael: "lets do exchange"): Underdog standard board, shows 0%+ edge AND the exchanges at 0%+, no long shot, same
+    timing checks. Past picks like this were about break-even at kickoff (0-1% -0.4%, 1-2% 0.0%). A partner never
+    triggers an alert by itself. Pure."""
+    if p["app"] != "underdog_std" or p.get("flags") or p.get("edge") is None or p.get("p_best") is None:
+        return False
+    if p["start"] - now < RULE["lead_s"] or p.get("seen_s", 0) < RULE["held_s"] or p["mult"] / p["be"] >= RULE["max_pay"]:
+        return False
+    if p["edge"] < PARTNER["min_edge"] or qualifies(p, now):
+        return False
+    return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= PARTNER["exch_edge"]
+
+
+def partners_for(ok: list[dict], cands: list[dict]) -> list[dict]:
+    """When the rule's entry picks are all from ONE game (so they can't make an entry), the best partner from another
+    game - at most one per game the rule picks don't cover, best first, up to 3. Pure."""
+    std = [p for p in ok if p["app"] == "underdog_std"]
+    if not std or len({p["event_id"] for p in std}) >= 2:
+        return []
+    games = {p["event_id"] for p in std}
+    out, seen = [], set()
+    for c in sorted(cands, key=lambda c: -c["edge"]):
+        if c["event_id"] in games or c["event_id"] in seen:
+            continue
+        seen.add(c["event_id"])
+        out.append({**c, "partner": True})
+        if len(out) >= 3:
+            break
+    return out
+
+
 def pick_text(p: dict) -> str:
     when = datetime.fromtimestamp(p["start"]).strftime("%a %-I:%M%p")
     app = "Underdog single" if p["app"] == "underdog" else "Underdog entry pick"
@@ -96,7 +135,8 @@ def placeable(ok: list[dict]) -> list[dict]:
     there are 2+ picks available"): an Underdog entry pick only counts when there's another entry pick from a
     DIFFERENT game to pair it with (an entry needs 2); an own-price single always counts. Pure."""
     std = [p for p in ok if p["app"] == "underdog_std"]
-    std = std if len({p["event_id"] for p in std}) >= 2 else []
+    if len({p["event_id"] for p in std}) < 2 or not any(not p.get("partner") for p in std):
+        std = []
     return std + [p for p in ok if p["app"] == "underdog"]
 
 
@@ -108,10 +148,10 @@ def ready(avail: list[dict]) -> bool:
 
 def best_pair(std: list[dict]):
     """The two highest-edge entry picks from different games, or None. Pure."""
-    std = sorted(std, key=lambda p: -p["edge"])
+    std = sorted(std, key=lambda p: (bool(p.get("partner")), -p["edge"]))
     for i, a in enumerate(std):
         for b in std[i + 1:]:
-            if b["event_id"] != a["event_id"]:
+            if b["event_id"] != a["event_id"] and not (a.get("partner") and b.get("partner")):
                 return a, b
     return None
 
@@ -122,7 +162,7 @@ def _short(p: dict) -> str:
 
 def _info(p: dict, new: set) -> str:
     when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M %p")
-    tag = " · NEW" if p["bkey"] in new else ""
+    tag = " · partner (near break-even)" if p.get("partner") else " · NEW" if p["bkey"] in new else ""
     return (f"   {p['game']} · {p['league']} · {when}\n"
             f"   hits {100 * p['p_best']:.0f}% (needs {100 * p['be'] / p['mult']:.0f}%) · edge +{100 * p['edge']:.1f}%{tag}")
 
@@ -131,7 +171,8 @@ def message(new: list[dict], avail: list[dict]) -> str:
     """One clean alert (2026-12-13, Michael: "make the alert message cleaner"): the best 2-pick entry, singles, then
     any other entry picks. Pure."""
     keys = {p["bkey"] for p in new}
-    out = [f"Underdog alert · {len(avail)} pick{'s' if len(avail) != 1 else ''} · ${UNIT:g} each"]
+    n = sum(1 for p in avail if not p.get("partner"))
+    out = [f"Underdog alert · {n} pick{'s' if n != 1 else ''} · ${UNIT:g} each"]
     std = [p for p in avail if p["app"] == "underdog_std"]
     pair = best_pair(std)
     if pair:
@@ -143,7 +184,7 @@ def message(new: list[dict], avail: list[dict]) -> str:
         out += ["", "SINGLE" + ("S" if len(singles) > 1 else "")]
         for p in singles:
             out += [f"• {_short(p)} · pays {p['mult']:.2f}x", _info(p, keys)]
-    rest = [p for p in sorted(std, key=lambda p: -p["edge"]) if not pair or p not in pair]
+    rest = [p for p in sorted(std, key=lambda p: -p["edge"]) if (not pair or p not in pair) and not p.get("partner")]
     if rest:
         out += ["", "MORE ENTRY PICKS (pair any two from different games)"]
         for p in rest:
@@ -219,20 +260,30 @@ class Alerts:
         with pt.T.lock:
             ps = [dict(p) for p in pt.T.now_picks]
         ok = [p for p in ps if qualifies(p, now)]
+        cands = [p for p in ps if is_partner(p, now)] if now >= PARTNER["since"] else []
         with self.lock:
             with bt._lock:
                 c = conn()
                 if self.sent is None:
                     self.sent = {r[0] for r in c.execute("SELECT bkey FROM pick_alerts")}
-                avail = placeable(ok)
-                # a pick with no partner yet waits (not marked sent) until a second placeable pick shows up
-                new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent] if ready(avail) else []
+                avail = placeable(ok + partners_for(ok, cands))
+                # a pick with no partner yet waits (not marked sent) until a second placeable pick shows up;
+                # a partner is never "new" - it can't trigger an alert, only fill a slot
+                new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent and not p.get("partner")] if ready(avail) else []
                 for p in new:
                     self.sent.add(p["bkey"])
                     c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent) "
                               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                               (now, p["bkey"], p["app"], p["event_id"], p["league"], p["game"], p["start"], p["player"], p["stat"], p["odd_id"], p["line"], p["side"],
                                p["mult"], p["be"], p["p_best"], p["p_exch"], p["edge"], p["n_best"], (p.get("detail") or {}).get("basis"), ""))
+                if new:
+                    pair = best_pair([p for p in avail if p["app"] == "underdog_std"])
+                    for q in [p for p in avail if p.get("partner")]:
+                        main = (pair[0] if pair and pair[1] is q else pair[1] if pair and pair[0] is q else new[0])["bkey"]
+                        c.execute("INSERT OR IGNORE INTO pick_alert_partners (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, with_bkey) "
+                                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                  (now, q["bkey"], q["app"], q["event_id"], q["league"], q["game"], q["start"], q["player"], q["stat"], q["odd_id"], q["line"], q["side"],
+                                   q["mult"], q["be"], q["p_best"], q["p_exch"], q["edge"], q["n_best"], (q.get("detail") or {}).get("basis"), main))
                 c.commit()
             self.last = {"ts": now, "open": len(ok), "placeable": len(avail), "new": len(new), "picks": len(ps)}
             if now - self._logged > 600:
@@ -290,6 +341,13 @@ def report_data() -> dict:
         al = [dict(r) for r in c.execute("SELECT * FROM pick_alerts ORDER BY ts")]
         info = {r["bkey"]: dict(r) for r in c.execute(
             "SELECT bkey, close_p, close_done, result, marks FROM picks WHERE bkey IN (SELECT bkey FROM pick_alerts) ORDER BY id")}
+        pr = [dict(r) for r in c.execute(
+            "SELECT a.bkey, a.mult, a.be, k.close_p, k.close_done, k.result FROM pick_alert_partners a LEFT JOIN "
+            "(SELECT bkey, close_p, close_done, result FROM picks WHERE id IN (SELECT MIN(id) FROM picks GROUP BY bkey)) k ON k.bkey = a.bkey "
+            "GROUP BY a.bkey")]
+    pk = [r["close_p"] * r["mult"] / r["be"] - 1 for r in pr if r["close_done"] and r["close_p"] is not None]
+    partners = {"n": len(pr), "kick_n": len(pk), "kick_avg": sum(pk) / len(pk) if pk else None,
+                "graded": sum(r["result"] in ("win", "loss") for r in pr), "won": sum(r["result"] == "win" for r in pr)}
     legs = _placed_legs()
     placed_ids = set()
     for a in al:
@@ -316,7 +374,7 @@ def report_data() -> dict:
             "kick": {"n": len(k), "avg": sum(k) / len(k) if k else None, "pos": sum(x > 0 for x in k)},
             "there_1m": [sum(1 for a in al if a["there_1m"] == 1), sum(1 for a in al if a["there_1m"] is not None)],
             "graded": {"n": len(g), "won": sum(a["result"] == "win" for a in g), "said": sum(a["p"] for a in g)},
-            "entries": ents[::-1], "money": {"placed": len(ents), "settled": len(done), "staked": staked, "returned": won,
+            "partners": partners, "entries": ents[::-1], "money": {"placed": len(ents), "settled": len(done), "staked": staked, "returned": won,
                                              "profit": won - staked, "expected": exp}, "last": A.last}
 
 
@@ -333,6 +391,10 @@ def report() -> None:
     g = d["graded"]
     if g["n"]:
         print(f"  alerted picks graded {g['n']}: won {g['won']} vs {g['said']:.1f} the books said")
+    q = d["partners"]
+    if q["n"]:
+        ke = f", kickoff edge {100 * q['kick_avg']:+.1f}% over {q['kick_n']}" if q["kick_n"] else ""
+        print(f"  partners used {q['n']}{ke}, graded {q['graded']} (won {q['won']})")
     m = d["money"]
     print(f"  your entries since: {m['placed']} placed, {m['settled']} settled, staked ${m['staked']:.2f}, profit ${m['profit']:+.2f} "
           f"(expected ${m['expected']:+.2f} from the books' chances)")

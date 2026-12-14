@@ -6644,3 +6644,13 @@ passes through only GET /screener, /nav.js, /entry.js and /api/screener (Michael
 404, non-GET 403. Published with `tailscale serve --bg --http=80 http://127.0.0.1:8766` (tailnet only; HTTPS certs
 failed to enable). Link: http://michaels-macbook-pro.tail5037e2.ts.net/screener. Friend gets access via Tailscale's
 "Share" on the Mac (admin console). The dashboard itself stays on 127.0.0.1 only.
+
+**Alert partners — 2026-12-13** (Michael: "lets do exchange"). When the rule's entry picks are all from ONE game (seen
+live: four Spurs picks, no alert), `pick_alert.partners_for()` adds up to 3 near-miss partners from other games:
+Underdog standard board, shows 0%+ edge AND exchanges 0%+ (`is_partner`, from `PARTNER["since"]` 20:20 PT). Past
+picks like this: 0-1% -0.4% at kickoff (343 / 99 games), 1-2% 0.0% (124 / 69); "broader" agreement was worse
+(-0.7% / -1.2%). Results matched the kickoff chance for rule picks (68 won vs 68.3). A partner never triggers an
+alert, is never "new", is labelled "partner (near break-even)", and is saved in its own table `pick_alert_partners`
+(the main record in `pick_alerts` stays the rule's picks only; report prints partners separately). iMessage
+temporarily goes to Michael's number only while he checks the new format (the friend's number was removed from
+PICK_ALERT_IMESSAGE; add it back when he says so).
