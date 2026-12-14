@@ -223,9 +223,30 @@ class More:
 
     def _sleeper(self) -> list[dict]:
         lines = _get("https://api.sleeper.app/lines/available")
+        self._note_live(lines)
         sports = {x.get("sport") for x in lines} & set(SLEEPER_SPORTS)
         season = {s: next(x.get("season") for x in lines if x.get("sport") == s) for s in sports}
         return parse_sleeper(lines, {s: sleeper_names(s) for s in sports}, {s: sleeper_dates(s, season[s]) for s in sports})
+
+    def _note_live(self, lines: list[dict]) -> None:
+        """Does Sleeper's public feed carry in-game lines? (2026-12-13, Michael: "is live sleeper possible") Saves a
+        count of lines by game status, at most every 5 minutes, whenever any line isn't pre-game."""
+        now = time.time()
+        if now - getattr(self, "_live_note_ts", 0) < 300:
+            return
+        c: dict = {}
+        for x in lines:
+            k = f"{x.get('sport')}|{x.get('game_status')}|{x.get('status')}"
+            c[k] = c.get(k, 0) + 1
+        if all("|pre_game|" in k for k in c):
+            return
+        self._live_note_ts = now
+        ex = next((x for x in lines if x.get("game_status") != "pre_game"), {})
+        try:
+            with open(os.path.join(_DIR, "live_probe.jsonl"), "a") as f:
+                f.write(json.dumps({"ts": now, "counts": c, "example": ex}) + "\n")
+        except OSError:
+            pass
 
     def _pick6(self) -> list[dict]:
         out = []
