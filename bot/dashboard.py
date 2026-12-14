@@ -525,6 +525,8 @@ def main():
     bet_test.T.start()
     from . import live_pick6
     live_pick6.REC.start()           # live Pick6 lines vs live books, recorded (read-only)
+    from . import text_replies
+    text_replies.R.start()           # "used 1 2" replies to alert texts -> logged entries
     screener_sim.start_live_thread()     # live paper bets: in-play games every few seconds
     print(f"+EV screener: http://127.0.0.1:{args.port}/screener (live once SPORTSGAMEODDS_API_KEY works)")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), _Handler)

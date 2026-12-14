@@ -53,7 +53,8 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS pick_alerts (id INTEGER PRIMARY KEY, ts R
  n_books INTEGER, basis TEXT, sent TEXT);
 CREATE TABLE IF NOT EXISTS pick_alert_partners (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT, app TEXT, event_id TEXT, league TEXT,
  game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
- n_books INTEGER, basis TEXT, with_bkey TEXT, UNIQUE(bkey, with_bkey));"""
+ n_books INTEGER, basis TEXT, with_bkey TEXT, UNIQUE(bkey, with_bkey));
+CREATE TABLE IF NOT EXISTS pick_alert_msgs (id INTEGER PRIMARY KEY, ts REAL, picks TEXT);"""
 _schema: set = set()
 
 
@@ -162,33 +163,37 @@ def _short(p: dict) -> str:
 
 def _info(p: dict, new: set) -> str:
     when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M %p")
-    tag = " · partner (near break-even)" if p.get("partner") else " · NEW" if p["bkey"] in new else ""
     return (f"   {p['game']} · {p['league']} · {when}\n"
-            f"   hits {100 * p['p_best']:.0f}% (needs {100 * p['be'] / p['mult']:.0f}%) · edge +{100 * p['edge']:.1f}%{tag}")
+            f"   hits {100 * p['p_best']:.0f}% (needs {100 * p['be'] / p['mult']:.0f}%) · edge {100 * p['edge']:+.1f}%")
+
+
+def ordered(avail: list[dict]) -> list[dict]:
+    """The order picks are numbered in an alert: entry picks best first, then partners, then singles. Pure."""
+    std = sorted((p for p in avail if p["app"] == "underdog_std" and not p.get("partner")), key=lambda p: -p["edge"])
+    par = sorted((p for p in avail if p.get("partner")), key=lambda p: -p["edge"])
+    sgl = sorted((p for p in avail if p["app"] == "underdog"), key=lambda p: -p["edge"])
+    return std + par + sgl
 
 
 def message(new: list[dict], avail: list[dict]) -> str:
-    """One clean alert (2026-12-13, Michael: "make the alert message cleaner"): the best 2-pick entry, singles, then
-    any other entry picks. Pure."""
+    """One numbered list of every pick (2026-12-13, Michael: "have every picks showing up"), the best 2-pick entry as
+    numbers, and how to log what you placed by text reply. Pure."""
     keys = {p["bkey"] for p in new}
-    n = sum(1 for p in avail if not p.get("partner"))
-    out = [f"Underdog alert · {n} pick{'s' if n != 1 else ''} · ${UNIT:g} each"]
-    std = [p for p in avail if p["app"] == "underdog_std"]
-    pair = best_pair(std)
+    picks = ordered(avail)
+    n = sum(1 for p in picks if not p.get("partner"))
+    out = [f"Underdog alert · {n} pick{'s' if n != 1 else ''} · ${UNIT:g} each", ""]
+    for i, p in enumerate(picks, 1):
+        kind = (f"single {p['mult']:.2f}x" if p["app"] == "underdog" else "entry pick, partner (near break-even)" if p.get("partner")
+                else "entry pick")
+        out += [f"{i}. {_short(p)}", f"   {kind}" + (" · NEW" if p["bkey"] in keys else ""), _info(p, keys)]
+    pair = best_pair([p for p in picks if p["app"] == "underdog_std"])
+    out.append("")
+    ex = "1"
     if pair:
-        out += ["", "2-PICK ENTRY"]
-        for p in pair:
-            out += [f"• {_short(p)}", _info(p, keys)]
-    singles = sorted((p for p in avail if p["app"] == "underdog"), key=lambda p: -p["edge"])
-    if singles:
-        out += ["", "SINGLE" + ("S" if len(singles) > 1 else "")]
-        for p in singles:
-            out += [f"• {_short(p)} · pays {p['mult']:.2f}x", _info(p, keys)]
-    rest = [p for p in sorted(std, key=lambda p: -p["edge"]) if (not pair or p not in pair) and not p.get("partner")]
-    if rest:
-        out += ["", "MORE ENTRY PICKS (pair any two from different games)"]
-        for p in rest:
-            out += [f"• {_short(p)}", _info(p, keys)]
+        i, j = sorted((picks.index(pair[0]) + 1, picks.index(pair[1]) + 1))
+        out.append(f"Best 2-pick entry: {i} + {j}")
+        ex = f"{i} {j}"
+    out.append(f'Placed it? Reply "used {ex}" (add "$20" for another amount)')
     return "\n".join(out)
 
 
@@ -299,6 +304,12 @@ class Alerts:
     def _send(new: list[dict], avail: list[dict]) -> None:
         text = message(new, avail)
         log.info("PICK ALERT\n%s", text)
+        keep = ("app", "bkey", "event_id", "odd_id", "league", "game", "start", "player", "stat", "line", "side", "mult", "be", "p_best", "edge", "partner")
+        with bt._lock:
+            c = conn()
+            c.execute("INSERT INTO pick_alert_msgs (ts, picks) VALUES (?, ?)",
+                      (time.time(), json.dumps([{k: p.get(k) for k in keep} for p in ordered(avail)])))
+            c.commit()
         _notify("Underdog alert", text.split("\n")[0])
         via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage(text) else [])
         with bt._lock:

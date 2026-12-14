@@ -6654,3 +6654,14 @@ alert, is never "new", is labelled "partner (near break-even)", and is saved in 
 (the main record in `pick_alerts` stays the rule's picks only; report prints partners separately). iMessage
 temporarily goes to Michael's number only while he checks the new format (the friend's number was removed from
 PICK_ALERT_IMESSAGE; add it back when he says so).
+
+**Numbered alerts + text replies — 2026-12-13** (Michael: "add like a sync command on phone through the text so it tracks
+when picks are used. also have every picks showing up"). An alert is now ONE numbered list (entry picks best first, then
+partners, then singles; each says entry pick / partner / single Nx) + "Best 2-pick entry: i + j"; each alert's list is
+saved in `pick_alert_msgs`. `bot/text_replies.py` (thread in the tracker, TEXT_REPLIES=0 off) reads NEW texts from the
+PICK_ALERT_IMESSAGE numbers in ~/Library/Messages/chat.db (read-only; plain text or the attributedBody blob) every 10 s
+and answers by iMessage: "used 1 2" (entry from the latest alert, <= 12 h old; "$20" stake, "x6" payout override),
+"used 4" (single), "undo", "sync", "help". Entries are saved with bot/entry.save like "I placed it" (graded, counted in
+the alert report). Refuses started picks, a lone entry pick, same-game entry picks. NEEDS Full Disk Access for the Python
+app (macOS blocks chat.db otherwise; the log says "text replies off" once). State: data/text_replies.json (last message
+ROWID; first run starts from now, never replays old texts).
