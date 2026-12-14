@@ -27,7 +27,7 @@ from .pickem_board import _f, norm_name
 log = logging.getLogger("arb_bot.pickem_more")
 
 SLEEPER_STD = 1.78            # Sleeper's standard even pick; an entry's payout is the picks multiplied
-SLEEPER_EVERY_S, PICK6_EVERY_S = 60, 10    # Pick6 was 170 s; 10 s from 2026-12-08 (Owls Hall of Fame, ~80 of 380 requests/min used)
+SLEEPER_EVERY_S, PICK6_EVERY_S = 15, 10    # Sleeper 60 s until 2026-12-13 (15 s: its shaded payouts get corrected fast); Pick6 was 170 s; 10 s from 2026-12-08 (Owls Hall of Fame, ~80 of 380 requests/min used)
 MAX_AGE_S = 900
 _DIR = os.path.join(os.path.dirname(__file__), "..", "data", "sleeper")
 _ET = ZoneInfo("America/New_York")
