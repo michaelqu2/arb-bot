@@ -364,11 +364,18 @@ const usd = x => x == null ? '—' : `${x < 0 ? '−' : '+'}$${Math.abs(x).toLoc
 const cls = x => x == null ? '' : x > 0 ? 'pos' : x < 0 ? 'neg' : '';
 const DAY = 86400;
 const SHORT = {all: 'Every pick at 0%+', bar: 'Clears its bar', bar_exch: 'Bar + exchange agrees', b3: '3+ books, 2%+', broad: 'Broader agreement',
-  broad_exch: 'Broader + exchange agrees', nhl4: 'NHL, 4+ books (new test)'};
+  broad_exch: 'Broader + exchange agrees', nhl4: 'NHL, 4+ books (new test)', sleeper: 'Sleeper, all 0%+ (new)', apps2: 'Same prop on 2+ apps (new)',
+  apps2_b3: '2+ apps, 3+ books (new)', rose: 'Edge rose since shown (new)', stack: 'Player stack (control)', lean: 'Game lean (control)'};
 const TEXT = {all: 'Everything the page showed above 0%', bar: "The page's default safety bar", bar_exch: 'Bar, and an exchange also says 2%+',
   b3: 'Priced by 3+ books, 2%+ edge', broad: '2+ books, plus an exchange, DraftKings or tight agreement',
   broad_exch: 'Broader, and an exchange also says 2%+',
-  nhl4: 'NHL near-even picks priced by 4+ books, any edge - found by a search on Dec 7, counted only from then on'};
+  nhl4: 'NHL near-even picks priced by 4+ books, any edge - found by a search on Dec 7, counted only from then on',
+  sleeper: 'Every near-even Sleeper pick at 0%+. Past: kickoff edge said -3%, results +6% - judge this one by results. Counts from Dec 14',
+  apps2: 'The same prop, number and side was +EV on 2+ apps within 30 minutes. Past: results +9%, won 61.5% vs 57.9% said. Counts from Dec 14',
+  apps2_b3: 'Same prop +EV on 2+ apps, and 3+ books at the number. Past: results +28% (+10..+45), 58 games. Counts from Dec 14',
+  rose: 'The edge grew 2+ pts after the pick first showed (books moved, the app did not), 2+ books. Past: kickoff +1.7%, both halves up. Counts from Dec 14',
+  stack: 'Control: 2+ of one player\'s stats point the same way. Past: nothing (kickoff -2.5%). Counts from Dec 14',
+  lean: 'Control: 4+ players in one game point the same way. Past: nothing (kickoff -2.1%). Counts from Dec 14'};
 const S = Object.assign({filter: 'bar_exch', apps: null, leagues: null, period: 0, minEdge: 0, basis: 'all', long: 'hide', stake: 10, mode: 'flat', bank: 1000, frac: .25, cap: 3, calBy: 'pk', by: 'app', q: '', shown: 60},
   JSON.parse(localStorage.getItem('pkResults') || '{}'));
 let D = null;

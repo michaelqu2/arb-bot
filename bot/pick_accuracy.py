@@ -43,6 +43,7 @@ def basis(p: dict) -> str:
 # under x2.2 -2.3%, x2.2-3 -5.2%, x3-6 -12.8%; Exchange agrees' paper profit came from 4 long shots (-6% without them).
 LONG_PAY = 2.2
 NHL4_TS = 1796688600.0          # 2026-12-07 16:10 PT: the NHL 4+ books test counts from here
+GRP_TS = 1797307800.0           # 2026-12-14 02:10 PT: the grouping tests below count from here
 
 
 def bar(p: dict) -> float:
@@ -81,7 +82,33 @@ def load_all(db: str | None = None) -> dict[str, list[dict]]:
         except ValueError:
             r["books"], r["fbasis"] = {}, None
         out.setdefault(r["bkey"], []).append(r)
+    tag_groups(out)
     return out
+
+
+GROUP_WINDOW_S = 1800
+
+
+def tag_groups(by_key: dict[str, list[dict]]) -> None:
+    """Grouping tags, using only what was known at each moment (2026-12-14, Michael: "other ways to discover volume
+    (grouping picks and stuff)"). On every recorded moment:
+      g_apps    = how many apps showed this same prop (game, stat, number, side) at 0%+ in the last 30 minutes, itself included;
+      g_stats   = how many of this player's stats pointed the same way (all overs / all unders) in the last 30 minutes;
+      g_players = how many players in this game had a pick the same way in the last 30 minutes;
+      rise      = edge now minus the edge when this pick was first shown (books moved, the app didn't).
+    In place."""
+    allm = sorted((r for rs in by_key.values() for r in rs), key=lambda r: r["ts"])
+    seen: dict = collections.defaultdict(list)
+    first: dict = {}
+    for r in allm:
+        odd = r["bkey"].split("|")[1] if "|" in r["bkey"] else r["bkey"]
+        for tag, key, val in (("g_apps", ("a", r["event_id"], odd, r["line"], r["side"]), r["app"]),
+                              ("g_stats", ("s", r["event_id"], r.get("player"), r["side"]), r.get("stat")),
+                              ("g_players", ("p", r["event_id"], r["side"]), r.get("player"))):
+            seen[key].append((r["ts"], val))
+            r[tag] = len({v for t, v in seen[key] if r["ts"] - t <= GROUP_WINDOW_S})
+        first.setdefault(r["bkey"], r["edge"])
+        r["rise"] = r["edge"] - first[r["bkey"]]
 
 
 def first_passing(by_key: dict[str, list[dict]], f) -> list[dict]:
@@ -129,6 +156,26 @@ FILTERS = [
     # something by luck, so it's a hypothesis - judged only on picks after NHL4_TS.
     ("nhl4", "NHL, 4+ books at the number, near-even (found by search Dec 7 - unproven)",
      lambda p: p.get("league") == "NHL" and p["n_best"] >= 4 and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= NHL4_TS),
+    # 2026-12-14 grouping tests (Michael: "create some more category to test ... grouping picks"). Back-test on Nov 30 -
+    # Dec 13 picks, near-even (under x2.2), first moment each passed - picked AFTER looking, so judged only from GRP_TS:
+    #   sleeper   Sleeper 0%+: 465 picks / 154 games, kickoff -3.2% but result +5.9% (-2..+14). Judge it by RESULTS.
+    #   apps2     same prop 0%+ on 2+ apps: 569 / 143 games, kickoff -3.8%, result +9.4% (0..+19), hit 61.5% vs said 57.9%
+    #   apps2_b3  that, priced by 3+ books: 154 / 58 games, kickoff -0.5%, result +27.7% (+10..+45), hit 69% vs said 56%
+    #   rose      edge rose 2+ pts since first shown, 2+ books: 253 / 113 games, kickoff +1.7% (+0.8..+2.7), both halves up
+    #   stack     player 2+ stats the same way: 2,058 / 179 games, kickoff -2.5%, result +0.5% (a control - nothing seen)
+    #   lean      game 4+ players the same way: 1,698 / 139 games, kickoff -2.1%, result -0.9% (control)
+    ("sleeper", "Sleeper, every near-even pick at 0%+ (judge by results; from Dec 14)",
+     lambda p: p["app"] == "sleeper" and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= GRP_TS),
+    ("apps2", "Same prop +EV on 2+ apps at once (from Dec 14)",
+     lambda p: p.get("g_apps", 1) >= 2 and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= GRP_TS),
+    ("apps2_b3", "Same prop +EV on 2+ apps, 3+ books at the number (from Dec 14)",
+     lambda p: p.get("g_apps", 1) >= 2 and p["n_best"] >= 3 and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= GRP_TS),
+    ("rose", "Edge rose 2+ pts since first shown, 2+ books (from Dec 14)",
+     lambda p: p.get("rise", 0) >= .02 and p["n_best"] >= 2 and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= GRP_TS),
+    ("stack", "Player: 2+ of his stats point the same way (control, from Dec 14)",
+     lambda p: p.get("g_stats", 1) >= 2 and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= GRP_TS),
+    ("lean", "Game: 4+ players' picks point the same way (control, from Dec 14)",
+     lambda p: p.get("g_players", 1) >= 4 and p["mult"] / p["be"] < LONG_PAY and p["ts"] >= GRP_TS),
 ]
 
 
