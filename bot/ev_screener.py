@@ -1750,6 +1750,11 @@ class Screener:
         out = self.scan(by_league, now, skip_apps=tuple({x["book"] for x in ud_rows}), extra_pickem=ud_rows)
         _t.append(("scan", time.time()))
         try:
+            from . import cdna_map
+            cdna_map.attach_singles(out["pickem"], now)
+        except Exception:  # noqa: BLE001
+            log.exception("singles depth failed")
+        try:
             from . import pickem_lab
             pickem_lab.LAB.record(out["pickem"], now)
         except Exception:  # noqa: BLE001
@@ -1865,6 +1870,12 @@ class Screener:
                 return                    # computer slept / feed down: never compare a fresh app line with old book prices
             for x in rows:
                 x["first_seen_ts"] = self.first_seen.setdefault(x["key"], now)
+            if app == "underdog":
+                try:
+                    from . import cdna_map
+                    cdna_map.attach_singles(rows, now)
+                except Exception:  # noqa: BLE001
+                    log.exception("singles depth failed")
             try:
                 from . import pick_test
                 pick_test.T.step(rows, now, {app})

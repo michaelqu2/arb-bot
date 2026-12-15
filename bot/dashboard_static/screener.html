@@ -945,6 +945,14 @@ function pkFairOf(r) {
 }
 const pkSel = x => `${x.player} ${x.side === 'over' ? 'Over' : 'Under'} ${x.line} ${x.stat}${x.period ? ' (' + x.period + ')' : ''}`;
 // Every pick (one side of one line at one app) with its fair chance and edge.
+// How much an Underdog single can take (2026-12-14): its price is Crypto.com's best ask + ~4c, so the size resting at that
+// ask is the stake you can place at the price shown (bot/cdna_map.py single_depth).
+function depthHtml(d) {
+  const usd = v => v >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v);
+  if (!d) return '<div class="sub" title="No matching Crypto.com order book found for this line">max size ?</div>';
+  const ev = d.usd_ev != null && d.usd_ev > d.usd_at_price + 1 ? ` · ${usd(d.usd_ev)} +EV` : '';
+  return `<div class="sub" title="Crypto.com book behind this single: ${d.contracts} contracts at ${Math.round(100 * d.ask)}c (Underdog adds ${Math.round(100 * d.markup)}c). Up to 2c worse: ${usd(d.usd_2c)}. +EV = every level still above the books' chance. Book ${d.age}s old.">max ${usd(d.usd_at_price)}${ev}</div>`;
+}
 function pkAll() {
   const out = [];
   for (const r of (D && D.pickem) || []) {
@@ -956,7 +964,7 @@ function pkAll() {
       const ex = Object.entries(r.best_books || {}).filter(([k]) => PK_EXCH.has(k)).map(([, v]) => side === 'over' ? v : 1 - v);
       const pex = ex.length ? ex.reduce((a, v) => a + v, 0) / ex.length : null;
       const x = {...r, side, p, mult, be, need: be / mult, edge: p * mult / be - 1, pex, exEdge: pex == null ? null : pex * mult / be - 1, fsrc: f.src, fn: f.n, fnm: f.nm, fbooks: f.books, bar: f.bar, basis: f.basis,
-                 pkey: r.key + '|' + side, warn: !REAL_PAY.has(r.source) && p > 0.55}  // Underdog's real board: at 55%+ fair, ~2/3 of picks pay reduced (×0.82 at 60%);
+                 depth: r['depth_' + side], pkey: r.key + '|' + side, warn: !REAL_PAY.has(r.source) && p > 0.55}  // Underdog's real board: at 55%+ fair, ~2/3 of picks pay reduced (×0.82 at 60%);
       x.selection = pkSel(x);
       out.push(x);
     }
@@ -1166,7 +1174,7 @@ function renderPickem() {
     const ok = x.bar == null || x.edge >= x.bar;
     return `<tr class="bet ${open ? 'open' : ''}" data-key="${esc(x.pkey)}">
       <td class="c-bet"><div class="sel">${esc(x.player)} <span class="pkside ${x.side === 'over' ? 'o' : 'u'}">${x.side === 'over' ? '▲ Over' : '▼ Under'} ${x.line}</span></div><div class="sub">${esc(x.stat)}${x.period ? ' · ' + esc(x.period) : ''}${x.warn ? '<span class="tag warn">check payout</span>' : ''}${stale ? ` · line set ${ago(x.updated_ts)} ago` : ''}</div>${(x.alts || []).length ? `<div class="sub" title="Same player, stat and side on other apps - all based on the same fair price, so treat them as ONE pick">also: ${x.alts.sort((a, b) => b.edge - a.edge).map(a => `${esc(a.book_name)} ${a.line} ${sgn(a.edge)}%`).join(' · ')}</div>` : ''}${evt}</td>
-      <td class="c-book"><div class="book">${logo(x.book, x.book_name)}<div><div style="font-size:13px;font-weight:600">${esc(x.book_name)}</div><div class="sub">${mult}</div></div></div></td>
+      <td class="c-book"><div class="book">${logo(x.book, x.book_name)}<div><div style="font-size:13px;font-weight:600">${esc(x.book_name)}</div><div class="sub">${mult}</div>${single ? depthHtml(x.depth) : ''}</div></div></td>
       <td class="r c-hit"><div class="hit">${pct(x.p, 0)}</div><div class="sub">${am(toAm(x.p))} · ${basis}${split}</div></td>
       <td class="r"><div class="mono">${pct(x.need, 1)}</div><div class="sub">${am(toAm(x.need))}</div></td>
       <td class="r c-ev"><span class="evp ${x.edge >= 0.05 ? 'hi' : ''}" style="${x.edge < 0 ? 'background:transparent;color:var(--muted)' : ''}">${sgn(x.edge)}%</span>${x.bar != null ? `<div class="sub ${ok ? '' : 'warn'}" title="Edge this kind of price should clear">bar ${Math.round(100 * x.bar)}% ${ok ? '✓' : '✗'}</div>` : ''}${exTag ? `<div>${exTag}</div>` : ''}${(a => a ? `<div class="sub ${cls(a.kick.m)}" title="Past picks shown ${a.band} edge in the same filter group: their edge at kickoff averaged ${sgn(a.kick.m)}% (95% range ${rng95(a.kick)}, ${a.kick.n} picks, ${a.kick.games} games)">past: ${sgn(a.kick.m)}% at kickoff</div>` : '')(accOf(x))}</td>

@@ -32,7 +32,7 @@ BOOKS_EVERY_S = 75
 META_EVERY_S = 3 * 3600         # contracts for one game are re-read this often (new rungs appear)
 EMPTY_EVERY_S = 1800
 MAX_BOOK_AGE_S = 240            # Owls' copy of the books may be at most this old
-META_BATCH, META_PER_PASS = 3, 3
+META_BATCH, META_PER_PASS = 3, 5
 BOOK = "cdna"
 # DraftKings Predictions: NOT this book for (at least) NHL - DraftKings' own exchange DKeX (Railbird) certified its own
 # NHLWIN contracts with the CFTC on 2026-10-05 (filing shared by Michael). Its prices track this book closely but higher: checked 2026-12-01 in Michael's app on five
@@ -149,7 +149,9 @@ class Cdna:
             as_of = _ts((body.get("meta") or {}).get("cacheTimestamp")) or 0
             ids = {}
             for v in data.values():
-                ids[str(v.get("eventId"))] = ids.get(str(v.get("eventId")), False) or v.get("group") == "moneyline"
+                # any group counts (2026-12-14): Owls' books reply is cut at ~3 MB and often has no moneyline group for a
+                # game, which left most games' contract lists unread; non-game events just parse to None once
+                ids[str(v.get("eventId"))] = True
                 for sym, b in (v.get("books") or {}).items():
                     lad = ladders(b)
                     if lad is not None:
@@ -214,7 +216,10 @@ def add_prices(events: list[dict], now: float | None = None) -> int:
         CDNA.refresh(lg, now)
     by_id = {e.get("eventID"): e for e in events}
     cands: dict = {}
-    for q in CDNA.quotes(events, now):
+    qs = CDNA.quotes(events, now)
+    _IDX.clear()
+    _IDX.update({(q["event_id"], q["odd_id"], q["line"]): (q["ref"], q["side"]) for q in qs})
+    for q in qs:
         entry = by_id[q["event_id"]]["odds"].get(q["odd_id"])
         lad = CDNA.ladders(q["ref"], now) if entry else None
         lv = (lad or {}).get(q["side"]) or []
@@ -240,6 +245,55 @@ def add_prices(events: list[dict], now: float | None = None) -> int:
             del bb["underdogpredict"]
         n += 1
     return n
+
+
+# Underdog's own-price SINGLE picks are Crypto.com (CDNA, "nadex") contracts: the board names provider "nadex", and on
+# 66 of 66 NBA lines checked 2026-12-14 Underdog's price was this book's best ask plus about 4c (its markup). So the
+# size resting at the best ask is how much a single can take at the price shown (Michael: singles "sometimes don't have
+# enough volume"). Index of every contract rung on the screener's games, rebuilt by add_prices().
+_IDX: dict = {}
+UD_MARKUP_RANGE = (-0.01, 0.08)     # Underdog price minus best ask; outside this the contract is not trusted as the same bet
+
+
+def single_depth(event_id: str, odd_id: str, line, side: str, price: float, fair: float | None = None,
+                 now: float | None = None) -> dict | None:
+    """Volume behind one Underdog single: `odd_id` is the over/under bet id (either ending), `side` 'over'/'under',
+    `price` = Underdog's price as a chance (1 / decimal). Returns {usd_at_price, usd_2c, usd_ev, contracts, ask, markup,
+    age} or None when no matching contract/book. usd_* = stake (Underdog price x contracts): at the best ask only, at
+    levels up to 2c worse, and at every level still +EV against `fair` (each level's price + the same markup)."""
+    if not event_id or not odd_id or price is None or line is None:
+        return None
+    base = odd_id.rsplit("-", 1)[0] if odd_id.endswith(("-over", "-under")) else odd_id
+    hit = _IDX.get((event_id, f"{base}-{side}", float(line)))
+    if not hit:
+        return None
+    now = time.time() if now is None else now
+    lv = (CDNA.ladders(hit[0], now) or {}).get(hit[1]) or []
+    if not lv:
+        return None
+    ask = lv[0][0]
+    m = price - ask
+    if not UD_MARKUP_RANGE[0] <= m <= UD_MARKUP_RANGE[1]:
+        return None
+    at = sum(q for a, q in lv if a <= ask + 1e-9)
+    c2 = sum(q for a, q in lv if a <= ask + 0.02 + 1e-9)
+    ev = sum(q * (a + m) for a, q in lv if fair is not None and a + m < fair)
+    return {"usd_at_price": round(at * price, 2), "usd_2c": round(sum(q * (a + m) for a, q in lv if a <= ask + 0.02 + 1e-9), 2),
+            "usd_ev": round(ev, 2) if fair is not None else None, "contracts": round(at), "contracts_2c": round(c2),
+            "ask": ask, "markup": round(m, 3), "age": round(now - CDNA.as_of(hit[0]))}
+
+
+def attach_singles(rows: list[dict], now: float | None = None) -> None:
+    """`depth_over` / `depth_under` (single_depth) on every Underdog own-price row of the pick'em board. In place."""
+    for x in rows:
+        if x.get("book") != "underdog":
+            continue
+        p = x.get("p_over_best")
+        for s, dec, fair in (("over", x.get("dec_over"), p), ("under", x.get("dec_under"), None if p is None else 1 - p)):
+            try:
+                x["depth_" + s] = single_depth(x.get("event_id"), x.get("odd_id"), x.get("line"), s, 1 / dec, fair, now) if dec else None
+            except Exception:  # noqa: BLE001 - size is extra info
+                x["depth_" + s] = None
 
 
 def depth_quotes(events: list[dict]) -> list[dict]:

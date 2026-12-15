@@ -180,10 +180,40 @@ def _short(p: dict) -> str:
     return f"{_last(p['player'])} {p['side'][:1].upper()}{p['line']:g} {_stat(p['stat'])}"
 
 
+def _usd(x: float) -> str:
+    return f"${x / 1000:.1f}k" if x >= 1000 else f"${x:.0f}"
+
+
+def depth_text(d: dict | None) -> str:
+    """How much a single can take (2026-12-14, Michael: singles "sometimes don't have enough volume... i will start
+    trying to bet the maximum volume as possible"): stake at the price shown, and up to where it stops being +EV. Pure."""
+    if not d:
+        return "max ?"
+    top = d.get("usd_ev") if d.get("usd_ev") is not None else d["usd_at_price"]
+    out = f"max {_usd(d['usd_at_price'])}"
+    return out + (f" ({_usd(top)} +EV)" if top > d["usd_at_price"] + 1 else "")
+
+
+def add_depth(picks: list[dict]) -> None:
+    """Attach Crypto.com's order-book size (bot/cdna_map.py) to every own-price single. In place."""
+    try:
+        from . import cdna_map
+    except Exception:  # noqa: BLE001
+        return
+    for p in picks:
+        if p["app"] == "underdog" and p.get("mult"):
+            try:
+                p["depth"] = cdna_map.single_depth(p["event_id"], p["odd_id"], p["line"], p["side"], 1 / p["mult"], p.get("p_best"))
+            except Exception:  # noqa: BLE001 - size is extra info, never stops an alert
+                p["depth"] = None
+
+
 def _info(p: dict, new: set) -> str:
     when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M%p").lower()[:-1]
-    tag = f" {p['mult']:.2f}x" if p["app"] == "underdog" else ""
-    return f"   {100 * p['edge']:+.1f}%{tag} · {p['game'].replace(' @ ', '@')} {when}"
+    if p["app"] == "underdog":
+        return (f"   {100 * p['edge']:+.1f}% {p['mult']:.2f}x · {p['game'].replace(' @ ', '@')} {when}\n"
+                f"   {depth_text(p.get('depth'))}")
+    return f"   {100 * p['edge']:+.1f}% · {p['game'].replace(' @ ', '@')} {when}"
 
 
 def ordered(avail: list[dict]) -> list[dict]:
@@ -303,6 +333,7 @@ class Alerts:
                 if self.sent is None:
                     self.sent = {r[0] for r in c.execute("SELECT bkey FROM pick_alerts")}
                 avail = placeable(ok + partners_for(ok, cands))
+                add_depth(avail)
                 # a pick with no partner yet waits (not marked sent) until a second placeable pick shows up;
                 # a partner is never "new" - it can't trigger an alert, only fill a slot
                 new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent and not p.get("partner")] if ready(avail) else []
@@ -335,7 +366,7 @@ class Alerts:
     def _send(new: list[dict], avail: list[dict]) -> None:
         text = message(new, avail)
         log.info("PICK ALERT\n%s", text)
-        keep = ("app", "bkey", "event_id", "odd_id", "league", "game", "start", "player", "stat", "line", "side", "mult", "be", "p_best", "edge", "partner")
+        keep = ("app", "bkey", "event_id", "odd_id", "league", "game", "start", "player", "stat", "line", "side", "mult", "be", "p_best", "edge", "partner", "depth")
         with bt._lock:
             c = conn()
             c.execute("INSERT INTO pick_alert_msgs (ts, picks) VALUES (?, ?)",
