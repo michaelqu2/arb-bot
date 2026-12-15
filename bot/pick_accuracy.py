@@ -69,7 +69,8 @@ def load_all(db: str | None = None) -> dict[str, list[dict]]:
     c = sqlite3.connect(f"file:{db or bt.DB}?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
     rows = [dict(r) for r in c.execute(
-        "SELECT ts, app, bkey, event_id, league, game, player, stat, start, line, side, mult, be, p_best, p_exch, n_best, spread, edge, close_p, close_done, result, actual, detail "
+        "SELECT ts, app, bkey, event_id, league, game, player, stat, start, line, side, mult, be, p_best, p_sharp, p_exch, n_best, n_agree, n_fresh, spread, edge, flags, "
+        "close_p, close_done, close_est, close_mline, app_line, result, actual, detail "
         "FROM picks WHERE edge IS NOT NULL AND edge >= 0 AND p_best IS NOT NULL ORDER BY ts")]
     c.close()
     out: dict[str, list[dict]] = {}
@@ -107,8 +108,10 @@ def tag_groups(by_key: dict[str, list[dict]]) -> None:
                               ("g_players", ("p", r["event_id"], r["side"]), r.get("player"))):
             seen[key].append((r["ts"], val))
             r[tag] = len({v for t, v in seen[key] if r["ts"] - t <= GROUP_WINDOW_S})
-        first.setdefault(r["bkey"], r["edge"])
-        r["rise"] = r["edge"] - first[r["bkey"]]
+        f0 = first.setdefault(r["bkey"], (r["edge"], r.get("p_best"), r["ts"]))
+        r["rise"] = r["edge"] - f0[0]
+        r["prise"] = (r.get("p_best") or 0) - (f0[1] or 0)        # the books' chance itself moved toward the pick
+        r["since"] = r["ts"] - f0[2]                          # seconds on the board at 0%+ before this moment
 
 
 def first_passing(by_key: dict[str, list[dict]], f) -> list[dict]:
@@ -122,6 +125,25 @@ def load(db: str | None = None) -> list[dict]:
     return [rs[0] for rs in load_all(db).values()]
 
 
+def kick_any(p: dict) -> float | None:
+    """The pick's side's kickoff chance: the books' price at the pick's exact number when there is one, else the
+    moved-line estimate (pick_test.kickoff_estimate). Pure."""
+    if not p.get("close_done"):
+        return None
+    if p["close_p"] is not None and not (p["n_best"] == 0 and p["ts"] < CLOSE_FIX_TS):
+        return p["close_p"]
+    return p.get("close_est")
+
+
+def moved_way(p: dict) -> int | None:
+    """+1 the books' number at kickoff moved the pick's way, -1 against, 0 same, None unknown. Pure."""
+    m = p.get("close_mline")
+    if m is None or not p.get("close_done"):
+        return None
+    d = (m - p["line"]) * (1 if p["side"] == "over" else -1)
+    return 1 if d > 0 else -1 if d < 0 else 0
+
+
 def judge(ps: list[dict]) -> dict | None:
     """Shown edge vs kickoff edge vs result, with 95% ranges by game. Pure."""
     if not ps:
@@ -133,12 +155,20 @@ def judge(ps: list[dict]) -> dict | None:
     a = cluster([(p["event_id"], (p["mult"] / p["be"] if p["result"] == "win" else 0) - 1, 1.0) for p in gr])
     h = cluster([(p["event_id"], (p["result"] == "win") - p["p_best"], 1.0) for p in gr])      # hit minus said
     said = sum(p["p_best"] for p in gr) / len(gr) if gr else None
+    ka = [(p, kick_any(p)) for p in ps]
+    ka = [(p, q) for p, q in ka if q is not None]
+    k2 = cluster([(p["event_id"], q * p["mult"] / p["be"] - 1, 1.0) for p, q in ka])
+    mw = [moved_way(p) for p in ps]
+    mw = [x for x in mw if x is not None]
     return {"n": len(ps), "games": len({p["event_id"] for p in ps}), "shown": shown,
             "kick": None if not k else {"m": k[0], "lo": k[1], "hi": k[2], "n": len(cl), "games": len({p["event_id"] for p in cl})},
             "kept": None if not k or shown <= 0 else k[0] / shown,
             "result": None if not a else {"m": a[0], "lo": a[1], "hi": a[2], "n": len(gr), "games": len({p["event_id"] for p in gr})},
             "said": said, "hit": None if not gr else sum(p["result"] == "win" for p in gr) / len(gr),
-            "hit_gap": None if not h else {"m": h[0], "lo": h[1], "hi": h[2]}}
+            "hit_gap": None if not h else {"m": h[0], "lo": h[1], "hi": h[2]},
+            # kickoff edge counting the moved-line estimate too (2026-12-14): covers ~twice the picks
+            "kick_all": None if not k2 else {"m": k2[0], "lo": k2[1], "hi": k2[2], "n": len(ka), "games": len({p["event_id"] for p, _ in ka})},
+            "moved": None if not mw else {"n": len(mw), "with": sum(x > 0 for x in mw) / len(mw), "against": sum(x < 0 for x in mw) / len(mw)}}
 
 
 FILTERS = [

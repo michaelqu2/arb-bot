@@ -353,6 +353,22 @@
       <tbody id="picks"></tbody></table></div>
     <button class="btn sm more" id="more" hidden>Show more</button>
   </section>
+
+  <section class="sec"><h2><span class="n">09</span>Category lab</h2>
+    <p class="sub">About 70 ways of grouping picks, each judged on its own (near-even picks, each pick counted once, the first moment it fits).
+      <b>Test</b> = picks from Dec 14 3am on - the real test, the verdict is read only from it. <b>Past</b> = the 2 weeks before: the categories were
+      chosen after seeing some of it, so with this many groups a few look good by luck. <b>Kickoff (exact)</b> = books at the pick's own number at the
+      start. <b>Kickoff (all)</b> also counts picks whose books moved off the number, their kickoff price moved back to it (an estimate).
+      <b>Moved your way</b> = share of picks where the books' number at kickoff had moved toward the pick.
+      Usable = 60+ games, kickoff (all) range above 0 and results not below 0.</p>
+    <div class="seg" id="catApp" style="margin-bottom:8px"></div>
+    <div class="seg" id="catPer" style="margin-bottom:8px"></div>
+    <div class="seg" id="catShow" style="margin-bottom:10px"></div>
+    <div class="meta" id="catMeta" style="margin-bottom:8px"></div>
+    <div class="tbl"><table><thead><tr><th class="nosort">Category</th><th class="nosort r">Picks / day</th><th class="nosort r">Games</th><th class="nosort r">Shown</th>
+      <th class="nosort r">Kickoff (exact)</th><th class="nosort r">Kickoff (all)</th><th class="nosort r">Result per $1</th><th class="nosort r">Won / said</th>
+      <th class="nosort r">Moved your way</th><th class="nosort">Verdict</th></tr></thead><tbody id="cats"></tbody></table></div>
+  </section>
 </main>
 </div>
 <script>
@@ -751,6 +767,42 @@ $('more').onclick = () => { S.shown += 100; render(); };
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(render, 150); });
 try { const o = JSON.parse(localStorage.getItem('betTrackerOptions') || '{}'), root = document.documentElement; if (o.theme && o.theme !== 'auto') root.dataset.theme = o.theme; if (o.accent && o.accent !== 'default') root.dataset.accent = o.accent; } catch (e) { /* default */ }
 load(); setInterval(load, 300000);
+
+// ---- 09 category lab (bot/pick_categories.py) ----
+const C = Object.assign({app: 'all', per: 'test', show: 'all'}, JSON.parse(localStorage.getItem('pkCats') || '{}'));
+let CD = null;
+const VC = {Usable: 'pos', Promising: 'pos', 'Not working': 'neg', Unclear: 'muted', 'Too early': 'dim'};
+function cseg(id, opts, key) {
+  $(id).innerHTML = opts.map(([v, l]) => `<button class="${C[key] === v ? 'on' : ''}" data-v="${v}">${esc(l)}</button>`).join('');
+  $(id).querySelectorAll('button').forEach(b => b.onclick = () => { C[key] = b.dataset.v; localStorage.setItem('pkCats', JSON.stringify(C)); catRender(); });
+}
+const rng = j => !j ? '<span class="dim">—</span>' : `<span class="${cls(j.lo > 0 ? 1 : j.hi < 0 ? -1 : 0)}">${pct(j.m)}</span> <span class="dim">(${pct(j.lo, 0)}..${pct(j.hi, 0)})</span>`;
+function catRender() {
+  if (!CD) return;
+  cseg('catApp', Object.entries(CD.apps), 'app');
+  cseg('catPer', [['test', `Test (from Dec 14, ${CD.test_days.toFixed(1)} days)`], ['past', `Past (${CD.past_days.toFixed(1)} days, found after looking)`]], 'per');
+  cseg('catShow', [['all', 'Every category'], ['good', 'Usable + promising'], ['bad', 'Not working']], 'show');
+  const e = CD.estimate_check;
+  $('catMeta').textContent = e ? `Moved-line estimate check: on ${e.n.toLocaleString()} picks with only the estimate it said ${(100 * e.said).toFixed(1)}%, they won ${(100 * e.won).toFixed(1)}% - a little generous.` : '';
+  let grp = null, h = '';
+  for (const c of CD.categories) {
+    const j = (c.v[C.app] || {})[C.per];
+    if (!j || !j.n) continue;
+    if (C.show === 'good' && !['Usable', 'Promising'].includes(j.verdict)) continue;
+    if (C.show === 'bad' && j.verdict !== 'Not working') continue;
+    if (c.group !== grp) { grp = c.group; h += `<tr><td colspan="10" class="meta" style="padding-top:14px"><b>${esc(grp)}</b></td></tr>`; }
+    h += `<tr title="${esc(c.text)}"><td>${esc(c.name)}</td><td class="r">${j.per_day == null ? '—' : j.per_day.toFixed(0)}</td><td class="r">${j.games}</td>
+      <td class="r">${pct(j.shown)}</td><td class="r">${rng(j.kick)}</td><td class="r">${rng(j.kick_all)}</td><td class="r">${rng(j.result)}</td>
+      <td class="r">${j.hit == null ? '—' : `${(100 * j.hit).toFixed(1)} / ${(100 * j.said).toFixed(1)}`}</td>
+      <td class="r">${j.moved ? `${(100 * j.moved.with).toFixed(0)}%` : '—'}</td><td class="${VC[j.verdict] || ''}">${esc(j.verdict)}</td></tr>`;
+  }
+  $('cats').innerHTML = h || '<tr><td colspan="10" class="dim">Nothing yet for this choice.</td></tr>';
+}
+async function catLoad() {
+  try { const r = await fetch('/api/pickem/categories'); const j = await r.json(); if (j.error) throw new Error(j.error); CD = j; catRender(); }
+  catch (e) { $('catMeta').textContent = 'Categories: ' + String(e).slice(0, 120); }
+}
+catLoad(); setInterval(catLoad, 600000);
 </script>
 </body>
 </html>

@@ -187,6 +187,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(pick_results.cached())
             except Exception as e:  # noqa: BLE001
                 self._send_json({"error": str(e)[:200]}, 500)
+        elif url.path == "/api/pickem/categories":
+            try:
+                from . import pick_categories
+                self._send_json(pick_categories.cached())
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"error": str(e)[:200]}, 500)
         elif url.path == "/api/pickem/accuracy":
             try:
                 from . import pick_accuracy

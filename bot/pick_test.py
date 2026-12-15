@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS picks (id INTEGER PRIMARY KEY, run INTEGER, ts REAL, 
  close_p REAL, close_ts REAL, app_line REAL, app_mult REAL, close_done INTEGER DEFAULT 0, result TEXT, actual REAL, UNIQUE(run, bkey, cls));
 CREATE INDEX IF NOT EXISTS picks_open ON picks(close_done, start);
 """
+# 2026-12-14 (Michael: "how to account for the ones without kickoff price"): about half the graded picks had no kickoff
+# price because the books had left the pick's number - and the line had nearly always moved the pick's way. These
+# columns keep them: the books' chance at their NEW numbers converted back to the pick's number (close_est, from
+# close_est_n books) and the books' median number at kickoff (close_mline).
+_ADD = (("close_est", "REAL"), ("close_est_n", "INTEGER"), ("close_mline", "REAL"))
 _ready_schema: set = set()
 
 
@@ -45,6 +50,10 @@ def conn():
     c = bt.conn()
     if bt.DB not in _ready_schema:
         c.executescript(SCHEMA)
+        have = {r[1] for r in c.execute("PRAGMA table_info(picks)")}
+        for col, typ in _ADD:
+            if col not in have:
+                c.execute(f"ALTER TABLE picks ADD COLUMN {col} {typ}")
         c.commit()
         _ready_schema.add(bt.DB)
     return c
@@ -66,6 +75,30 @@ def breakeven(app: str) -> float:
 def mean(v):
     v = list(v)
     return sum(v) / len(v) if v else None
+
+
+def kickoff_estimate(quotes: dict, line: float, ls_stat: str | None, side: str) -> tuple[float | None, int, float | None]:
+    """The books' kickoff prices at THEIR numbers moved to the pick's number: (chance of the pick's side or None, how
+    many books, the books' median number). Only books within max(1, 20% of the line) of the pick's number, a stat with
+    a fitted shape (bot/line_shift.py), 2+ books. Books still AT the number are used as they are. Pure."""
+    from . import line_shift
+    nums = sorted(float(v[0]) for v in (quotes or {}).values() if v and v[0] is not None)
+    med = None if not nums else (nums[len(nums) // 2] if len(nums) % 2 else (nums[len(nums) // 2 - 1] + nums[len(nums) // 2]) / 2)
+    vals = []
+    for v in (quotes or {}).values():
+        if not v or v[0] is None or v[1] is None:
+            continue
+        l2, p2 = float(v[0]), float(v[1])
+        if l2 == line:
+            vals.append(p2)
+        elif ls_stat and es.nearby_ok(ls_stat, line) and abs(l2 - line) <= max(1.0, 0.2 * line):
+            q = line_shift.prob_at_line(p2, l2, line, "higher", ls_stat)
+            if q is not None and 0.03 <= q <= 0.97:
+                vals.append(q)
+    if len(vals) < 2:
+        return None, len(vals), med
+    p = sum(vals) / len(vals)
+    return (p if side == "over" else 1 - p), len(vals), med
 
 
 def sides(r: dict, now: float, be: float) -> list[dict]:
@@ -182,7 +215,8 @@ class PickTest:
                 if now >= o["start"]:
                     row = c.execute("SELECT close_ts FROM picks WHERE id=?", (i,)).fetchone()
                     ok = row and row["close_ts"] and o["start"] - row["close_ts"] <= CLOSE_MAX_AGE_S
-                    c.execute("UPDATE picks SET close_done=1" + ("" if ok else ", close_p=NULL, app_line=NULL, app_mult=NULL") + " WHERE id=?", (i,))
+                    c.execute("UPDATE picks SET close_done=1" + ("" if ok else ", close_p=NULL, app_line=NULL, app_mult=NULL, close_est=NULL, close_mline=NULL")
+                              + " WHERE id=?", (i,))
                     del self.open[i]
                     continue
                 r = cur.get(f"{o['event_id']}|{o['odd_id']}|{o['app']}")
@@ -203,8 +237,11 @@ class PickTest:
                     if at is None:                   # the app moved: the books' chance at OUR number, when they still quote it
                         q = [p for k, (ln, p) in (r.get("quotes") or {}).items() if ln == o["line"]]
                         at = mean(q) if len(q) >= 2 else None
-                    c.execute("UPDATE picks SET app_line=?, app_mult=?, close_ts=?, close_p=COALESCE(?, close_p) WHERE id=?",
-                              (r["line"], m, now, None if at is None else at if o["side"] == "over" else 1 - at, i))
+                    est, est_n, mline = kickoff_estimate(r.get("quotes") or {}, o["line"], r.get("ls_stat"), o["side"])
+                    c.execute("UPDATE picks SET app_line=?, app_mult=?, close_ts=?, close_p=COALESCE(?, close_p), close_est=COALESCE(?, close_est),"
+                              " close_est_n=COALESCE(?, close_est_n), close_mline=COALESCE(?, close_mline) WHERE id=?",
+                              (r["line"], m, now, None if at is None else at if o["side"] == "over" else 1 - at,
+                               est, est_n if est is not None else None, mline, i))
             c.commit()
         self.last = {"ts": now, "rows": len(cur), "picks": len(picks), "new": new}
         if now - self.last_settle > 900:
