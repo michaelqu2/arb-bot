@@ -144,3 +144,26 @@ def test_no_partner_needed_when_rule_picks_span_two_games():
     a, b = pick(), pick(bkey="e2|x", event_id="e2")
     near = pick(bkey="e3|n", event_id="e3", edge=0.008, p_exch=0.54)
     assert al.partners_for([a, b], [near]) == []
+
+
+def test_wide_rule_for_singles_only():
+    now = al.WIDE["since"] + 100
+    single = dict(app="underdog", mult=1.9, be=1.0, start=now + 3600, p_best=0.55, n_best=3, edge=0.045)
+    # main rule: exchange 2%+ (0.54 x 1.9 = +2.6%)
+    assert al.rule_of(pick(**single, p_exch=0.54), now) == "main"
+    # exchange only 0%+ (0.53 x 1.9 = +0.7%): wide for a single, nothing for an entry pick
+    assert al.rule_of(pick(**single, p_exch=0.53), now) == "wide"
+    assert al.rule_of(pick(app="underdog_std", start=now + 3600, p_exch=0.535), now) is None
+    # exchange below break-even, but Broader at 5%+ (DraftKings 2%+): wide
+    s5 = dict(single, edge=0.06, p_best=0.558)
+    assert al.rule_of(pick(**s5, p_exch=0.50, detail={"books": {"draftkings": 0.55}}), now) == "wide"
+    # same at 4.5%: not enough for the Broader route
+    assert al.rule_of(pick(**single, p_exch=0.50, detail={"books": {"draftkings": 0.55}}), now) is None
+    # before the wide rule's start: nothing
+    assert al.rule_of(pick(**dict(single, start=al.WIDE["since"]), p_exch=0.53), al.WIDE["since"] - 5000) is None
+
+
+def test_message_marks_wide_singles():
+    s = pick(app="underdog", mult=1.9, be=1.0, edge=0.03, rule="wide", bkey="k1", event_id="e2")
+    t = al.message([s], [s])
+    assert "1) Player O20.5 points * w" in t and "w = wider rule" in t

@@ -50,7 +50,7 @@ end run"""
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS pick_alerts (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT UNIQUE, app TEXT, event_id TEXT, league TEXT,
  game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
- n_books INTEGER, basis TEXT, sent TEXT);
+ n_books INTEGER, basis TEXT, sent TEXT, rule TEXT);
 CREATE TABLE IF NOT EXISTS pick_alert_partners (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT, app TEXT, event_id TEXT, league TEXT,
  game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
  n_books INTEGER, basis TEXT, with_bkey TEXT, UNIQUE(bkey, with_bkey));
@@ -66,6 +66,8 @@ def conn():
     c = bt.conn()
     if bt.DB not in _schema:
         c.executescript(SCHEMA)
+        if "rule" not in {r[1] for r in c.execute("PRAGMA table_info(pick_alerts)")}:
+            c.execute("ALTER TABLE pick_alerts ADD COLUMN rule TEXT")
         c.commit()
         _schema.add(bt.DB)
     return c
@@ -81,6 +83,31 @@ def qualifies(p: dict, now: float) -> bool:
     if p["edge"] < pa.bar(q):
         return False
     return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= RULE["exch_edge"]
+
+
+# Wider rule for SINGLES only (2026-12-14, Michael: "use whatever to do the alert rule for single. i want to have as many
+# as possible... you can combine rules like treshold of broader"). Every looser rule tested on past singles lost at
+# kickoff (exchange 2%+ alone -1.8%, Novig 2%+ -1.8%, 3+ books 3%+ -2.3%...) except two, added on top of the main rule:
+# clears its bar with the exchange at 0%+ (0.4/day, -0.1%, n=4) and Broader at 5%+ (1.4/day, +1.6% +-4.1, n=13).
+# Tagged "wide" in the alert and saved with rule='wide' so they're judged apart from the main rule.
+WIDE = {"since": 1797300722.0, "exch_edge": 0.0, "broad_edge": 0.05}     # 2026-12-14 18:12 PT
+
+
+def rule_of(p: dict, now: float) -> str | None:
+    """'main' (the fixed rule), 'wide' (singles only, see WIDE) or None. Pure."""
+    if qualifies(p, now):
+        return "main"
+    if p["app"] != "underdog" or now < WIDE["since"] or p.get("flags") or p.get("edge") is None or p.get("p_best") is None:
+        return None
+    if p["start"] - now < RULE["lead_s"] or p.get("seen_s", 0) < RULE["held_s"] or p["mult"] / p["be"] >= RULE["max_pay"]:
+        return None
+    q = {**p, "fbasis": (p.get("detail") or {}).get("basis"), "books": (p.get("detail") or {}).get("books") or p.get("books") or {}}
+    exch_ok = p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= WIDE["exch_edge"]
+    if p["edge"] >= pa.bar(q) and exch_ok:
+        return "wide"
+    if p["edge"] >= WIDE["broad_edge"] and pa.broad(q):
+        return "wide"
+    return None
 
 
 PARTNER = {"since": None, "min_edge": 0.0, "exch_edge": 0.0}   # since = when partners were switched on (set below)
@@ -233,6 +260,8 @@ def message(new: list[dict], avail: list[dict]) -> str:
     out = [f"Underdog · {n} pick{'s' if n != 1 else ''} · ${UNIT:g}", ""]
     for i, p in enumerate(picks, 1):
         mark = "~" if p.get("partner") else "*" if p["bkey"] in keys else ""
+        if p.get("rule") == "wide":
+            mark = (mark + " w").strip()
         out += [f"{i}) {_short(p)}{(' ' + mark) if mark else ''}", _info(p, keys)]
     pair = best_pair([p for p in picks if p["app"] == "underdog_std"])
     out.append("")
@@ -243,6 +272,8 @@ def message(new: list[dict], avail: list[dict]) -> str:
         legend.append("~ partner")
     if any(p["app"] == "underdog" for p in picks):
         legend.append("1.9x = single")
+    if any(p.get("rule") == "wide" for p in picks):
+        legend.append("w = wider rule, bet smaller")
     ex = "1"
     if pair:
         i, j = sorted((picks.index(pair[0]) + 1, picks.index(pair[1]) + 1))
@@ -325,7 +356,12 @@ class Alerts:
             return []
         with pt.T.lock:
             ps = [dict(p) for p in pt.T.now_picks]
-        ok = [p for p in ps if qualifies(p, now)]
+        ok = []
+        for p in ps:
+            r = rule_of(p, now)
+            if r:
+                p["rule"] = r
+                ok.append(p)
         cands = [p for p in ps if is_partner(p, now)] if now >= PARTNER["since"] else []
         with self.lock:
             with bt._lock:
@@ -339,10 +375,10 @@ class Alerts:
                 new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent and not p.get("partner")] if ready(avail) else []
                 for p in new:
                     self.sent.add(p["bkey"])
-                    c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent) "
-                              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent, rule) "
+                              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                               (now, p["bkey"], p["app"], p["event_id"], p["league"], p["game"], p["start"], p["player"], p["stat"], p["odd_id"], p["line"], p["side"],
-                               p["mult"], p["be"], p["p_best"], p["p_exch"], p["edge"], p["n_best"], (p.get("detail") or {}).get("basis"), ""))
+                               p["mult"], p["be"], p["p_best"], p["p_exch"], p["edge"], p["n_best"], (p.get("detail") or {}).get("basis"), "", p.get("rule", "main")))
                 if new:
                     pair = best_pair([p for p in avail if p["app"] == "underdog_std"])
                     for q in [p for p in avail if p.get("partner")]:
@@ -366,7 +402,7 @@ class Alerts:
     def _send(new: list[dict], avail: list[dict]) -> None:
         text = message(new, avail)
         log.info("PICK ALERT\n%s", text)
-        keep = ("app", "bkey", "event_id", "odd_id", "league", "game", "start", "player", "stat", "line", "side", "mult", "be", "p_best", "edge", "partner", "depth")
+        keep = ("app", "bkey", "event_id", "odd_id", "league", "game", "start", "player", "stat", "line", "side", "mult", "be", "p_best", "edge", "partner", "depth", "rule")
         with bt._lock:
             c = conn()
             c.execute("INSERT INTO pick_alert_msgs (ts, picks) VALUES (?, ?)",
