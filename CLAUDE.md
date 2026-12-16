@@ -6716,3 +6716,11 @@ us YES (we held NO at 1 - yes_bid). To BUY YES, accept "no" and pay 1 - no_bid. 
 side); `action` can read "sell" when the fill nets against an opposite holding, so it's ignored. Combo fee =
 0.07 x P x (1-P) per contract (matched twice). Both probes netted to flat, about -$0.08. First real buy 18:53 PT: NYR +2.5 no
 x Al-Fateh no, legs 0.722, quote 0.732 (10 quotes), 6.7 contracts $4.90 + $0.09 fee.
+**Spread category lab — 2026-12-15** (Michael: "run more study, data collection with categories of the spread").
+`bot/spread_lab.py` (watchdog, `--run`; data/spread_lab.db; `python -m bot.spread_lab` = report). tools/spread_legs.py
+only sees legs someone put in a combo (a chosen sample); this snapshots EVERY rung of every full-game spread event in
+the combo collection every 20 min (games within 36 h), keeps first and last pre-game bid/ask, settles from Kalshi. Two
+legs per rung (YES = team -L, NO = other team +L), favourite from the event's own rungs. ~30 fixed categories (price
+band, league, line, favourite/underdog side, book gap, price drift, the combo_buy "core rule" and its splits, NBA/NFL
+and big-line controls), judged at the mid and at the ask + fee, by game, both halves; counts from REG_TS 2026-12-15
+19:00 PT. First pass: 1,131 rungs / 79 games.
