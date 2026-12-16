@@ -43,7 +43,7 @@ def basis(p: dict) -> str:
 # under x2.2 -2.3%, x2.2-3 -5.2%, x3-6 -12.8%; Exchange agrees' paper profit came from 4 long shots (-6% without them).
 LONG_PAY = 2.2
 NHL4_TS = 1796688600.0          # 2026-12-07 16:10 PT: the NHL 4+ books test counts from here
-GRP_TS = 1797307800.0           # 2026-12-14 02:10 PT: the grouping tests below count from here
+GRP_TS = 1797307800.0           # 2026-12-14 20:10 PT: the grouping tests below count from here
 
 
 def bar(p: dict) -> float:

@@ -27,7 +27,7 @@ import time
 
 from . import pick_accuracy as pa
 
-REG_TS = 1797310800.0           # 2026-12-14 03:00 PT: every category below is judged from here
+REG_TS = 1797310800.0           # 2026-12-14 21:00 PT: every category below is judged from here
 APPS = ("all",) + pa.APPS
 _cache = {"t": 0.0, "v": None}
 _lock = threading.Lock()
