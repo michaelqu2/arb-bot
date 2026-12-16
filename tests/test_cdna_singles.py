@@ -25,6 +25,6 @@ def test_single_depth_rejects_mismatch(monkeypatch):
 
 
 def test_depth_text():
-    assert pick_alert.depth_text(None) == "max ?"
+    assert pick_alert.depth_text(None) == "size unknown"
     assert pick_alert.depth_text({"usd_at_price": 540, "usd_ev": 540}) == "max $540"
     assert pick_alert.depth_text({"usd_at_price": 540, "usd_ev": 1955.0}) == "max $540 ($2.0k +EV)"

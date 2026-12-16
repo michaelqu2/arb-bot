@@ -52,11 +52,13 @@ def test_placeable_needs_a_partner_from_another_game():
 def test_message_numbers_every_pick_in_one_list():
     a, b = pick(), pick(bkey="e2|x", event_id="e2", player="Bo Other", edge=0.05)
     s1 = pick(bkey="e3|s", event_id="e3", app="underdog", player="Cy Single", mult=1.9, be=pt.breakeven("underdog"))
-    txt = al.message([b, s1], [a, b, s1])
-    assert txt.startswith("Underdog · 3 picks · $10")
-    assert "1) Other O20.5 points *" in txt and "2) Player O20.5 points\n" in txt and "3) Single O20.5 points *" in txt
-    assert "1.90x" in txt and "Best: 1+2 · pays 3.50x" in txt and "Placed? Text: 1 2" in txt
-    assert max(len(l) for l in txt.splitlines()) <= 32                 # fits a phone line
+    txt = al.message([b, s1], [a, b, s1], NOW)
+    assert txt.splitlines()[1] == "2 picks, 1 single · $10/play"
+    assert "ENTRY PICKS" in txt and "SINGLES" in txt
+    assert "1) Other O20.5 points · NEW" in txt and "2) Player O20.5 points\n" in txt and "3) Single O20.5 points · NEW" in txt
+    assert "pays 1.90x" in txt and "BEST ENTRY: 1 + 2" in txt and "$10 pays $35.01 (3.50x)" in txt and 'Placed? Reply "1 2"' in txt
+    assert "3 books + exch 56%" in txt and "56.0% vs 53.4% need" in txt
+    assert max(len(l) for l in txt.splitlines()) <= 36                 # fits a phone line
 
 
 def _setup(tmp_path, monkeypatch, picks):
@@ -65,7 +67,7 @@ def _setup(tmp_path, monkeypatch, picks):
     monkeypatch.setattr(pt, "_ready_schema", set())
     monkeypatch.setitem(al.RULE, "since", 0.0)
     sent = []
-    monkeypatch.setattr(al.Alerts, "_send", staticmethod(lambda new, avail: sent.append(sorted(p["bkey"] for p in new))))
+    monkeypatch.setattr(al.Alerts, "_send", staticmethod(lambda text, save, new: sent.append((sorted(p["bkey"] for p in new), text))))
     monkeypatch.setattr(al.threading, "Thread", lambda target, args, daemon: type("T", (), {"start": lambda self: target(*args)})())
     monkeypatch.setattr(pt.T, "now_picks", picks)
     monkeypatch.setattr(pt.T, "scan_ts", NOW)
@@ -133,9 +135,9 @@ def test_partner_fills_an_entry_but_never_alerts_alone(tmp_path, monkeypatch):
         assert al.conn().execute("SELECT COUNT(*) FROM pick_alert_partners").fetchone()[0] == 1
         assert al.conn().execute("SELECT COUNT(*) FROM pick_alerts").fetchone()[0] == 2
     avail = al.placeable([a, same] + al.partners_for([a, same], [near]))
-    txt = al.message(new, avail)
-    assert txt.startswith("Underdog · 2 picks") and "~ partner" in txt
-    assert "3) Rtner O20.5 points ~" in txt and "Best: 1+3 · pays 3.50x" in txt and "Placed? Text: 1 3" in txt
+    txt = al.message(new, avail, NOW)
+    assert "2 picks, 1 filler" in txt and "FILLERS (to pair)" in txt and "filler: ~break-even" in txt
+    assert "3) Rtner O20.5 points\n" in txt and "BEST ENTRY: 1 + 3" in txt and 'Placed? Reply "1 3"' in txt
     pair = al.best_pair([p for p in avail if p["app"] == "underdog_std"])
     assert {pair[0]["player"], pair[1]["player"]} == {"Al Player", "Pa Rtner"}
 
@@ -165,5 +167,40 @@ def test_wide_rule_for_singles_only():
 
 def test_message_marks_wide_singles():
     s = pick(app="underdog", mult=1.9, be=1.0, edge=0.03, rule="wide", bkey="k1", event_id="e2")
-    t = al.message([s], [s])
-    assert "1) Player O20.5 points * w" in t and "w = wider rule" in t
+    t = al.message([s], [s], NOW)
+    assert "1) Player O20.5 points · NEW" in t and "wider rule" in t
+
+
+def test_update_when_alerted_picks_are_gone(tmp_path, monkeypatch):
+    a, b = pick(), pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05)
+    c = pick(bkey="e3|z", event_id="e3", player="Cy Third", odd_id="pts-C", edge=0.03)
+    sent = _setup(tmp_path, monkeypatch, [a, b])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    al_ = al.Alerts()
+    al_.step(NOW)
+    assert len(sent) == 1 and sent[0][0] == sorted([a["bkey"], b["bkey"]])
+    # b's line moves; c shows up (new -> a normal alert, not an update)
+    pt.T.board = {"e2|pts-B|underdog_std": {"line": 21.5, "mult_over": 1.871, "mult_under": 1.871, "start": 10_000.0}}
+    pt.T.now_picks = [a]
+    al_.step(NOW + 130)
+    assert len(sent) == 2 and sent[1][0] == []                      # an update: nothing new
+    assert "GONE SINCE LAST TEXT" in sent[1][1] and "Other O20.5 points: line now 21.5" in sent[1][1]
+    assert "Nothing left to pair right now." in sent[1][1] and "off the board" not in sent[1][1]
+    assert "STILL OPEN (no partner yet)\n - Player O20.5 points +4.0%" in sent[1][1]
+    al_.step(NOW + 260)
+    assert len(sent) == 2                                           # reported once only
+    pt.T.now_picks = [a, c]
+    al_.step(NOW + 300)
+    assert len(sent) == 3, al_.last
+    assert sent[2][0] == [c["bkey"]] and "BEST ENTRY: 1 + 2" in sent[2][1]
+
+
+def test_gone_reasons():
+    q = pick()
+    k = "e1|pts-A|underdog_std"
+    assert al.gone_reason(q, {}, None, NOW).endswith("off the board")
+    assert al.gone_reason(q, {k: {"line": 20.5, "mult_over": 1.7}}, None, NOW).endswith("pays less (1.70x)")
+    assert al.gone_reason(q, {k: {"line": 20.5, "mult_over": 1.871}}, None, NOW).endswith("no longer +EV")
+    assert al.gone_reason(q, {k: {"line": 20.5, "mult_over": 1.871}}, pick(edge=0.01), NOW).endswith("now +1.0%, below the bar")
+    assert al.gone_reason(q, {}, None, 20_000).endswith("started")

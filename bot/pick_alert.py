@@ -175,13 +175,9 @@ def ready(avail: list[dict]) -> bool:
 
 
 def best_pair(std: list[dict]):
-    """The two highest-edge entry picks from different games, or None. Pure."""
-    std = sorted(std, key=lambda p: (bool(p.get("partner")), -p["edge"]))
-    for i, a in enumerate(std):
-        for b in std[i + 1:]:
-            if b["event_id"] != a["event_id"] and not (a.get("partner") and b.get("partner")):
-                return a, b
-    return None
+    """The best 2-pick entry (different games), or None. Pure."""
+    b = pairs(std, 1)
+    return (b[0][0], b[0][1]) if b else None
 
 
 _WORDS = [("3-Pointers Made", "3PM"), ("Pts + Rebs + Asts", "PRA"), ("Fantasy Points", "Fantasy"), ("Points", "Pts"),
@@ -215,7 +211,7 @@ def depth_text(d: dict | None) -> str:
     """How much a single can take (2026-12-14, Michael: singles "sometimes don't have enough volume... i will start
     trying to bet the maximum volume as possible"): stake at the price shown, and up to where it stops being +EV. Pure."""
     if not d:
-        return "max ?"
+        return "size unknown"
     top = d.get("usd_ev") if d.get("usd_ev") is not None else d["usd_at_price"]
     out = f"max {_usd(d['usd_at_price'])}"
     return out + (f" ({_usd(top)} +EV)" if top > d["usd_at_price"] + 1 else "")
@@ -235,58 +231,133 @@ def add_depth(picks: list[dict]) -> None:
                 p["depth"] = None
 
 
-def _info(p: dict, new: set) -> str:
+_TWO_WORD = ("Blue Jackets", "Red Wings", "Maple Leafs", "Golden Knights", "White Sox", "Red Sox", "Trail Blazers", "Blue Jays",
+             "Golden State", "Kraken", "Hockey Club")
+
+
+def _team(name: str) -> str:
+    for t in _TWO_WORD:
+        if name.endswith(t) and " " in t:
+            return t
+    return name.split()[-1] if name.split() else name
+
+
+def _game(p: dict) -> str:
+    """'Capitals @ Stars 6:37p NHL' - short enough for a phone line. Pure."""
+    g = p.get("game") or ""
+    teams = " @ ".join(_team(x.strip()) for x in g.split(" @ ")) if " @ " in g else g
     when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M%p").lower()[:-1]
+    return f"{teams} {when} {p.get('league') or ''}".strip()
+
+
+def _why(p: dict) -> str:
+    """One plain line saying why the pick is in the list. Pure."""
+    if p.get("partner"):
+        return "filler: ~break-even, pairs only"
+    ex = f"exch {100 * p['p_exch']:.0f}%" if p.get("p_exch") is not None else "no exch"
+    nb = p.get("n_best") or 0
+    out = f"{nb} book{'s' if nb != 1 else ''} + {ex}"
+    if p.get("rule") == "wide":
+        out += " · wider rule"
+    return out
+
+
+def _block(i: int, p: dict, tag: str) -> list[str]:
+    """A pick as 4 short lines: what, where/when, the numbers, why. Pure."""
+    need = p["be"] / p["mult"]
+    out = [f"{i}) {_short(p)}" + (f" · {tag}" if tag else ""),
+           f"   {_game(p)}",
+           f"   {100 * p['p_best']:.1f}% vs {100 * need:.1f}% need · {100 * p['edge']:+.1f}%",
+           f"   {_why(p)}"]
     if p["app"] == "underdog":
-        return (f"   {100 * p['edge']:+.1f}% {p['mult']:.2f}x · {p['game'].replace(' @ ', '@')} {when}\n"
-                f"   {depth_text(p.get('depth'))}")
-    return f"   {100 * p['edge']:+.1f}% · {p['game'].replace(' @ ', '@')} {when}"
+        out.append(f"   pays {p['mult']:.2f}x · {depth_text(p.get('depth'))}")
+    return out
 
 
 def ordered(avail: list[dict]) -> list[dict]:
-    """The order picks are numbered in an alert: entry picks best first, then partners, then singles. Pure."""
+    """The order picks are numbered in an alert: entry picks best first, then fillers, then singles. Pure."""
     std = sorted((p for p in avail if p["app"] == "underdog_std" and not p.get("partner")), key=lambda p: -p["edge"])
     par = sorted((p for p in avail if p.get("partner")), key=lambda p: -p["edge"])
     sgl = sorted((p for p in avail if p["app"] == "underdog"), key=lambda p: -p["edge"])
     return std + par + sgl
 
 
-def message(new: list[dict], avail: list[dict]) -> str:
-    """One numbered list of every pick (2026-12-13, Michael: "have every picks showing up"), the best 2-pick entry as
-    numbers, and how to log what you placed by text reply. Pure."""
+def pairs(std: list[dict], k: int = 3) -> list[tuple]:
+    """The best 2-pick entries (different games, not two fillers), best first: (a, b, pays, chance both hit, edge). Pure."""
+    out = []
+    for i, a in enumerate(std):
+        for b in std[i + 1:]:
+            if a["event_id"] == b["event_id"] or (a.get("partner") and b.get("partner")):
+                continue
+            pays, both = a["mult"] * b["mult"], a["p_best"] * b["p_best"]
+            out.append((a, b, pays, both, pays * both - 1))
+    out.sort(key=lambda x: (-x[4], bool(x[0].get("partner")) + bool(x[1].get("partner"))))
+    return out[:k]
+
+
+def message(new: list[dict], avail: list[dict], now: float | None = None, title: str = "UNDERDOG", gone: list[str] | None = None,
+            before: set | None = None) -> str:
+    """The alert text (2026-12-15, Michael: "make it more detailed and make the alert more mature"): sections for entry
+    picks, fillers and singles; each pick with its game, the books' chance vs what it needs, and why it's there; the best
+    entry plus backups; for an update, what's gone and why. `before` = picks in the previous text (anything else is NEW).
+    Lines stay phone-width. Pure."""
     keys = {p["bkey"] for p in new}
     picks = ordered(avail)
-    n = sum(1 for p in picks if not p.get("partner"))
-    out = [f"Underdog · {n} pick{'s' if n != 1 else ''} · ${UNIT:g}", ""]
+    n_main = sum(1 for p in picks if not p.get("partner") and p["app"] == "underdog_std")
+    n_fill = sum(1 for p in picks if p.get("partner"))
+    n_sgl = sum(1 for p in picks if p["app"] == "underdog")
+    when = datetime.fromtimestamp(now or time.time()).strftime("%-I:%M%p").lower()
+    bits = [f"{n_main} pick{'s' if n_main != 1 else ''}"] + ([f"{n_fill} filler{'s' if n_fill != 1 else ''}"] if n_fill else []) \
+        + ([f"{n_sgl} single{'s' if n_sgl != 1 else ''}"] if n_sgl else [])
+    out = [f"{title} · {when}", f"{', '.join(bits)} · ${UNIT:g}/play"]
+    if gone:
+        out += ["", "GONE SINCE LAST TEXT"] + [f" - {g}" for g in gone]
+    heads = {"main": "ENTRY PICKS", "fill": "FILLERS (to pair)", "single": "SINGLES"}
+    last = None
     for i, p in enumerate(picks, 1):
-        mark = "~" if p.get("partner") else "*" if p["bkey"] in keys else ""
-        if p.get("rule") == "wide":
-            mark = (mark + " w").strip()
-        out += [f"{i}) {_short(p)}{(' ' + mark) if mark else ''}", _info(p, keys)]
-    pair = best_pair([p for p in picks if p["app"] == "underdog_std"])
-    out.append("")
-    legend = []
-    if any(p["bkey"] in keys and not p.get("partner") for p in picks):
-        legend.append("* new")
-    if any(p.get("partner") for p in picks):
-        legend.append("~ partner")
-    if any(p["app"] == "underdog" for p in picks):
-        legend.append("1.9x = single")
-    if any(p.get("rule") == "wide" for p in picks):
-        legend.append("w = wider rule, bet smaller")
-    ex = "1"
-    if pair:
-        i, j = sorted((picks.index(pair[0]) + 1, picks.index(pair[1]) + 1))
-        x, y = pair
-        pays = x["mult"] * y["mult"]
-        both = x["p_best"] * y["p_best"]
-        out.append(f"Best: {i}+{j} · pays {pays:.2f}x")
-        out.append(f"   both hit {100 * both:.0f}% · edge {100 * (pays * both - 1):+.1f}%")
+        sec = "fill" if p.get("partner") else "single" if p["app"] == "underdog" else "main"
+        if sec != last:
+            out += ["", heads[sec]]
+            last = sec
+        tag = "" if p.get("partner") else "NEW" if (p["bkey"] in keys or (before is not None and p["bkey"] not in before)) else ""
+        out += _block(i, p, tag)
+    std = [p for p in picks if p["app"] == "underdog_std"]
+    best = pairs(std)
+    ex = str(next((i for i, p in enumerate(picks, 1) if p["app"] == "underdog"), 1))
+    if best:
+        num = lambda x: picks.index(x) + 1  # noqa: E731
+        a, b, pays, both, edge = best[0]
+        i, j = sorted((num(a), num(b)))
+        out += ["", f"BEST ENTRY: {i} + {j}", f"   ${UNIT:g} pays ${UNIT * pays:.2f} ({pays:.2f}x)", f"   both hit {100 * both:.0f}% · edge {100 * edge:+.1f}%"]
+        for a2, b2, pays2, _, edge2 in best[1:]:
+            i2, j2 = sorted((num(a2), num(b2)))
+            out.append(f"Backup {i2} + {j2}: {pays2:.2f}x, {100 * edge2:+.1f}%")
         ex = f"{i} {j}"
-    if legend:
-        out.append(" · ".join(legend))
-    out.append(f"Placed? Text: {ex}")
-    return "\n".join(out)
+    elif not std and not n_sgl:
+        out += ["", "Nothing left to pair right now."]
+    out += ["", f'Placed? Reply "{ex}"', '"picks" = fresh list'] 
+    return "\n".join(x.rstrip() for x in out)
+
+
+def gone_reason(q: dict, board: dict, live: dict | None, now: float) -> str:
+    """Why a pick from the last text is no longer in the list. `board` = pick_test.T.board, `live` = the same pick in
+    the pick test right now (0%+ sides) or None. Pure."""
+    name = _short(q)
+    if q["start"] <= now:
+        return f"{name}: started"
+    r = board.get(f"{q['event_id']}|{q['odd_id']}|{q['app']}")
+    if r is None:
+        return f"{name}: off the board"
+    if r["line"] != q["line"]:
+        return f"{name}: line now {r['line']:g}"
+    m = r.get("mult_" + q["side"])
+    if m is None:
+        return f"{name}: side removed"
+    if m < q["mult"] - 1e-6:
+        return f"{name}: pays less ({m:.2f}x)"
+    if live is None:
+        return f"{name}: no longer +EV"
+    return f"{name}: now {100 * live['edge']:+.1f}%, below the bar"
 
 
 def _notify(title: str, text: str) -> None:
@@ -339,21 +410,26 @@ def _board_down(now: float) -> bool:
     return bool(ok) and now - ok > BOARD_MAX_SILENCE_S
 
 
+UPDATE_GAP_S = 120               # at most one "picks gone" update every 2 minutes
+UPDATE_MAX_AGE_S = 6 * 3600      # only about the last text, if it's from the last 6 hours
+
+
 class Alerts:
     def __init__(self):
         self.sent: set | None = None
         self.lock = threading.Lock()
         self.last = {"ts": 0.0, "open": 0, "new": 0}
         self._logged = 0.0
+        self.prev: dict | None = None    # the last text's numbered picks: {"ts", "picks"}
+        self.reported: set = set()       # picks from it already reported gone
+        self.last_update = 0.0
 
-    def step(self, now: float | None = None) -> list[dict]:
-        """Check the pick test's current picks; alert and save the ones newly passing the rule."""
-        now = time.time() if now is None else now
-        why = ("off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now)
-               else "Underdog board not answering" if _board_down(now) else "")
-        if why:
-            self.last = {"ts": now, "open": 0, "new": 0, "skipped": why}
-            return []
+    def _why_skip(self, now: float) -> str:
+        return ("off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now)
+                else "Underdog board not answering" if _board_down(now) else "")
+
+    def current(self, now: float) -> tuple[list[dict], list[dict], list[dict]]:
+        """(every current pick, the ones passing the rule, the placeable list incl. fillers). No saving."""
         with pt.T.lock:
             ps = [dict(p) for p in pt.T.now_picks]
         ok = []
@@ -363,13 +439,32 @@ class Alerts:
                 p["rule"] = r
                 ok.append(p)
         cands = [p for p in ps if is_partner(p, now)] if now >= PARTNER["since"] else []
+        avail = placeable(ok + partners_for(ok, cands))
+        add_depth(avail)
+        return ps, ok, avail
+
+    def _prev(self) -> dict | None:
+        if self.prev is None:
+            with bt._lock:
+                r = conn().execute("SELECT ts, picks FROM pick_alert_msgs ORDER BY id DESC LIMIT 1").fetchone()
+            self.prev = {"ts": r[0], "picks": json.loads(r[1])} if r else {"ts": 0.0, "picks": []}
+        return self.prev
+
+    def step(self, now: float | None = None) -> list[dict]:
+        """Check the pick test's current picks; alert and save the ones newly passing the rule. When picks from the
+        last text are gone, text what's gone and what's still open, with replacements (2026-12-15)."""
+        now = time.time() if now is None else now
+        why = self._why_skip(now)
+        if why:
+            self.last = {"ts": now, "open": 0, "new": 0, "skipped": why}
+            return []
+        ps, ok, avail = self.current(now)
         with self.lock:
+            prev = self._prev()
             with bt._lock:
                 c = conn()
                 if self.sent is None:
                     self.sent = {r[0] for r in c.execute("SELECT bkey FROM pick_alerts")}
-                avail = placeable(ok + partners_for(ok, cands))
-                add_depth(avail)
                 # a pick with no partner yet waits (not marked sent) until a second placeable pick shows up;
                 # a partner is never "new" - it can't trigger an alert, only fill a slot
                 new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent and not p.get("partner")] if ready(avail) else []
@@ -388,32 +483,88 @@ class Alerts:
                                   (now, q["bkey"], q["app"], q["event_id"], q["league"], q["game"], q["start"], q["player"], q["stat"], q["odd_id"], q["line"], q["side"],
                                    q["mult"], q["be"], q["p_best"], q["p_exch"], q["edge"], q["n_best"], (q.get("detail") or {}).get("basis"), main))
                 c.commit()
+            text, save = None, None
+            before = {q["bkey"] for q in prev["picks"]}
+            if new:
+                text, save = message(new, avail, now, before=before), avail
+            else:
+                gone = self.gone(ps, ok + avail, now)
+                if gone:
+                    if ready(avail):
+                        text, save = message([], avail, now, title="UPDATE", gone=gone, before=before), avail
+                    else:
+                        text = "\n".join([f"UPDATE · {datetime.fromtimestamp(now).strftime('%-I:%M%p').lower()}", "", "GONE SINCE LAST TEXT"]
+                                         + [f" - {g}" for g in gone]
+                                         + (["", "STILL OPEN (no partner yet)"] + [f" - {_short(p)} {100 * p['edge']:+.1f}%" for p in ordered(ok)] if ok else [])
+                                         + ["", "Nothing left to pair right now.", "I'll text when there is."])
+            if save is not None:
+                self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(save)]}, set()
             self.last = {"ts": now, "open": len(ok), "placeable": len(avail), "new": len(new), "picks": len(ps)}
             if now - self._logged > 600:
                 self._logged = now
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
-        if new:
+        if text:
             # delivery off the caller's thread: a slow Discord post must never hold up the screener
-            threading.Thread(target=self._send, args=(new, avail), daemon=True).start()
+            threading.Thread(target=self._send, args=(text, save, new), daemon=True).start()
         return new
 
+    def gone(self, ps: list[dict], avail: list[dict], now: float) -> list[str]:
+        """Reasons for picks from the last text that are no longer in the list (not fillers, not started, not already
+        reported), or [] when it's too soon / too old to say. Marks them reported. Caller holds self.lock."""
+        prev = self._prev()
+        if not prev["picks"] or now - prev["ts"] > UPDATE_MAX_AGE_S or now - self.last_update < UPDATE_GAP_S:
+            return []
+        av = {p["bkey"] for p in avail}
+        cur = {p["bkey"]: p for p in ps}
+        gone = [q for q in prev["picks"] if not q.get("partner") and q["bkey"] not in av and q["bkey"] not in self.reported and q["start"] > now]
+        if not gone:
+            return []
+        with pt.T.lock:
+            board = dict(pt.T.board)
+        self.reported |= {q["bkey"] for q in gone}
+        self.last_update = now
+        return [gone_reason(q, board, cur.get(q["bkey"]), now) for q in gone]
+
+    def fresh(self, now: float | None = None) -> tuple[str, list[dict]]:
+        """The current list on request (text "picks"): the message and its numbered picks, saved so replies refer to it."""
+        now = time.time() if now is None else now
+        why = self._why_skip(now)
+        if why:
+            return f"No list right now: {why}.", []
+        _, _, avail = self.current(now)
+        if not avail:
+            return "Nothing passes the rule right now.", []
+        with self.lock:
+            before = {q["bkey"] for q in self._prev()["picks"]}
+            text = message([], avail, now, title="PICKS NOW", before=before)
+            self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(avail)]}, set()
+        _save_msg(avail, now)
+        return text, ordered(avail)
 
     @staticmethod
-    def _send(new: list[dict], avail: list[dict]) -> None:
-        text = message(new, avail)
+    def _send(text: str, save: list[dict] | None, new: list[dict]) -> None:
         log.info("PICK ALERT\n%s", text)
-        keep = ("app", "bkey", "event_id", "odd_id", "league", "game", "start", "player", "stat", "line", "side", "mult", "be", "p_best", "edge", "partner", "depth", "rule")
-        with bt._lock:
-            c = conn()
-            c.execute("INSERT INTO pick_alert_msgs (ts, picks) VALUES (?, ?)",
-                      (time.time(), json.dumps([{k: p.get(k) for k in keep} for p in ordered(avail)])))
-            c.commit()
+        if save is not None:
+            _save_msg(save, time.time())
         _notify("Underdog alert", text.split("\n")[0])
         via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage(text) else [])
-        with bt._lock:
-            c = conn()
-            c.executemany("UPDATE pick_alerts SET sent=? WHERE bkey=?", [(",".join(via), p["bkey"]) for p in new])
-            c.commit()
+        if new:
+            with bt._lock:
+                c = conn()
+                c.executemany("UPDATE pick_alerts SET sent=? WHERE bkey=?", [(",".join(via), p["bkey"]) for p in new])
+                c.commit()
+
+
+_KEEP = ("app", "bkey", "event_id", "odd_id", "league", "game", "start", "player", "stat", "line", "side", "mult", "be", "p_best", "p_exch",
+         "n_best", "edge", "partner", "depth", "rule")
+
+
+def _save_msg(picks: list[dict], ts: float) -> None:
+    """The numbered list a text showed - text replies ("1 2") refer to the latest one."""
+    with bt._lock:
+        c = conn()
+        c.execute("INSERT INTO pick_alert_msgs (ts, picks) VALUES (?, ?)", (ts, json.dumps([{k: p.get(k) for k in _KEEP} for p in ordered(picks)])))
+        c.commit()
 
 
 A = Alerts()

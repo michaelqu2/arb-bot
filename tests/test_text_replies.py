@@ -78,3 +78,9 @@ def test_bare_numbers_mean_used():
     assert tr.parse("1 3") == {"cmd": "used", "nums": [1, 3], "stake": None, "pay": None}
     assert tr.parse("1 3 $20")["stake"] == 20.0 and tr.parse("1,3")["nums"] == [1, 3]
     assert tr.parse("$20") is None and tr.parse("ok 1") is None and tr.parse("thanks") is None
+
+
+def test_picks_command():
+    from bot import text_replies as tr
+    for t in ("picks", "List", " now "):
+        assert tr.parse(t) == {"cmd": "picks"}

@@ -169,6 +169,7 @@ class PickTest:
         self.scan_ts = 0.0                   # last FULL scan (book prices); Underdog-only updates don't count
         self.last_settle = 0.0
         self.lock = threading.Lock()
+        self.board: dict = {}                # "event|odd|app" -> the app's current line, payouts, start (for "why it's gone")
 
     def step(self, rows: list[dict], now: float, apps: set | None = None) -> int:
         """`rows` = current board rows (with `quotes`); apps = which apps this update covers (None = all)."""
@@ -182,6 +183,9 @@ class PickTest:
             cur[k] = r
             picks += sides(r, now, be[r["book"]])
         with self.lock:
+            self.board = {k: v for k, v in self.board.items() if apps is not None and k.rsplit("|", 1)[-1] not in apps}
+            self.board.update({k: {"line": r["line"], "mult_over": r.get("mult_over"), "mult_under": r.get("mult_under"), "start": r.get("start_ts")}
+                               for k, r in cur.items()})
             keep = [p for p in self.now_picks if apps is not None and p["app"] not in apps]
             live = {p["bkey"] for p in picks}
             self.first = {k: t for k, t in self.first.items() if k in live or (apps is not None and k.split("|")[-3] not in apps)}

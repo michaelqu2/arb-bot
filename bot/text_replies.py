@@ -12,6 +12,7 @@ Replies (case doesn't matter):
   used 4            a single (an own-price pick) - several single numbers = several singles
   undo              remove the last entry logged by text
   sync              what's been logged by text today, and the latest alert's picks
+  picks             the current list right now (numbered; replies then refer to it)
   help              this list
 Entries are saved exactly like "I placed it" on the Pick'em page (bot/entry.py), so they're graded and show up in the
 alert report's real-money line.
@@ -38,7 +39,7 @@ POLL_S = 10
 ALERT_MAX_AGE_S = 12 * 3600           # "used 1 2" refers to the latest alert, if it's from the last 12 hours
 HELP = ('Replies: "1 2" (or "used 1 2") = picks 1 and 2 from the latest alert as one entry ($' + f"{al.UNIT:g}" + ' unless you add "$20"; '
         'add "x6" if the entry pays a different amount). "used 4" = a single. "undo" = remove the last one. '
-        '"sync" = what\'s logged today.')
+        '"sync" = what\'s logged today. "picks" = the current list.')
 
 
 def digits(h: str) -> str:
@@ -72,6 +73,8 @@ def parse(text: str) -> dict | None:
     t = (text or "").strip().lower()
     if t in ("undo", "help", "sync", "?"):
         return {"cmd": "help" if t == "?" else t}
+    if t in ("picks", "pick", "list", "now", "p"):
+        return {"cmd": "picks"}
     m = re.match(r"^(used|use|placed|place|u)\b(.*)$", t)
     if m:
         rest = m.group(2)
@@ -167,6 +170,8 @@ class Replies:
             return self._reply(who, HELP)
         if cmd["cmd"] == "bad":
             return self._reply(who, cmd["why"])
+        if cmd["cmd"] == "picks":
+            return self._reply(who, al.A.fresh(now)[0])
         mine = self.state.setdefault("entries", [])
         if cmd["cmd"] == "undo":
             if not mine:
@@ -182,7 +187,7 @@ class Replies:
             picks = self.latest_alert(now)
             if picks:
                 lines += ["", "Latest alert:"] + [f"{i}. {p['player']} {p['side'].title()} {p['line']:g} {p['stat']}"
-                                                  + (" (single)" if p["app"] == "underdog" else " (partner)" if p.get("partner") else "")
+                                                  + (" (single)" if p["app"] == "underdog" else " (filler)" if p.get("partner") else "")
                                                   for i, p in enumerate(picks, 1)]
             return self._reply(who, "\n".join(lines))
         picks = self.latest_alert(now)
