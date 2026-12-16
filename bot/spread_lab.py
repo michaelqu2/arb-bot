@@ -206,6 +206,8 @@ CATEGORIES = [
     ("Core rule, soccer / other", lambda x: core(x) and x["league"] == "Soccer / other"),
     ("Core rule, favourite side", lambda x: core(x) and x["kind"] in ("Favourite -L", "Favourite +L")),
     ("Core rule, underdog +L", lambda x: core(x) and x["kind"] == "Underdog +L"),
+    ("NHL favourite -1.5 (wins by 2+)", lambda x: x["league"] == "NHL" and x["kind"] == "Favourite -L" and x["line"] == 1.5),
+    ("NHL underdog +1.5", lambda x: x["league"] == "NHL" and x["kind"] == "Underdog +L" and x["line"] == 1.5),
     ("70-92c, NBA/NFL (control)", lambda x: 0.70 <= x["p"] <= 0.92 and x["league"] in ("NBA", "NFL")),
     ("70-92c, line 5+ (control)", lambda x: 0.70 <= x["p"] <= 0.92 and x["line"] >= 5),
 ]
