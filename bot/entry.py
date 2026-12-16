@@ -24,7 +24,7 @@ log = logging.getLogger("arb_bot.entry")
 APPS = {"underdog_std": "Underdog entry (2+ picks)", "underdog": "Underdog single pick", "sleeper": "Sleeper", "pick6": "DraftKings Pick6", "prizepicks": "PrizePicks"}
 LIVE_MAX_AGE_S = 60.0
 PRE_MAX_AGE_S = 1800.0
-OWLS_S, SGO_S = 5.0, 6.0        # live book props (2026-12-02: was 7 / 12 s, faster for live Pick6)
+OWLS_S, SGO_S = 3.0, 6.0        # live book props (2026-12-02: was 7 / 12 s; 2026-12-15 Owls 5 -> 3 s, faster for live Pick6)
 LIVE_MAX_CHANCE = 0.57
 IDLE_S = 180.0                                   # nobody looking: stop polling
 OWLS_BOOKS = ("fanduel", "draftkings", "caesars", "betmgm", "novig", "pinnacle")
@@ -89,7 +89,8 @@ def price(p: dict, line: float, side: str, now: float) -> dict:
     f = (lambda x: x) if side == "over" else (lambda x: 1 - x)
     q = {k: v for k, v in p["quotes"].items() if v[2] and now - v[2] <= lim}
     at = {k: v[1] for k, v in q.items() if abs(v[0] - line) < 1e-9}
-    sharp, rest = {k: v for k, v in at.items() if k in es.SHARP_BOOKS}, {k: v for k, v in at.items() if k not in es.SHARP_BOOKS}
+    base = lambda k: k.split("@")[0]  # noqa: E731 - "<book>@<line>" = that book's alternate line
+    sharp, rest = {k: v for k, v in at.items() if base(k) in es.SHARP_BOOKS}, {k: v for k, v in at.items() if base(k) not in es.SHARP_BOOKS}
     mean = lambda d: sum(d.values()) / len(d)  # noqa: E731
     chance = 0.5 * mean(sharp) + 0.5 * mean(rest) if sharp and rest else mean(at) if at else None
     est = False
@@ -100,9 +101,10 @@ def price(p: dict, line: float, side: str, now: float) -> dict:
         ne = es.nearby_estimate(sum(x for x, _ in mv) / len(mv), sum(j for _, j in mv) / len(mv), line, p.get("league") or "") if len(mv) >= 2 else None
         if ne:
             chance, est = ne[0], True
-    books = sorted(({"book": k, "name": es.book_name(k), "line": v[0], "p": round(f(v[1]), 4), "age": round(now - v[2]), "at": k in at, "sharp": k in es.SHARP_BOOKS}
+    books = sorted(({"book": k, "name": es.book_name(base(k)) + (" (alt)" if "@" in k else ""), "line": v[0], "p": round(f(v[1]), 4), "age": round(now - v[2]),
+                     "at": k in at, "sharp": base(k) in es.SHARP_BOOKS}
                     for k, v in q.items()), key=lambda b: (not b["at"], not b["sharp"], b["name"]))
-    nums = [v[0] for v in q.values()]
+    nums = [v[0] for k, v in q.items() if "@" not in k]
     return {"p": None if chance is None else f(chance), "n": len(at), "n_sharp": len(sharp), "est": est, "spread": max(at.values()) - min(at.values()) if len(at) > 1 else None,
             "age": min((now - q[k][2] for k in (at or q)), default=None), "books": books, "number": S.median(nums) if nums else None, "n_books": len(q)}
 
@@ -231,6 +233,7 @@ def from_owls(body: dict, league: str, now: float) -> tuple[dict, dict]:
     stats = PROP_STATS.get(league) or {}
     out: dict = {}
     meta: dict = {}
+    lines: dict = {}
     for g in body.get("data") or []:
         if not g.get("isLive"):
             continue
@@ -244,13 +247,21 @@ def from_owls(body: dict, league: str, now: float) -> tuple[dict, dict]:
                 if pr is None:
                     continue
                 k = (g["gameId"], norm_name(p.get("playerName") or ""), stat)
-                q = out.setdefault(k, {})
-                # a book listing several lines for one player: the most even one is its real line
-                if bk["key"] not in q or abs(pr - .5) < abs(q[bk["key"]][1] - .5):
-                    q[bk["key"]] = [float(p["line"]), pr, ts]
+                lines.setdefault(k, {}).setdefault(bk["key"], {})[float(p["line"])] = [float(p["line"]), pr, ts]
                 odd = f"{stat}-{player_id(p['playerName'], league)}-game-ou-over"
                 meta.setdefault(k, {"key": f"{g['gameId']}|{odd}", "event_id": g["gameId"], "odd_id": odd, "league": league, "game": f"{g.get('awayTeam')} @ {g.get('homeTeam')}",
                                     "live": True, "start": es._parse_ts(g.get("commenceTime")), "player": p["playerName"], "stat": es.stat_label(stat), "period": "", "ls_stat": None})
+    # a book listing several lines for one player: the most even one is its main line (key = the book); every other
+    # line is kept too as "<book>@<line>" (2026-12-15: live Pick6 numbers are often a book's alternate line - keeping
+    # only the main one left 93% of live picks priced by a single book)
+    for k, books in lines.items():
+        q = out.setdefault(k, {})
+        for b, by_line in books.items():
+            main = min(by_line.values(), key=lambda v: abs(v[1] - .5))
+            q[b] = main
+            for ln, v in by_line.items():
+                if ln != main[0]:
+                    q[f"{b}@{ln:g}"] = v
     return out, meta
 
 
@@ -306,7 +317,7 @@ def lookup(q: str, live_only: bool = False, limit: int = 16) -> list[dict]:
                         cand.setdefault(p["key"], p)
     out = []
     for p in cand.values():
-        nums = [v[0] for v in p["quotes"].values()] or [v[0] for v in p["apps"].values()]
+        nums = [v[0] for k, v in p["quotes"].items() if "@" not in k] or [v[0] for v in p["apps"].values()]
         out.append({k: p[k] for k in ("key", "player", "stat", "period", "game", "league", "live", "start")} | {
             "line": S.mode(nums) if nums else None, "books": len(p["quotes"]), "apps": {a: v[0] for a, v in p["apps"].items()}})
     return sorted(out, key=lambda p: (not p["live"], bool(p["period"]), -p["books"], p["player"]))[:limit]

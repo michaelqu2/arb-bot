@@ -6724,3 +6724,15 @@ legs per rung (YES = team -L, NO = other team +L), favourite from the event's ow
 band, league, line, favourite/underdog side, book gap, price drift, the combo_buy "core rule" and its splits, NBA/NFL
 and big-line controls), judged at the mid and at the ask + fee, by game, both halves; counts from REG_TS 2026-12-15
 19:00 PT. First pass: 1,131 rungs / 79 games.
+**Live Pick6 v2: exchanges + every book line + speed — 2026-12-15** (Michael: "use exchange book and have more live
+book add speed too"). First live Pick6 read (1,147 graded picks / 71 games): -13% per pick; 93% priced by ONE book,
+because `entry.from_owls` kept only each book's most even line. Lines Pick6 pulled within 30 s returned +2%; lines still
+up after 30 s -30% (stale book, Pick6 right). Changes: (1) `entry.from_owls` keeps every line a book lists, alternates
+as "<book>@<line>" (`price()` treats them as that book; sharp by base name; display "(alt)"); Owls live props every 3 s.
+(2) `live_pick6.exch_index()`: every Kalshi player-prop rung (kalshi_map listing, game matched by the rules' team names
++ date among live games) and Polymarket US prop market (game in progress by its start time) -> (league, player,
+stat) -> rungs; books streamed via kalshi_live_books / pm_live_books; `exch_chance()` = book midpoint at exactly the
+Pick6 number, skipped when YES ask + NO ask > 1.08. (3) p = books and exchanges half-half; p_books / p_exch / n_books /
+n_exch / exch / seen_s (seconds the line + payout had been up) stored; v2=1 marks these rows; recorded when any of the
+three prices is 0%+. Exchange-only lines (no book at the number) priced too, game from the Kalshi match. Reads every
+2 s, marks at 5/10/30/60/300 s (books' and exchanges' chance kept per mark). First minutes: Kalshi priced every new pick.

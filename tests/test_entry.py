@@ -32,7 +32,8 @@ def owls(**k):
 
 def test_owls_live_props():
     q, m = en.from_owls(owls(), "NBA", NOW)
-    assert list(q.values()) == [{"fanduel": [24.5, pytest.approx(.5), pytest.approx(1800000000, abs=1)]}]
+    assert list(q.values()) == [{"fanduel": [24.5, pytest.approx(.5), pytest.approx(1800000000, abs=1)],
+                                 "fanduel@30.5": [30.5, pytest.approx(.2124, abs=1e-3), pytest.approx(1800000000, abs=1)]}]
     assert list(m.values())[0]["key"] == "nba:A@B-1|points-TYRESE_MAXEY_1_NBA-game-ou-over"
     b = owls()
     b["data"][0]["isLive"] = False
