@@ -18,7 +18,7 @@ start() {   # $1 = module, $2 = extra args
 # under DISK_STOP_GB (none is restarted until there is room again).
 MEM_LIMIT_MB=${MEM_LIMIT_MB:-3000}
 DISK_STOP_GB=${DISK_STOP_GB:-12}
-BOTS="ev_main ev_live dashboard move_lab combo_watch live_rec combo_quote pm_combo_watch share_proxy"
+BOTS="ev_main ev_live dashboard move_lab combo_watch live_rec combo_quote pm_combo_watch share_proxy combo_buy"
 guard() {
   local free_gb=$(df -g /System/Volumes/Data | awk 'NR==2{print $4}')
   local swap=$(sysctl -n vm.swapusage | awk '{print $6}')
@@ -63,6 +63,7 @@ while true; do
     pgrep -f 'ython -m bot[.]combo_quote( |$)' > /dev/null || start bot.combo_quote
     pgrep -f 'ython -m bot[.]pm_combo_watch( |$)' > /dev/null || start bot.pm_combo_watch
     pgrep -f 'ython -m bot[.]share_proxy( |$)' > /dev/null || start bot.share_proxy
+    pgrep -f 'ython -m bot[.]combo_buy( |$)' > /dev/null || start bot.combo_buy
   fi
   for i in 1 2 3; do sleep 15; guard > /dev/null || break; done
 done

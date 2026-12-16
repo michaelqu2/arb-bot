@@ -6702,3 +6702,17 @@ half/intermission/break; tennis has no clock -> unknown. Each in-play leg stores
 rfq.live_break = 1 all in-play games stopped / 0 some in play / NULL unknown. Every new status wording is logged to
 data/kalshi_game_status.jsonl - check the break rule against it after the first live night (in-progress wording for
 basketball/hockey/football not yet seen when this was written).
+
+**Real Kalshi spread-combo buyer — LIVE 2026-12-15** (Michael: "i am definitely ok of sending real quotes. 5$ combos is
+fine too with some sort of caps"). `bot/combo_buy.py` (kept up by tools/keep_ev_running.sh, data/combo_buy.db, log
+logs/combo_buy_*.log; `python -m bot.combo_buy --report`). Every ~10 min: 2 legs from different pre-game games, each a
+full-game spread at 70-92c mid, line < 5, never NBA/NFL (REG6 "core rule"); makes the combo in collection
+KXMVECROSSCATEGORY-R, sends a $5 RFQ, takes the cheapest quote only if <= 1.03x the legs' mids multiplied; every quote
+is stored. Caps (.env COMBO_BUY_*): $5/combo, 6 buys + $30/day, $40 unsettled, stop for the day after -$20; one try per
+game per day; data/combo_buy.STOP stops it (also written automatically on a wrong-side fill / failed position check /
+fill 2c+ above the quote / cost > 1.5x stake). COMBO_BUY_MODE=off|quotes|live.
+**RFQ sides, checked live with 1-contract probes**: a quote's `yes_bid` is the maker BUYING YES. Accepting "yes" SELLS
+us YES (we held NO at 1 - yes_bid). To BUY YES, accept "no" and pay 1 - no_bid. A fill's `side` names the contract received (its price on that
+side); `action` can read "sell" when the fill nets against an opposite holding, so it's ignored. Combo fee =
+0.07 x P x (1-P) per contract (matched twice). Both probes netted to flat, about -$0.08. First real buy 18:53 PT: NYR +2.5 no
+x Al-Fateh no, legs 0.722, quote 0.732 (10 quotes), 6.7 contracts $4.90 + $0.09 fee.
