@@ -170,6 +170,64 @@ REG5 = [
 ]
 
 
+
+# Registered batch 6 - SPREAD combos (2026-12-15, Michael: "keep multiple rules"). From the spread-leg study the same
+# day (tools/spread_legs.py, pre-game legs): legs priced 75-92c were ~2.7% cheap vs Kalshi's mid, college basketball +4.4%,
+# small lines (under 5 pts) +3-4%, NBA -2.4% and NFL -4.7%; legs under 65c none. Chosen AFTER looking, so judged only on
+# combos requested from REG6_TS on, buyer return after the estimated fee, luck per game, decision at REG_GAMES games.
+# Every rule: every leg a spread, no leg in play, legs from different games.
+REG6_TS = 1797388563
+
+
+def _spl(t: str) -> str:
+    s = t.split("-")[0]
+    return next((k for k in ("NCAAMB", "NCAAWB", "NCAAF", "NBA", "NFL", "NHL") if k in s), "soccer/other")
+
+
+def _sp_line(t: str) -> float | None:
+    """Kalshi spread rung 'TEAM5' = wins by more than 4.5. Pure."""
+    d = "".join(ch for ch in t.rsplit("-", 1)[-1] if ch.isdigit())
+    return int(d) - 0.5 if d else None
+
+
+def _sp_base(r: dict, f: dict) -> bool:
+    return f["kinds"] == {"spread"} and not (r.get("n_live") or 0) and not r["same_game"]
+
+
+def _sp_legs(r: dict) -> list:
+    return [(lg["ticker"], leg_p(lg)) for lg in json.loads(r["legs"])]
+
+
+COLLEGE = {"NCAAMB", "NCAAWB", "NCAAF"}
+REG6 = [
+    ("sp_all", "Spread combos, every one (2-3 legs) - the base line", "buyer", lambda r, f: _sp_base(r, f) and r["n_legs"] <= 3),
+    ("sp_core", "Core rule: 2-3 legs, every leg 70-92c, line under 5, college / soccer / NHL", "buyer",
+     lambda r, f: _sp_base(r, f) and r["n_legs"] <= 3 and all(.70 <= p <= .92 and (_sp_line(t) or 99) < 5 and _spl(t) not in ("NBA", "NFL")
+                                                             for t, p in _sp_legs(r))),
+    ("sp_7092", "Every leg 70-92c (2-4 legs, any league)", "buyer",
+     lambda r, f: _sp_base(r, f) and r["n_legs"] <= 4 and all(.70 <= p <= .92 for _, p in _sp_legs(r))),
+    ("sp_65", "Every leg 65c+ (any count, any league)", "buyer", lambda r, f: _sp_base(r, f) and all(p >= .65 for _, p in _sp_legs(r))),
+    ("sp_college", "College only, every leg 60c+", "buyer",
+     lambda r, f: _sp_base(r, f) and all(_spl(t) in COLLEGE and p >= .60 for t, p in _sp_legs(r))),
+    ("sp_small", "Every line under 5 pts (2-3 legs)", "buyer",
+     lambda r, f: _sp_base(r, f) and r["n_legs"] <= 3 and all((_sp_line(t) or 99) < 5 for t, _ in _sp_legs(r))),
+    ("sp_35c", "Combo priced 35c+ (2-3 legs)", "buyer", lambda r, f: _sp_base(r, f) and r["n_legs"] <= 3 and (r.get("fill_price") or 0) >= .35),
+    ("sp_pro", "Control: NBA / NFL spreads only", "buyer", lambda r, f: _sp_base(r, f) and all(_spl(t) in ("NBA", "NFL") for t, _ in _sp_legs(r))),
+    ("sp_cheap", "Control: a leg under 60c", "buyer", lambda r, f: _sp_base(r, f) and any(p < .60 for _, p in _sp_legs(r))),
+]
+
+
+def reg6_rows(rows: list[dict]) -> dict:
+    out = {k: [] for k, _, _, _ in REG6}
+    for r in rows:
+        if r["ts"] < REG6_TS or not r.get("indep_mid"):
+            continue
+        f = _reg4_facts(r)
+        for k, _, _, rule in REG6:
+            if rule(r, f):
+                out[k].append(r)
+    return out
+
 def reg5_rows(rows: list[dict]) -> dict:
     out = {k: [] for k, _, _, _ in REG5}
     for r in rows:
@@ -842,6 +900,12 @@ def report():
         else:
             _seller_line(v, "seller, quote x1.1", 1.1)
             _seller_line(v, "seller, quote x1.2", 1.2)
+    r6 = reg6_rows(rows)
+    print(f"REGISTERED BATCH 6 - SPREAD COMBOS (from {datetime.fromtimestamp(REG6_TS):%b %d %H:%M}; pre-game, different games, every leg a spread):")
+    for k, label, side, _ in REG6:
+        v = r6[k]
+        print(f" {label} - {len({r['first_game'] for r in v})} of {REG_GAMES} games")
+        _clustered_fee(v, "buyer")
     print("BUYER: wins the traded prices expected vs actual (luck counted per game)")
     _clustered(rows, "all")
     _clustered([r for r in rows if r["same_game"]], "some legs share a game")
