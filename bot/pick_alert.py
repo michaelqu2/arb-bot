@@ -360,7 +360,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         num = lambda x: picks.index(x) + 1  # noqa: E731
         a, b, pays, both, edge = best[0]
         i, j = sorted((num(a), num(b)))
-        out += ["", f"BEST {i}+{j}: ${UNIT * pays:.2f} ({pays:.2f}x)", f"  both hit {100 * both:.0f}%, {100 * edge:+.1f}%"]
+        out += ["", f"BEST {i}+{j}: {pays:.2f}x", f"  both hit {100 * both:.0f}%, {100 * edge:+.1f}%"]
         for a2, b2, pays2, _, edge2 in best[1:]:
             i2, j2 = sorted((num(a2), num(b2)))
             out.append(f"  or {i2}+{j2}: {pays2:.2f}x, {100 * edge2:+.1f}%")
@@ -438,7 +438,7 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
     if best:
         a, b, pays, _, edge = best[0]
         i, j = sorted((picks.index(a) + 1, picks.index(b) + 1))
-        out += ["", f"BEST {i}+{j}: ${UNIT * pays:.2f} ({100 * edge:+.0f}%)"]
+        out += ["", f"BEST {i}+{j}: {pays:.2f}x ({100 * edge:+.0f}%)"]
         ex = f"{i} {j}"
     foot = f'Reply "{ex}" if placed' if picks else ""
     out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in picks) else []) + ([foot] if foot else []) + ['"more" = details']

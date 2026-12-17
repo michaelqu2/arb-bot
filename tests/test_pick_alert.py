@@ -56,7 +56,7 @@ def test_message_numbers_every_pick_in_one_list():
     assert txt.splitlines()[0].endswith("· $10 each") and txt.splitlines()[1] == "2 entry · 1 single"
     assert "ENTRY PICKS" in txt and "SINGLES" in txt
     assert "1 Other O20.5 points  new" in txt and "2 Player O20.5 points\n" in txt and "3 Single O20.5 points  new" in txt
-    assert "pays 1.90x" in txt and "BEST 1+2: $35.01 (3.50x)" in txt and 'Placed? Reply "1 2"' in txt
+    assert "pays 1.90x" in txt and "BEST 1+2: 3.50x" in txt and 'Placed? Reply "1 2"' in txt
     assert "56.0% (need 53.4%) +5.0%\n  3 books, exch 56%" in txt
     assert max(len(l) for l in txt.splitlines()) <= 30                 # fits a phone line
 
@@ -232,7 +232,7 @@ def test_short_version_and_more(tmp_path, monkeypatch):
     w = pick(bkey="e5|w", event_id="e5", app="underdog", player="Ki Cker", mult=2.02, be=1.0, rule="wide", p_exch=None, edge=0.12)
     t = al.short_message([w], [a, b, w], NOW)
     assert "1 Other O20.5 points\n" in t and "3 ○ Cker O20.5 points" in t and "2.02x · +12%" in t and "New: 3" in t
-    assert "BEST 1+2: $35.01" in t and 'Reply "1 2" if placed' in t and '"more" = details' in t
+    assert "BEST 1+2: 3.50x (" in t and 'Reply "1 2" if placed' in t and '"more" = details' in t
     assert "books" not in t and max(len(l) for l in t.splitlines()) <= 30
     u = al.short_message([], [w], NOW, title="UPDATE", gone=[(1, "Other O20.5 points", "pays less 1.87x → 1.70x", False)])
     assert "GONE\n#1 Other: pays less" in u
