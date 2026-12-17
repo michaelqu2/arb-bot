@@ -42,6 +42,18 @@ HELP = ('Replies: "1 2" (or "used 1 2") = picks 1 and 2 from the latest alert as
         '"sync" = what\'s logged today. "picks" = the current list.')
 
 
+MAX_REPLY_AGE_S = 600
+_APPLE_EPOCH = 978307200                      # chat.db dates count from 2001-01-01 (nanoseconds on current macOS)
+
+
+def is_old(apple_date, now: float) -> bool:
+    """True when a Messages row was sent more than MAX_REPLY_AGE_S ago (or has no date). Pure."""
+    if not apple_date:
+        return True
+    secs = apple_date / 1e9 if apple_date > 1e11 else apple_date
+    return now - (secs + _APPLE_EPOCH) > MAX_REPLY_AGE_S
+
+
 def digits(h: str) -> str:
     d = re.sub(r"\D", "", h or "")
     return d[-10:] if len(d) >= 10 else d
@@ -218,7 +230,7 @@ class Replies:
                 self._save()
                 c.close()
                 return 0
-            rows = c.execute("SELECT m.ROWID, m.text, m.attributedBody, h.id FROM message m JOIN handle h ON m.handle_id = h.ROWID "
+            rows = c.execute("SELECT m.ROWID, m.text, m.attributedBody, h.id, m.date FROM message m JOIN handle h ON m.handle_id = h.ROWID "
                              "WHERE m.ROWID > ? AND m.is_from_me = 0 ORDER BY m.ROWID", (last,)).fetchall()
             c.close()
         except sqlite3.Error as e:
@@ -228,8 +240,13 @@ class Replies:
                             "(System Settings -> Privacy & Security -> Full Disk Access)", e)
             return 0
         n = 0
-        for rowid, text, blob, who in rows:
+        for rowid, text, blob, who, sent in rows:
             self.state["rowid"] = rowid
+            if is_old(sent, now):
+                # 2026-12-16: after the Mac slept, iCloud re-synced ~70 old texts (Dec 12-15) with NEW ROWIDs and the
+                # reader replayed old replies ("1 2", "2 3"...) against the current alert - 6 fake entries. A reply is
+                # only ever acted on when it was sent within the last MAX_REPLY_AGE_S.
+                continue
             if digits(who) in allowed:
                 t = body_text(text, blob)
                 if t:

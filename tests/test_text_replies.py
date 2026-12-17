@@ -84,3 +84,13 @@ def test_picks_command():
     from bot import text_replies as tr
     for t in ("picks", "List", " now "):
         assert tr.parse(t) == {"cmd": "picks"}
+
+
+def test_old_texts_resynced_after_sleep_are_ignored():
+    from bot import text_replies as tr
+    now = 1797441227.0
+    ns = lambda t: (t - tr._APPLE_EPOCH) * 1e9               # noqa: E731
+    assert not tr.is_old(ns(now - 30), now)                  # a fresh reply
+    assert tr.is_old(ns(now - 86400 * 3), now)               # an old "1 2" re-synced by iCloud
+    assert tr.is_old(None, now)
+    assert not tr.is_old(now - 30 - tr._APPLE_EPOCH, now)     # older macOS: seconds, not nanoseconds

@@ -6749,3 +6749,9 @@ books + exchange price and "Filler: only to pair"; entry picks paying above stan
 game line adds the day when it isn't today; updates also list gone fillers ("(filler)", own reasons: edge, exch below
 break-even, "not needed to pair now"), but a filler alone never triggers an update. Fillers so far: 45 used, 14 won of 23
 graded vs ~12.3 expected, kickoff edge +1.1% (37).
+
+**Text replies replayed old texts — fixed 2026-12-16.** After the Mac slept (battery died 05:25-09:02), iCloud re-synced
+~70 old texts (Dec 12-15) into chat.db with NEW ROWIDs; the reader (newest ROWID only) replayed old replies ("2 3",
+"1+2", "1 2"...) against the current alert -> 6 fake entries (ids 11-16, deleted; backup
+data/bet_test.backup-20261216-dupes.db). `text_replies.is_old()`: a text is acted on only if SENT within
+MAX_REPLY_AGE_S (600 s) by its own Messages date.
