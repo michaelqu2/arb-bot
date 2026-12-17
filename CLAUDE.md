@@ -6764,3 +6764,10 @@ Third follow-up (Michael: "have a concise version and a longer version"): texts 
 `short_no_pair()`): header, "New: 3, 4", then each pick in 2 lines ("3 ○ Santos O1.5 FG Made" / "   5:20p · 2.02x · +12%";
 payout only for singles or non-standard entry picks), "BEST 1+2: $35.01 (+4%)", reply hint. The full version
 (`message()`) is saved to data/pick_alert_details.txt (`set_details()`), and replying "more" (or details/full/m) sends it.
+
+**Alert rule widened for entry picks — 2026-12-17** (Michael: "yes. also add broader/route 2 w 5%+ edge to the alert").
+`pick_alert.rule_of`: "wide" = Broader agreement at 5%+ edge, now for Underdog entry picks too (from WIDE_ENTRY_SINCE,
+2026-12-17 00:15 PT), not only singles; the other wide route (clears its bar with the exchange only at 0%+) is removed
+for both (~0 at kickoff). Back-test Dec 1-16: entry picks +5.1/day at +1.9% kickoff (-0.6..+4.4), singles 1.6/day +2.0%.
+Wide picks show ○ and are saved with rule='wide' so they're judged apart. Best-entry line shows the payout multiplier
+(not $ to win); short-text edges have one decimal.

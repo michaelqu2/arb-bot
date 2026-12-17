@@ -85,26 +85,28 @@ def qualifies(p: dict, now: float) -> bool:
     return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= RULE["exch_edge"]
 
 
-# Wider rule for SINGLES only (2026-12-14, Michael: "use whatever to do the alert rule for single. i want to have as many
-# as possible... you can combine rules like treshold of broader"). Every looser rule tested on past singles lost at
-# kickoff (exchange 2%+ alone -1.8%, Novig 2%+ -1.8%, 3+ books 3%+ -2.3%...) except two, added on top of the main rule:
-# clears its bar with the exchange at 0%+ (0.4/day, -0.1%, n=4) and Broader at 5%+ (1.4/day, +1.6% +-4.1, n=13).
-# Tagged "wide" in the alert and saved with rule='wide' so they're judged apart from the main rule.
-WIDE = {"since": 1797300722.0, "exch_edge": 0.0, "broad_edge": 0.05}     # 2026-12-14 18:12 PT
+# Wider rule (2026-12-14, Michael: "use whatever to do the alert rule for single. i want to have as many as possible...
+# you can combine rules like treshold of broader"): Broader agreement at 5%+ edge (pa.broad + edge >= 5%), added on top
+# of the main rule. First for singles only; from 2026-12-17 (Michael: "yes. also add broader/route 2 w 5%+ edge to the
+# alert") for entry picks too. Back-test Dec 1-16, near-even, first moment passing: singles 1.6/day kickoff +2.0%
+# (-1.3..+5.3), entry picks 5.1/day +1.9% (-0.6..+4.4). The other route (clears its bar with the exchange only at 0%+)
+# was dropped the same day: ~0 at kickoff for both. Tagged "wide" (shown with a circle) and saved with rule='wide' so
+# they're judged apart from the main rule. WIDE_ENTRY_SINCE = when entry picks joined.
+WIDE = {"since": 1797300722.0, "broad_edge": 0.05}     # 2026-12-14 18:12 PT
+WIDE_ENTRY_SINCE = 1797495300.0                         # 2026-12-17 00:15 PT (entry picks from here)
 
 
 def rule_of(p: dict, now: float) -> str | None:
-    """'main' (the fixed rule), 'wide' (singles only, see WIDE) or None. Pure."""
+    """'main' (the fixed rule), 'wide' (see WIDE) or None. Pure."""
     if qualifies(p, now):
         return "main"
-    if p["app"] != "underdog" or now < WIDE["since"] or p.get("flags") or p.get("edge") is None or p.get("p_best") is None:
+    if p["app"] not in RULE["apps"] or p.get("flags") or p.get("edge") is None or p.get("p_best") is None:
+        return None
+    if now < (WIDE["since"] if p["app"] == "underdog" else WIDE_ENTRY_SINCE):
         return None
     if p["start"] - now < RULE["lead_s"] or p.get("seen_s", 0) < RULE["held_s"] or p["mult"] / p["be"] >= RULE["max_pay"]:
         return None
     q = {**p, "fbasis": (p.get("detail") or {}).get("basis"), "books": (p.get("detail") or {}).get("books") or p.get("books") or {}}
-    exch_ok = p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= WIDE["exch_edge"]
-    if p["edge"] >= pa.bar(q) and exch_ok:
-        return "wide"
     if p["edge"] >= WIDE["broad_edge"] and pa.broad(q):
         return "wide"
     return None
@@ -259,7 +261,7 @@ def _pct(x: float) -> str:
     return f"{100 * x:.1f}%"
 
 
-LOW = "○"                       # marks a lower-confidence pick (the wider singles rule)
+LOW = "○"                       # marks a lower-confidence pick (the wider rule)
 
 
 def _low(p: dict) -> bool:

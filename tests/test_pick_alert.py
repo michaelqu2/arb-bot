@@ -148,21 +148,25 @@ def test_no_partner_needed_when_rule_picks_span_two_games():
     assert al.partners_for([a, b], [near]) == []
 
 
-def test_wide_rule_for_singles_only():
-    now = al.WIDE["since"] + 100
+def test_wide_rule_broader_5pct_singles_and_entries():
+    now = al.WIDE_ENTRY_SINCE + 100
     single = dict(app="underdog", mult=1.9, be=1.0, start=now + 3600, p_best=0.55, n_best=3, edge=0.045)
     # main rule: exchange 2%+ (0.54 x 1.9 = +2.6%)
     assert al.rule_of(pick(**single, p_exch=0.54), now) == "main"
-    # exchange only 0%+ (0.53 x 1.9 = +0.7%): wide for a single, nothing for an entry pick
-    assert al.rule_of(pick(**single, p_exch=0.53), now) == "wide"
-    assert al.rule_of(pick(app="underdog_std", start=now + 3600, p_exch=0.535), now) is None
+    # exchange only 0%+ (0.53 x 1.9 = +0.7%): that route was dropped 2026-12-17
+    assert al.rule_of(pick(**single, p_exch=0.53), now) is None
     # exchange below break-even, but Broader at 5%+ (DraftKings 2%+): wide
     s5 = dict(single, edge=0.06, p_best=0.558)
     assert al.rule_of(pick(**s5, p_exch=0.50, detail={"books": {"draftkings": 0.55}}), now) == "wide"
-    # same at 4.5%: not enough for the Broader route
+    # same at 4.5%: not enough
     assert al.rule_of(pick(**single, p_exch=0.50, detail={"books": {"draftkings": 0.55}}), now) is None
-    # before the wide rule's start: nothing
-    assert al.rule_of(pick(**dict(single, start=al.WIDE["since"]), p_exch=0.53), al.WIDE["since"] - 5000) is None
+    # entry picks get the Broader 5%+ route too, but only from WIDE_ENTRY_SINCE
+    e5 = dict(app="underdog_std", start=now + 3600, p_best=0.57, n_best=3, edge=0.06, p_exch=0.50, detail={"books": {"draftkings": 0.57}})
+    assert al.rule_of(pick(**e5), now) == "wide"
+    early = al.WIDE_ENTRY_SINCE - 100
+    assert al.rule_of(pick(**dict(e5, start=early + 3600)), early) is None
+    # before the wide rule's start: nothing for singles either
+    assert al.rule_of(pick(**dict(s5, start=al.WIDE["since"]), p_exch=0.50, detail={"books": {"draftkings": 0.55}}), al.WIDE["since"] - 5000) is None
 
 
 def test_message_marks_wide_singles():
