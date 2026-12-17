@@ -153,3 +153,37 @@ pulls your entries, so their kickoff lines get recorded.
 4. **The category lab's "usable" groups:** if "FanDuel and DraftKings both 2%+" or "Unders, 3+ books" hold for another
    week, they could widen the alert rule and give more picks a day.
 5. **Real results vs. books' expectation:** with 5 settled bets, luck dominates. Expect 100+ before real P&L means much.
+
+## 7. Full stats by rule (Dec 1-16, paper, each pick counted once at the first moment it passed; no long shots)
+
+How to read it:
+- **Kickoff:** the books' edge right before the start, with its 95% range.
+- **Won vs said:** real wins vs the books' chance when the pick was shown.
+- **vs kickoff:** real wins vs the books' kickoff chance (only picks that have one).
+- **Result:** paid per $1, with its range.
+- **Paper $10:** $10 on every pick, compared with what the shown edge expected. Entry picks are scored at their per-pick
+  share of the 3.5x payout.
+
+### Entry picks
+| Rule | Picks | Games | /day | Shown | Kickoff | Won vs said | vs kickoff | Result | Paper $10 vs expected |
+|---|---|---|---|---|---|---|---|---|---|
+| Every pick 0%+ | 6554 | 304 | 416 | +3.0% | -1.7% (-2.0..-1.4) | 2869 vs 2939 | 1715 vs 1707 | -0.3% | -$149 vs +$1173 |
+| Clears its bar | 2353 | 282 | 150 | +6.7% | -0.4% (-0.9..+0.2) | 1037 vs 1095 | 606 vs 610 | -0.1% | -$16 vs +$1064 |
+| 3+ books, 2%+ | 778 | 206 | 50 | +3.7% | +1.3% (+0.7..+2.0) | 377 vs 385 | 275 vs 278 | +1.5% | +$109 vs +$267 |
+| Broader | 781 | 211 | 50 | +3.9% | +1.6% (+1.0..+2.2) | 375 vs 389 | 271 vs 276 | +0.3% | +$25 vs +$280 |
+| Broader + exchange | 458 | 174 | 29 | +4.0% | +2.1% (+1.4..+2.7) | 233 vs 234 | 170 vs 167 | +3.6% | +$154 vs +$170 |
+| **Bar + exchange (alert rule)** | 450 | 168 | 29 | +4.2% | **+2.2% (+1.6..+2.9)** | 229 vs 229 | 164 vs 163 | +4.1% | +$171 vs +$175 |
+| Filler (0%+, exch 0%+) | 1121 | 232 | 71 | +0.8% | +0.0% (-0.4..+0.4) | 578 vs 547 | 422 vs 391 | +6.5% | +$662 vs +$86 |
+| Long shots (x2.2+), bar | 102 | 77 | 7 | +7.2% | -1.9% | 26 vs 27 | 18 vs 13 | -3.2% | -$25 vs +$57 |
+
+### Singles
+| Rule | Picks | Games | /day | Shown | Kickoff | Won vs said | vs kickoff | Result | Paper $10 vs expected |
+|---|---|---|---|---|---|---|---|---|---|
+| Every pick 0%+ | 1292 | 228 | 84 | +1.9% | -3.5% (-4.0..-2.9) | 686 vs 708 | 363 vs 358 | -2.7% | -$314 vs +$76 |
+| Clears its bar | 284 | 127 | 19 | +6.0% | -2.1% (-3.4..-0.7) | 152 vs 143 | 79 vs 73 | +11.0% | +$276 vs +$95 |
+| 3+ books, 2%+ | 125 | 75 | 8 | +4.7% | -0.1% (-1.6..+1.3) | 68 vs 62 | 36 vs 35 | +15.8% | +$174 vs +$51 |
+| Broader | 137 | 88 | 9 | +4.8% | +0.5% (-0.9..+1.8) | 75 vs 68 | 43 vs 39 | +16.0% | +$192 vs +$57 |
+| Broader + exchange | 64 | 42 | 4 | +5.4% | +1.9% (+0.3..+3.5) | 45 vs 37 | 22 vs 20 | +29.2% | +$181 vs +$34 |
+| **Bar + exchange (alert rule)** | 63 | 41 | 4 | +5.7% | **+3.0% (+1.4..+4.6)** | 45 vs 36 | 21 vs 19 | +33.1% | +$202 vs +$35 |
+| Wider rule (○) only | 35 | 31 | 2 | +6.5% | +1.4% (-1.1..+4.0) | 14 vs 15 | 8 vs 10 | -2.4% | -$7 vs +$18 |
+| Long shots (x2.2+), bar | 734 | 186 | 49 | +8.7% | +0.7% | 195 vs 228 | 78 vs 84 | -8.6% | -$557 vs +$567 |
