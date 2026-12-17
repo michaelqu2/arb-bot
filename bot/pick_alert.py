@@ -373,6 +373,87 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
     return "\n".join(x.rstrip() for x in out)
 
 
+def _line(i: int | None, p: dict, new: bool = False) -> list[str]:
+    """One pick in two short lines: '3 ○ Santos O1.5 FG Made' / '   2.02x · +12% · new'. Pure."""
+    pay = [f"{p['mult']:.2f}x"] if p["app"] == "underdog" or abs(p["mult"] - STD_PAY) > 0.005 else []
+    return [f"{str(i) + ' ' if i else ''}{LOW + ' ' if _low(p) else ''}{_short(p)}",
+            "   " + " · ".join([_when(p)] + pay + [f"{100 * p['edge']:+.0f}%"])]
+
+
+def _when(p: dict) -> str:
+    """'4:10p', or 'Thu 4:10p' when not today. Pure."""
+    st = datetime.fromtimestamp(p["start"])
+    w = st.strftime("%-I:%M%p").lower()[:-1]
+    return w if st.date() == datetime.now().date() else st.strftime("%a ") + w
+
+
+_SHORT_WHY = (("pays less", "pays less"), ("line moved", "line moved"), ("edge ", "edge gone"), ("exch", "exch dropped"),
+              ("not needed", "not needed"), ("books no longer", "books moved"), ("books moved", "books moved"),
+              ("books disagree", "books disagree"), ("starts in", "starting soon"), ("game started", "started"),
+              ("off the board", "off board"), ("side removed", "off board"))
+
+
+def _short_gone(gone: list) -> list[str]:
+    out = []
+    for g in gone:
+        if isinstance(g, str):
+            out.append(g)
+            continue
+        num, name, reason = g[:3]
+        why = next((w for k, w in _SHORT_WHY if reason.startswith(k)), reason)
+        out.append(f"{'#' + str(num) + ' ' if num else ''}{_last_word(name)}: {why}")
+    return out
+
+
+def _last_word(name: str) -> str:
+    """'Robinson U5.5 Pts' -> 'Robinson'. Pure."""
+    return name.split()[0] if name else name
+
+
+def short_message(new: list[dict], avail: list[dict], now: float | None = None, title: str = "UNDERDOG",
+                  gone: list | None = None, before: set | None = None) -> str:
+    """The concise alert (2026-12-16, Michael: "have a concise version and a longer version. concise version should be
+    the pick ... and the reasonable payout"): one line per pick (pick, payout, edge, new), the best entry, how to reply.
+    Reply "more" for message() - the full version. Same numbering as message(). Pure."""
+    keys = {p["bkey"] for p in new}
+    picks = ordered(avail)
+    isnew = lambda p: not p.get("partner") and (p["bkey"] in keys or (before is not None and p["bkey"] not in before))  # noqa: E731
+    out = [f"{title} {_clock(now)} · ${UNIT:g} each"]
+    fresh = [str(i) for i, p in enumerate(picks, 1) if isnew(p)]
+    if fresh:
+        out.append(f"New: {', '.join(fresh)}")
+    if gone:
+        out += ["", "GONE"] + _short_gone(gone)
+    heads = {"main": "ENTRY", "fill": "FILLER (pair only)", "single": "SINGLES"}
+    last = None
+    for i, p in enumerate(picks, 1):
+        sec = "fill" if p.get("partner") else "single" if p["app"] == "underdog" else "main"
+        if sec != last:
+            out += ["", heads[sec]]
+            last = sec
+        out += _line(i, p)
+    std = [p for p in picks if p["app"] == "underdog_std"]
+    best = pairs(std, 1)
+    ex = str(next((i for i, p in enumerate(picks, 1) if p["app"] == "underdog"), 1))
+    if best:
+        a, b, pays, _, edge = best[0]
+        i, j = sorted((picks.index(a) + 1, picks.index(b) + 1))
+        out += ["", f"BEST {i}+{j}: ${UNIT * pays:.2f} ({100 * edge:+.0f}%)"]
+        ex = f"{i} {j}"
+    foot = f'Reply "{ex}" if placed' if picks else ""
+    out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in picks) else []) + ([foot] if foot else []) + ['"more" = details']
+    return "\n".join(out)
+
+
+def short_no_pair(gone: list, ok: list[dict], now: float) -> str:
+    """Concise version of update_no_pair. Pure."""
+    out = [f"UPDATE {_clock(now)}", "Nothing to place now", "", "GONE"] + _short_gone(gone)
+    if ok:
+        out += ["", "NO PARTNER YET"] + [x for p in ordered(ok) for x in _line(None, p)]
+    out += ["", '"more" = details']
+    return "\n".join(out)
+
+
 def update_no_pair(gone: list, ok: list[dict], now: float) -> str:
     """The update when nothing placeable is left. Pure."""
     out = [f"UPDATE {_clock(now)}", "Nothing to place now", "", "GONE"] + _gone_lines(gone)
@@ -431,6 +512,31 @@ def gone_why(q: dict, board: dict, live: dict | None, now: float) -> str:
 def gone_reason(q: dict, board: dict, live: dict | None, now: float) -> str:
     """'Name O20.5 Pts: reason' (one line). Pure."""
     return f"{_short(q)}: {gone_why(q, board, live, now)}"
+
+
+DETAILS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "pick_alert_details.txt")
+_DETAILS_LIVE = DETAILS
+
+
+def set_details(text: str | None) -> None:
+    """Keep the full version of the last text so a "more" reply can send it (survives a restart)."""
+    if not text or (os.getenv("PYTEST_CURRENT_TEST") and DETAILS == _DETAILS_LIVE):   # tests never touch the live file
+        return
+    try:
+        tmp = DETAILS + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, DETAILS)
+    except OSError:
+        log.exception("couldn't save alert details")
+
+
+def details() -> str | None:
+    try:
+        with open(DETAILS) as f:
+            return f.read() or None
+    except OSError:
+        return None
 
 
 def _notify(title: str, text: str) -> None:
@@ -556,17 +662,19 @@ class Alerts:
                                   (now, q["bkey"], q["app"], q["event_id"], q["league"], q["game"], q["start"], q["player"], q["stat"], q["odd_id"], q["line"], q["side"],
                                    q["mult"], q["be"], q["p_best"], q["p_exch"], q["edge"], q["n_best"], (q.get("detail") or {}).get("basis"), main))
                 c.commit()
-            text, save = None, None
+            text, save, long = None, None, None
             before = {q["bkey"] for q in prev["picks"]}
             if new:
-                text, save = message(new, avail, now, before=before), avail
+                text, save = short_message(new, avail, now, before=before), avail
+                long = message(new, avail, now, before=before)
             else:
                 gone = self.gone(ps, ok + avail, now)
                 if gone:
                     if ready(avail):
-                        text, save = message([], avail, now, title="UPDATE", gone=gone, before=before), avail
+                        text, save = short_message([], avail, now, title="UPDATE", gone=gone, before=before), avail
+                        long = message([], avail, now, title="UPDATE", gone=gone, before=before)
                     else:
-                        text = update_no_pair(gone, ok, now)
+                        text, long = short_no_pair(gone, ok, now), update_no_pair(gone, ok, now)
             if save is not None:
                 self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(save)]}, set()
             self.last = {"ts": now, "open": len(ok), "placeable": len(avail), "new": len(new), "picks": len(ps)}
@@ -575,6 +683,7 @@ class Alerts:
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
         if text:
             # delivery off the caller's thread: a slow Discord post must never hold up the screener
+            set_details(long)
             threading.Thread(target=self._send, args=(text, save, new), daemon=True).start()
         return new
 
@@ -607,7 +716,8 @@ class Alerts:
             return "Nothing passes the rule right now.", []
         with self.lock:
             before = {q["bkey"] for q in self._prev()["picks"]}
-            text = message([], avail, now, title="PICKS NOW", before=before)
+            text = short_message([], avail, now, title="PICKS NOW", before=before)
+            set_details(message([], avail, now, title="PICKS NOW", before=before))
             self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(avail)]}, set()
         _save_msg(avail, now)
         return text, ordered(avail)

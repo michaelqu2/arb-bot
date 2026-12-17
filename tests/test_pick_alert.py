@@ -185,15 +185,15 @@ def test_update_when_alerted_picks_are_gone(tmp_path, monkeypatch):
     pt.T.now_picks = [a]
     al_.step(NOW + 130)
     assert len(sent) == 2 and sent[1][0] == []                      # an update: nothing new
-    assert "GONE\n#1 Other O20.5 points\n  line moved 20.5 → 21.5" in sent[1][1]
+    assert "GONE\n#1 Other: line moved" in sent[1][1]
     assert "Nothing to place now" in sent[1][1] and "off the board" not in sent[1][1]
-    assert "STILL GOOD, NO PARTNER\nPlayer O20.5 points +4.0%" in sent[1][1]
+    assert "NO PARTNER YET\nPlayer O20.5 points\n" in sent[1][1] and "· +4%" in sent[1][1]
     al_.step(NOW + 260)
     assert len(sent) == 2                                           # reported once only
     pt.T.now_picks = [a, c]
     al_.step(NOW + 300)
     assert len(sent) == 3, al_.last
-    assert sent[2][0] == [c["bkey"]] and "BEST 1+2" in sent[2][1]
+    assert sent[2][0] == [c["bkey"]] and "BEST 1+2" in sent[2][1] and "New: " in sent[2][1]
 
 
 def test_gone_reasons():
@@ -225,3 +225,18 @@ def test_filler_shows_its_numbers_and_gone_reason():
     k = "e3|pts-A|underdog_std"
     assert al.gone_why(f, {k: {"line": 20.5, "mult_over": 1.871}}, pick(**{**f, "edge": 0.01}), NOW) == "not needed to pair now"
     assert al.gone_why(f, {k: {"line": 20.5, "mult_over": 1.871}}, pick(**{**f, "edge": -0.01}), NOW) == "edge +0.8% → -1.0%"
+
+
+def test_short_version_and_more(tmp_path, monkeypatch):
+    a, b = pick(), pick(bkey="e2|x", event_id="e2", player="Bo Other", edge=0.05)
+    w = pick(bkey="e5|w", event_id="e5", app="underdog", player="Ki Cker", mult=2.02, be=1.0, rule="wide", p_exch=None, edge=0.12)
+    t = al.short_message([w], [a, b, w], NOW)
+    assert "1 Other O20.5 points\n" in t and "3 ○ Cker O20.5 points" in t and "2.02x · +12%" in t and "New: 3" in t
+    assert "BEST 1+2: $35.01" in t and 'Reply "1 2" if placed' in t and '"more" = details' in t
+    assert "books" not in t and max(len(l) for l in t.splitlines()) <= 30
+    u = al.short_message([], [w], NOW, title="UPDATE", gone=[(1, "Other O20.5 points", "pays less 1.87x → 1.70x", False)])
+    assert "GONE\n#1 Other: pays less" in u
+    monkeypatch.setattr(al, "DETAILS", str(tmp_path / "d.txt"))
+    al.set_details("FULL TEXT")
+    from bot import text_replies as tr
+    assert tr.parse("more") == {"cmd": "more"} and al.details() == "FULL TEXT"

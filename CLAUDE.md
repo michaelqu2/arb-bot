@@ -6760,3 +6760,7 @@ lines kept to ~28-30 chars - "UNDERDOG 3:00pm · $10 each", counts, then per pic
 "  Bears@Bills 4:10p" / "  55.4% (need 49.5%) +12.0%" / "  2 books, no exch" / "  pays 2.02x" (+ "  size $40 ($120 +EV)");
 "BEST 1+2: $40.03 (4.00x)", "○ = lower confidence" (= rule 'wide'). Wide singles' gone reason no longer says
 "exchange price gone" (they never needed one). All ~90 alerts on Dec 16 were delivered; texts to your own number don't buzz.
+Third follow-up (Michael: "have a concise version and a longer version"): texts now go out SHORT (`short_message()` /
+`short_no_pair()`): header, "New: 3, 4", then each pick in 2 lines ("3 ○ Santos O1.5 FG Made" / "   5:20p · 2.02x · +12%";
+payout only for singles or non-standard entry picks), "BEST 1+2: $35.01 (+4%)", reply hint. The full version
+(`message()`) is saved to data/pick_alert_details.txt (`set_details()`), and replying "more" (or details/full/m) sends it.
