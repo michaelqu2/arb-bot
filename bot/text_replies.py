@@ -42,6 +42,9 @@ HELP = ('Replies: "1 2" (or "used 1 2") = picks 1 and 2 from the latest alert as
         '"sync" = what\'s logged today. "picks" = the current list. "more" = the full version of the last text.')
 
 
+VIEW_HELP = '"more" = full details of the last alert\n"picks" = the current list'
+VIEW_CMDS = ("help", "more", "picks")
+
 MAX_REPLY_AGE_S = 600
 _APPLE_EPOCH = 978307200                      # chat.db dates count from 2001-01-01 (nanoseconds on current macOS)
 
@@ -179,6 +182,13 @@ class Replies:
         cmd = parse(text)
         if cmd is None:
             return
+        if digits(who) in {digits(x) for x in al.VIEW_TO} and digits(who) not in {digits(x) for x in al.IMESSAGE_TO}:
+            # view-only recipient: never logs entries into Michael's record
+            if cmd["cmd"] == "more":
+                return self._reply(who, al.for_viewer(al.details() or "No alert to show details for yet."))
+            if cmd["cmd"] == "picks":
+                return self._reply(who, al.for_viewer(al.A.fresh(now)[0]))
+            return self._reply(who, VIEW_HELP)
         from . import entry
         if cmd["cmd"] == "help":
             return self._reply(who, HELP)
@@ -223,7 +233,7 @@ class Replies:
 
     def poll(self, now: float | None = None) -> int:
         now = time.time() if now is None else now
-        allowed = {digits(x) for x in al.IMESSAGE_TO}
+        allowed = {digits(x) for x in al.IMESSAGE_TO + al.VIEW_TO}
         if not allowed:
             return 0
         try:

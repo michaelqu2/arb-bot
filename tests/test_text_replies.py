@@ -94,3 +94,16 @@ def test_old_texts_resynced_after_sleep_are_ignored():
     assert tr.is_old(ns(now - 86400 * 3), now)               # an old "1 2" re-synced by iCloud
     assert tr.is_old(None, now)
     assert not tr.is_old(now - 30 - tr._APPLE_EPOCH, now)     # older macOS: seconds, not nanoseconds
+
+
+def test_view_only_number_cannot_log(monkeypatch):
+    monkeypatch.setattr(tr.al, "IMESSAGE_TO", ["+15550001111"])
+    monkeypatch.setattr(tr.al, "VIEW_TO", ["+15550002222"])
+    monkeypatch.setattr(tr.al, "details", lambda: 'X\nPlaced? Reply "1 2"\n"more" details')
+    r = tr.Replies.__new__(tr.Replies)
+    r.state, sent = {}, []
+    r._reply = lambda who, t: sent.append(t)
+    r.handle("+15550002222", "1 2", 0.0)
+    assert sent == [tr.VIEW_HELP] and "entries" not in r.state
+    r.handle("+15550002222", "more", 0.0)
+    assert "Placed" not in sent[-1] and sent[-1].startswith("X")

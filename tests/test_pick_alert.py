@@ -236,7 +236,7 @@ def test_short_version_and_more(tmp_path, monkeypatch):
     w = pick(bkey="e5|w", event_id="e5", app="underdog", player="Ki Cker", mult=2.02, be=1.0, rule="wide", p_exch=None, edge=0.12)
     t = al.short_message([w], [a, b, w], NOW)
     assert "1 Other O20.5 points\n" in t and "3 ○ Cker O20.5 points" in t and "2.02x · +12.0%" in t and "New: 3" in t
-    assert "BEST 1+2: 3.50x (" in t and 'Reply "1 2" if placed' in t and '"more" = details' in t
+    assert "BEST 1+2: 3.50x (" in t and 'Reply "1 2" if placed' in t and al.CMDS in t and 'if placed' not in al.for_viewer(t) and al.CMDS in al.for_viewer(t)
     assert "books" not in t and max(len(l) for l in t.splitlines()) <= 30
     u = al.short_message([], [w], NOW, title="UPDATE", gone=[(1, "Other O20.5 points", "pays less 1.87x → 1.70x", False)])
     assert "GONE\n#1 Other: pays less" in u

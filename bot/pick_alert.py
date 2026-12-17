@@ -39,6 +39,16 @@ WEBHOOK = os.getenv("PICK_ALERT_DISCORD_WEBHOOK") or os.getenv("SCREENER_DISCORD
 # iMessage (2026-12-13, Michael: "lets do imessage"): sent by this Mac's own Messages app to each phone number / Apple ID
 # email in PICK_ALERT_IMESSAGE (comma-separated). Needs the Mac signed into Messages; nothing goes through a third party.
 IMESSAGE_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE") or "").split(",") if x.strip()]
+# View-only recipients (2026-12-17, Michael: "start sending alert to this number too... you dont need to ask him to log
+# the pick"): they get every alert without the "reply if placed" line; their replies can only ask for "more" / "picks" /
+# "help" - they never log entries into Michael's record (bot/text_replies.py).
+VIEW_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE_VIEW") or "").split(",") if x.strip()]
+CMDS = '"more" details · "picks" list'
+
+
+def for_viewer(text: str) -> str:
+    """The same text minus the lines asking to log placed picks. Pure."""
+    return "\n".join(x for x in text.split("\n") if "if placed" not in x and not x.startswith("Placed? Reply"))
 _IMSG_SCRIPT = """on run argv
   set msg to item 1 of argv
   set who to item 2 of argv
@@ -371,7 +381,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         out += ["", "Nothing to pair right now."]
     if any(_low(p) for p in picks):
         out += ["", f"{LOW} = lower confidence"]
-    out += ["", f'Placed? Reply "{ex}"', '"picks" = new list']
+    out += ["", f'Placed? Reply "{ex}"', CMDS]
     return "\n".join(x.rstrip() for x in out)
 
 
@@ -443,7 +453,7 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
         out += ["", f"BEST {i}+{j}: {pays:.2f}x ({100 * edge:+.1f}%)"]
         ex = f"{i} {j}"
     foot = f'Reply "{ex}" if placed' if picks else ""
-    out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in picks) else []) + ([foot] if foot else []) + ['"more" = details']
+    out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in picks) else []) + ([foot] if foot else []) + [CMDS]
     return "\n".join(out)
 
 
@@ -452,7 +462,7 @@ def short_no_pair(gone: list, ok: list[dict], now: float) -> str:
     out = [f"UPDATE {_clock(now)}", "Nothing to place now", "", "GONE"] + _short_gone(gone)
     if ok:
         out += ["", "NO PARTNER YET"] + [x for p in ordered(ok) for x in _line(None, p)]
-    out += ["", '"more" = details']
+    out += ["", CMDS]
     return "\n".join(out)
 
 
@@ -730,7 +740,7 @@ class Alerts:
         if save is not None:
             _save_msg(save, time.time())
         _notify("Underdog alert", text.split("\n")[0])
-        via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage(text) else [])
+        via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage(text) else []) + (["view"] if VIEW_TO and _imessage(for_viewer(text), VIEW_TO) else [])
         if new:
             with bt._lock:
                 c = conn()
