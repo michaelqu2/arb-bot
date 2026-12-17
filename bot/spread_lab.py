@@ -193,13 +193,17 @@ def core(x):
 CATEGORIES = [
     ("All legs", lambda x: True),
     *[(f"Price {b}", (lambda b: lambda x: band(x["p"]) == b)(b)) for b in ("<30c", "30-50c", "50-65c", "65-75c", "75-85c", "85-92c", "92-97c")],
-    *[(n, (lambda n: lambda x: x["league"] == n)(n)) for _, n in LEAGUE] + [("Soccer / other", lambda x: x["league"] == "Soccer / other")],
-    *[(b, (lambda b: lambda x: line_band(x["line"]) == b)(b)) for b in ("line <2", "line 2-5", "line 5-10", "line 10+")],
+    # 2026-12-16 fix: league / line / book-gap / drift categories used to hold BOTH legs of every rung (team -L and the
+    # other team +L), which cancel by construction (always 50% won, 0% edge). They now count only the LIKELY side
+    # (priced 50c+), the side the combo buyer actually takes.
+    *[(f"{n} (likely side)", (lambda n: lambda x: x["league"] == n and x["p"] >= 0.5)(n)) for _, n in LEAGUE],
+    ("Soccer / other (likely side)", lambda x: x["league"] == "Soccer / other" and x["p"] >= 0.5),
+    *[(f"{b} (likely side)", (lambda b: lambda x: line_band(x["line"]) == b and x["p"] >= 0.5)(b)) for b in ("line <2", "line 2-5", "line 5-10", "line 10+")],
     *[(k, (lambda k: lambda x: x["kind"] == k)(k)) for k in ("Favourite -L", "Underdog +L", "Underdog -L (wins by L)", "Favourite +L")],
-    ("Tight book (gap <=2c)", lambda x: x["gap"] <= 0.02),
-    ("Wider book (gap 3-6c)", lambda x: x["gap"] > 0.02),
-    ("Price moved our way since first seen 2c+", lambda x: x["drift"] >= 0.02),
-    ("Price moved against since first seen 2c+", lambda x: x["drift"] <= -0.02),
+    ("Tight book, gap <=2c (likely side)", lambda x: x["gap"] <= 0.02 and x["p"] >= 0.5),
+    ("Wider book, gap 3-6c (likely side)", lambda x: x["gap"] > 0.02 and x["p"] >= 0.5),
+    ("Moved our way 2c+ (likely side)", lambda x: x["drift"] >= 0.02 and x["p"] >= 0.5),
+    ("Moved against 2c+ (likely side)", lambda x: x["drift"] <= -0.02 and x["p"] >= 0.5),
     ("Core rule (70-92c, line <5, not NBA/NFL, gap <=4c)", core),
     ("Core rule, college basketball", lambda x: core(x) and x["league"].startswith("College basketball")),
     ("Core rule, NHL", lambda x: core(x) and x["league"] == "NHL"),
