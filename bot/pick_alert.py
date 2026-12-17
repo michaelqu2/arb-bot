@@ -250,27 +250,33 @@ def _game(p: dict) -> str:
     return f"{teams} {when} {p.get('league') or ''}".strip()
 
 
+def _pct(x: float) -> str:
+    return f"{100 * x:.1f}%"
+
+
 def _why(p: dict) -> str:
-    """One plain line saying why the pick is in the list. Pure."""
+    """Who agrees, one short line. Pure."""
     if p.get("partner"):
-        return "filler: ~break-even, pairs only"
-    ex = f"exch {100 * p['p_exch']:.0f}%" if p.get("p_exch") is not None else "no exch"
+        return "~even, filler"
     nb = p.get("n_best") or 0
-    out = f"{nb} book{'s' if nb != 1 else ''} + {ex}"
+    out = f"{nb} book{'s' if nb != 1 else ''}"
+    out += f" · exch {100 * p['p_exch']:.0f}%" if p.get("p_exch") is not None else " · no exch"
     if p.get("rule") == "wide":
         out += " · wider rule"
     return out
 
 
 def _block(i: int, p: dict, tag: str) -> list[str]:
-    """A pick as 4 short lines: what, where/when, the numbers, why. Pure."""
+    """One pick, phone-width (2026-12-16, Michael: "make the alert formatting better and easier to read... read on
+    phone... concise but retain all the info"): what · game/time · chance vs needed and edge · who agrees (· pay/size
+    for a single). Pure."""
     need = p["be"] / p["mult"]
-    out = [f"{i}) {_short(p)}" + (f" · {tag}" if tag else ""),
+    out = [f"{i}. {_short(p)}" + (f"  {tag}" if tag else ""),
            f"   {_game(p)}",
-           f"   {100 * p['p_best']:.1f}% vs {100 * need:.1f}% need · {100 * p['edge']:+.1f}%",
-           f"   {_why(p)}"]
+           f"   Hits {_pct(p['p_best'])} (need {_pct(need)})",
+           f"   Edge {100 * p['edge']:+.1f}% · {_why(p)}"]
     if p["app"] == "underdog":
-        out.append(f"   pays {p['mult']:.2f}x · {depth_text(p.get('depth'))}")
+        out.append(f"   Pays {p['mult']:.2f}x · {depth_text(p.get('depth'))}")
     return out
 
 
@@ -295,29 +301,47 @@ def pairs(std: list[dict], k: int = 3) -> list[tuple]:
     return out[:k]
 
 
-def message(new: list[dict], avail: list[dict], now: float | None = None, title: str = "UNDERDOG", gone: list[str] | None = None,
+def _clock(now: float | None) -> str:
+    return datetime.fromtimestamp(now or time.time()).strftime("%-I:%M%p").lower()
+
+
+def _gone_lines(gone: list) -> list[str]:
+    """Gone picks: 'was #2 Name O20.5 Pts' then the reason indented. Accepts (num, name, reason) or plain strings."""
+    out = []
+    for g in gone:
+        if isinstance(g, str):
+            out.append(f"✗ {g}")
+            continue
+        num, name, reason = g
+        out += [f"✗ {'#' + str(num) + ' ' if num else ''}{name}", f"   {reason}"]
+    return out
+
+
+def message(new: list[dict], avail: list[dict], now: float | None = None, title: str = "UNDERDOG", gone: list | None = None,
             before: set | None = None) -> str:
-    """The alert text (2026-12-15, Michael: "make it more detailed and make the alert more mature"): sections for entry
-    picks, fillers and singles; each pick with its game, the books' chance vs what it needs, and why it's there; the best
-    entry plus backups; for an update, what's gone and why. `before` = picks in the previous text (anything else is NEW).
-    Lines stay phone-width. Pure."""
+    """The alert text. 2026-12-16 rewrite for a phone screen (Michael: "make the alert formatting better and easier to
+    read... concise but retain all the info. also the update one should be better too"): a 2-line header, picks in
+    sections each as 4 short lines, the best entry with backups, then how to reply. An update (gone=...) opens with
+    what's gone - by its OLD number and the exact reason - then the fresh list. `before` = picks in the previous text
+    (anything else is NEW). Lines stay phone-width. Pure."""
     keys = {p["bkey"] for p in new}
     picks = ordered(avail)
     n_main = sum(1 for p in picks if not p.get("partner") and p["app"] == "underdog_std")
     n_fill = sum(1 for p in picks if p.get("partner"))
     n_sgl = sum(1 for p in picks if p["app"] == "underdog")
-    when = datetime.fromtimestamp(now or time.time()).strftime("%-I:%M%p").lower()
-    bits = [f"{n_main} pick{'s' if n_main != 1 else ''}"] + ([f"{n_fill} filler{'s' if n_fill != 1 else ''}"] if n_fill else []) \
+    n_new = sum(1 for p in picks if not p.get("partner") and (p["bkey"] in keys or (before is not None and p["bkey"] not in before)))
+    bits = ([f"{n_main} entry"] if n_main else []) + ([f"{n_fill} filler"] if n_fill else []) \
         + ([f"{n_sgl} single{'s' if n_sgl != 1 else ''}"] if n_sgl else [])
-    out = [f"{title} · {when}", f"{', '.join(bits)} · ${UNIT:g}/play"]
+    icon = "🔄" if gone else "🟢"
+    out = [f"{icon} {title} · {_clock(now)}", " · ".join(bits) + (f" · {n_new} new" if n_new and gone else ""), f"${UNIT:g} per play"]
     if gone:
-        out += ["", "GONE SINCE LAST TEXT"] + [f" - {g}" for g in gone]
-    heads = {"main": "ENTRY PICKS", "fill": "FILLERS (to pair)", "single": "SINGLES"}
+        out += ["", "GONE"] + _gone_lines(gone) + ["", "STILL GOOD (new numbers)"]
+    heads = {"main": "ENTRY PICKS", "fill": "FILLERS (pair only)", "single": "SINGLES"}
     last = None
     for i, p in enumerate(picks, 1):
         sec = "fill" if p.get("partner") else "single" if p["app"] == "underdog" else "main"
         if sec != last:
-            out += ["", heads[sec]]
+            out += ["", f"— {heads[sec]} —"] if not (gone and last is None) else [f"— {heads[sec]} —"]
             last = sec
         tag = "" if p.get("partner") else "NEW" if (p["bkey"] in keys or (before is not None and p["bkey"] not in before)) else ""
         out += _block(i, p, tag)
@@ -328,36 +352,66 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         num = lambda x: picks.index(x) + 1  # noqa: E731
         a, b, pays, both, edge = best[0]
         i, j = sorted((num(a), num(b)))
-        out += ["", f"BEST ENTRY: {i} + {j}", f"   ${UNIT:g} pays ${UNIT * pays:.2f} ({pays:.2f}x)", f"   both hit {100 * both:.0f}% · edge {100 * edge:+.1f}%"]
+        out += ["", f"★ BEST ENTRY: {i} + {j}", f"   ${UNIT:g} → ${UNIT * pays:.2f} ({pays:.2f}x)",
+                f"   Both hit {100 * both:.0f}% · edge {100 * edge:+.1f}%"]
         for a2, b2, pays2, _, edge2 in best[1:]:
             i2, j2 = sorted((num(a2), num(b2)))
-            out.append(f"Backup {i2} + {j2}: {pays2:.2f}x, {100 * edge2:+.1f}%")
+            out.append(f"   Backup {i2}+{j2}: {pays2:.2f}x · {100 * edge2:+.1f}%")
         ex = f"{i} {j}"
     elif not std and not n_sgl:
         out += ["", "Nothing left to pair right now."]
-    out += ["", f'Placed? Reply "{ex}"', '"picks" = fresh list'] 
+    out += ["", f'Placed? Reply "{ex}"', 'New list? Reply "picks"']
     return "\n".join(x.rstrip() for x in out)
 
 
-def gone_reason(q: dict, board: dict, live: dict | None, now: float) -> str:
-    """Why a pick from the last text is no longer in the list. `board` = pick_test.T.board, `live` = the same pick in
+def update_no_pair(gone: list, ok: list[dict], now: float) -> str:
+    """The update when nothing placeable is left: what's gone, what's still good but has no partner. Pure."""
+    out = [f"🔄 UPDATE · {_clock(now)}", "Nothing placeable right now", "", "GONE"] + _gone_lines(gone)
+    if ok:
+        out += ["", "STILL GOOD (no partner yet)"]
+        for p in ordered(ok):
+            out += [f"• {_short(p)} {100 * p['edge']:+.1f}%", f"   {_game(p)}"]
+    out += ["", "I'll text when there's", "something to place."]
+    return "\n".join(out)
+
+
+def gone_why(q: dict, board: dict, live: dict | None, now: float) -> str:
+    """Why a pick from the last text dropped out, in plain words. `board` = pick_test.T.board, `live` = the same pick in
     the pick test right now (0%+ sides) or None. Pure."""
-    name = _short(q)
     if q["start"] <= now:
-        return f"{name}: started"
+        return "game started"
+    if q["start"] - now < RULE["lead_s"]:
+        return "starts in under 10 min"
     r = board.get(f"{q['event_id']}|{q['odd_id']}|{q['app']}")
     if r is None:
-        return f"{name}: off the board"
+        return "off the board"
     if r["line"] != q["line"]:
-        return f"{name}: line now {r['line']:g}"
+        return f"line moved {q['line']:g} → {r['line']:g}"
     m = r.get("mult_" + q["side"])
     if m is None:
-        return f"{name}: side removed"
+        return "side removed"
     if m < q["mult"] - 1e-6:
-        return f"{name}: pays less ({m:.2f}x)"
+        return f"pays less {q['mult']:.2f}x → {m:.2f}x"
     if live is None:
-        return f"{name}: no longer +EV"
-    return f"{name}: now {100 * live['edge']:+.1f}%, below the bar"
+        return "books moved, no edge now"
+    if live.get("flags"):
+        return "books disagree (flagged)"
+    qq = {**live, "fbasis": (live.get("detail") or {}).get("basis")}
+    if live["edge"] < pa.bar(qq):
+        return f"edge {100 * q['edge']:+.1f}% → {100 * live['edge']:+.1f}% (bar {100 * pa.bar(qq):.0f}%)"
+    if live.get("p_exch") is None:
+        return "exchange price gone"
+    need_ex = live["be"] / live["mult"] * (1 + RULE["exch_edge"])
+    if live["p_exch"] < need_ex:
+        return f"exch now {100 * live['p_exch']:.0f}% (needs {100 * need_ex:.0f}%)"
+    if live.get("seen_s", 0) < RULE["held_s"]:
+        return "flickering on the board"
+    return "dropped from the list"
+
+
+def gone_reason(q: dict, board: dict, live: dict | None, now: float) -> str:
+    """'Name O20.5 Pts: reason' (one line). Pure."""
+    return f"{_short(q)}: {gone_why(q, board, live, now)}"
 
 
 def _notify(title: str, text: str) -> None:
@@ -493,10 +547,7 @@ class Alerts:
                     if ready(avail):
                         text, save = message([], avail, now, title="UPDATE", gone=gone, before=before), avail
                     else:
-                        text = "\n".join([f"UPDATE · {datetime.fromtimestamp(now).strftime('%-I:%M%p').lower()}", "", "GONE SINCE LAST TEXT"]
-                                         + [f" - {g}" for g in gone]
-                                         + (["", "STILL OPEN (no partner yet)"] + [f" - {_short(p)} {100 * p['edge']:+.1f}%" for p in ordered(ok)] if ok else [])
-                                         + ["", "Nothing left to pair right now.", "I'll text when there is."])
+                        text = update_no_pair(gone, ok, now)
             if save is not None:
                 self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(save)]}, set()
             self.last = {"ts": now, "open": len(ok), "placeable": len(avail), "new": len(new), "picks": len(ps)}
@@ -523,7 +574,8 @@ class Alerts:
             board = dict(pt.T.board)
         self.reported |= {q["bkey"] for q in gone}
         self.last_update = now
-        return [gone_reason(q, board, cur.get(q["bkey"]), now) for q in gone]
+        num = {q["bkey"]: i for i, q in enumerate(prev["picks"], 1)}
+        return [(num.get(q["bkey"]), _short(q), gone_why(q, board, cur.get(q["bkey"]), now)) for q in gone]
 
     def fresh(self, now: float | None = None) -> tuple[str, list[dict]]:
         """The current list on request (text "picks"): the message and its numbered picks, saved so replies refer to it."""

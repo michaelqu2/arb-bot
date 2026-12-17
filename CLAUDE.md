@@ -6736,3 +6736,11 @@ Pick6 number, skipped when YES ask + NO ask > 1.08. (3) p = books and exchanges 
 n_exch / exch / seen_s (seconds the line + payout had been up) stored; v2=1 marks these rows; recorded when any of the
 three prices is 0%+. Exchange-only lines (no book at the number) priced too, game from the Kalshi match. Reads every
 2 s, marks at 5/10/30/60/300 s (books' and exchanges' chance kept per mark). First minutes: Kalshi priced every new pick.
+
+**Alert text rewritten for phones — 2026-12-16** (Michael: "make the alert formatting better and easier to read... read on
+phone... concise but retain all the info. also the update one should be better too"). `pick_alert.message()`: header
+(icon + time / counts / $ per play), sections "— ENTRY PICKS —" etc., each pick 4 short lines ("1. Name O27.5 Pts  NEW",
+game + time, "Hits 58.0% (need 53.4%)", "Edge +8.6% · 3 books · exch 57%", singles add pay + size), "★ BEST ENTRY" with
+backups, reply hints. Updates (🔄) list what's GONE by its OLD number with the exact reason (`gone_why`: line moved a → b,
+pays less, edge +x → +y (bar), exch now N% (needs M%), books disagree, starts in under 10 min...), then "STILL GOOD (new
+numbers)"; `update_no_pair()` when nothing is placeable.
