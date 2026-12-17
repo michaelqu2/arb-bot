@@ -56,7 +56,7 @@ def test_message_numbers_every_pick_in_one_list():
     assert txt.splitlines()[1:3] == ["2 entry · 1 single", "$10 per play"]
     assert "— ENTRY PICKS —" in txt and "— SINGLES —" in txt
     assert "1. Other O20.5 points  NEW" in txt and "2. Player O20.5 points\n" in txt and "3. Single O20.5 points  NEW" in txt
-    assert "Pays 1.90x" in txt and "★ BEST ENTRY: 1 + 2" in txt and "$10 → $35.01 (3.50x)" in txt and 'Placed? Reply "1 2"' in txt
+    assert "Pays 1.90x" in txt and "BEST ENTRY: 1 + 2" in txt and "$10 → $35.01 (3.50x)" in txt and 'Placed? Reply "1 2"' in txt
     assert "Edge +5.0% · 3 books · exch 56%" in txt and "Hits 56.0% (need 53.4%)" in txt
     assert max(len(l) for l in txt.splitlines()) <= 36                 # fits a phone line
 
@@ -136,7 +136,7 @@ def test_partner_fills_an_entry_but_never_alerts_alone(tmp_path, monkeypatch):
         assert al.conn().execute("SELECT COUNT(*) FROM pick_alerts").fetchone()[0] == 2
     avail = al.placeable([a, same] + al.partners_for([a, same], [near]))
     txt = al.message(new, avail, NOW)
-    assert "2 entry · 1 filler" in txt and "— FILLERS (pair only) —" in txt and "~even, filler" in txt
+    assert "2 entry · 1 filler" in txt and "— FILLERS (pair only) —" in txt and "Filler: only to pair" in txt
     assert "3. Rtner O20.5 points\n" in txt and "BEST ENTRY: 1 + 3" in txt and 'Placed? Reply "1 3"' in txt
     pair = al.best_pair([p for p in avail if p["app"] == "underdog_std"])
     assert {pair[0]["player"], pair[1]["player"]} == {"Al Player", "Pa Rtner"}
@@ -185,7 +185,7 @@ def test_update_when_alerted_picks_are_gone(tmp_path, monkeypatch):
     pt.T.now_picks = [a]
     al_.step(NOW + 130)
     assert len(sent) == 2 and sent[1][0] == []                      # an update: nothing new
-    assert "GONE\n✗ #1 Other O20.5 points\n   line moved 20.5 → 21.5" in sent[1][1]
+    assert "GONE\n- #1 Other O20.5 points\n   line moved 20.5 → 21.5" in sent[1][1]
     assert "Nothing placeable right now" in sent[1][1] and "off the board" not in sent[1][1]
     assert "STILL GOOD (no partner yet)\n• Player O20.5 points +4.0%" in sent[1][1]
     al_.step(NOW + 260)
@@ -209,3 +209,15 @@ def test_gone_reasons():
     assert al.gone_why(q, ok, pick(flags=1), NOW) == "books disagree (flagged)"
     assert al.gone_why(q, {k: {"line": 21.5}}, None, NOW) == "line moved 20.5 → 21.5"
     assert al.gone_why(q, ok, None, q["start"] - 300) == "starts in under 10 min"
+
+
+def test_filler_shows_its_numbers_and_gone_reason():
+    a, b = pick(), pick(bkey="e2|x", event_id="e2", player="Bo Other", mult=1.95)
+    f = pick(bkey="e3|f", event_id="e3", player="Fi Ller", partner=True, edge=0.008, p_exch=0.54, n_best=2)
+    txt = al.message([a], [a, b, f], NOW)
+    assert "Edge +0.8% · 2 books · exch 54%\n   Filler: only to pair" in txt
+    assert "Pays 1.95x (std 1.87x)" in txt
+    assert not any(ord(ch) > 0x2600 for ch in txt)                     # no emoji
+    k = "e3|pts-A|underdog_std"
+    assert al.gone_why(f, {k: {"line": 20.5, "mult_over": 1.871}}, pick(**{**f, "edge": 0.01}), NOW) == "not needed to pair now"
+    assert al.gone_why(f, {k: {"line": 20.5, "mult_over": 1.871}}, pick(**{**f, "edge": -0.01}), NOW) == "edge +0.8% → -1.0%"

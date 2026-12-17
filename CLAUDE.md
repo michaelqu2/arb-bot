@@ -6738,9 +6738,14 @@ three prices is 0%+. Exchange-only lines (no book at the number) priced too, gam
 2 s, marks at 5/10/30/60/300 s (books' and exchanges' chance kept per mark). First minutes: Kalshi priced every new pick.
 
 **Alert text rewritten for phones — 2026-12-16** (Michael: "make the alert formatting better and easier to read... read on
-phone... concise but retain all the info. also the update one should be better too"). `pick_alert.message()`: header
+phone... concise but retain all the info. also the update one should be better too"). `pick_alert.message()` (no emoji, 2026-12-16 follow-up): header
 (icon + time / counts / $ per play), sections "— ENTRY PICKS —" etc., each pick 4 short lines ("1. Name O27.5 Pts  NEW",
 game + time, "Hits 58.0% (need 53.4%)", "Edge +8.6% · 3 books · exch 57%", singles add pay + size), "★ BEST ENTRY" with
 backups, reply hints. Updates (🔄) list what's GONE by its OLD number with the exact reason (`gone_why`: line moved a → b,
 pays less, edge +x → +y (bar), exch now N% (needs M%), books disagree, starts in under 10 min...), then "STILL GOOD (new
 numbers)"; `update_no_pair()` when nothing is placeable.
+Follow-up the same day (Michael: "get rid of these emojis... how about the filler picks"): no emoji; fillers show their
+books + exchange price and "Filler: only to pair"; entry picks paying above standard show "Pays 1.95x (std 1.87x)"; the
+game line adds the day when it isn't today; updates also list gone fillers ("(filler)", own reasons: edge, exch below
+break-even, "not needed to pair now"), but a filler alone never triggers an update. Fillers so far: 45 used, 14 won of 23
+graded vs ~12.3 expected, kickoff edge +1.1% (37).

@@ -231,6 +231,8 @@ def add_depth(picks: list[dict]) -> None:
                 p["depth"] = None
 
 
+STD_PAY = 1.871                     # Underdog standard pick: 2-pick entry pays 3.5x
+
 _TWO_WORD = ("Blue Jackets", "Red Wings", "Maple Leafs", "Golden Knights", "White Sox", "Red Sox", "Trail Blazers", "Blue Jays",
              "Golden State", "Kraken", "Hockey Club")
 
@@ -246,7 +248,10 @@ def _game(p: dict) -> str:
     """'Capitals @ Stars 6:37p NHL' - short enough for a phone line. Pure."""
     g = p.get("game") or ""
     teams = " @ ".join(_team(x.strip()) for x in g.split(" @ ")) if " @ " in g else g
-    when = datetime.fromtimestamp(p["start"]).strftime("%-I:%M%p").lower()[:-1]
+    st = datetime.fromtimestamp(p["start"])
+    when = st.strftime("%-I:%M%p").lower()[:-1]
+    if st.date() != datetime.now().date():
+        when = st.strftime("%a ") + when
     return f"{teams} {when} {p.get('league') or ''}".strip()
 
 
@@ -256,8 +261,6 @@ def _pct(x: float) -> str:
 
 def _why(p: dict) -> str:
     """Who agrees, one short line. Pure."""
-    if p.get("partner"):
-        return "~even, filler"
     nb = p.get("n_best") or 0
     out = f"{nb} book{'s' if nb != 1 else ''}"
     out += f" · exch {100 * p['p_exch']:.0f}%" if p.get("p_exch") is not None else " · no exch"
@@ -277,6 +280,10 @@ def _block(i: int, p: dict, tag: str) -> list[str]:
            f"   Edge {100 * p['edge']:+.1f}% · {_why(p)}"]
     if p["app"] == "underdog":
         out.append(f"   Pays {p['mult']:.2f}x · {depth_text(p.get('depth'))}")
+    elif abs(p["mult"] - STD_PAY) > 0.005:
+        out.append(f"   Pays {p['mult']:.2f}x (std {STD_PAY:.2f}x)")
+    if p.get("partner"):
+        out.append("   Filler: only to pair")
     return out
 
 
@@ -310,10 +317,11 @@ def _gone_lines(gone: list) -> list[str]:
     out = []
     for g in gone:
         if isinstance(g, str):
-            out.append(f"✗ {g}")
+            out.append(f"- {g}")
             continue
-        num, name, reason = g
-        out += [f"✗ {'#' + str(num) + ' ' if num else ''}{name}", f"   {reason}"]
+        num, name, reason = g[:3]
+        fill = " (filler)" if len(g) > 3 and g[3] else ""
+        out += [f"- {'#' + str(num) + ' ' if num else ''}{name}{fill}", f"   {reason}"]
     return out
 
 
@@ -332,8 +340,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
     n_new = sum(1 for p in picks if not p.get("partner") and (p["bkey"] in keys or (before is not None and p["bkey"] not in before)))
     bits = ([f"{n_main} entry"] if n_main else []) + ([f"{n_fill} filler"] if n_fill else []) \
         + ([f"{n_sgl} single{'s' if n_sgl != 1 else ''}"] if n_sgl else [])
-    icon = "🔄" if gone else "🟢"
-    out = [f"{icon} {title} · {_clock(now)}", " · ".join(bits) + (f" · {n_new} new" if n_new and gone else ""), f"${UNIT:g} per play"]
+    out = [f"{title} · {_clock(now)}", " · ".join(bits) + (f" · {n_new} new" if n_new and gone else ""), f"${UNIT:g} per play"]
     if gone:
         out += ["", "GONE"] + _gone_lines(gone) + ["", "STILL GOOD (new numbers)"]
     heads = {"main": "ENTRY PICKS", "fill": "FILLERS (pair only)", "single": "SINGLES"}
@@ -352,7 +359,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         num = lambda x: picks.index(x) + 1  # noqa: E731
         a, b, pays, both, edge = best[0]
         i, j = sorted((num(a), num(b)))
-        out += ["", f"★ BEST ENTRY: {i} + {j}", f"   ${UNIT:g} → ${UNIT * pays:.2f} ({pays:.2f}x)",
+        out += ["", f"BEST ENTRY: {i} + {j}", f"   ${UNIT:g} → ${UNIT * pays:.2f} ({pays:.2f}x)",
                 f"   Both hit {100 * both:.0f}% · edge {100 * edge:+.1f}%"]
         for a2, b2, pays2, _, edge2 in best[1:]:
             i2, j2 = sorted((num(a2), num(b2)))
@@ -366,7 +373,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
 
 def update_no_pair(gone: list, ok: list[dict], now: float) -> str:
     """The update when nothing placeable is left: what's gone, what's still good but has no partner. Pure."""
-    out = [f"🔄 UPDATE · {_clock(now)}", "Nothing placeable right now", "", "GONE"] + _gone_lines(gone)
+    out = [f"UPDATE · {_clock(now)}", "Nothing placeable right now", "", "GONE"] + _gone_lines(gone)
     if ok:
         out += ["", "STILL GOOD (no partner yet)"]
         for p in ordered(ok):
@@ -396,6 +403,12 @@ def gone_why(q: dict, board: dict, live: dict | None, now: float) -> str:
         return "books moved, no edge now"
     if live.get("flags"):
         return "books disagree (flagged)"
+    if q.get("partner"):
+        if live["edge"] < PARTNER["min_edge"]:
+            return f"edge {100 * q['edge']:+.1f}% → {100 * live['edge']:+.1f}%"
+        if live.get("p_exch") is None or live["p_exch"] < live["be"] / live["mult"]:
+            return "exch below break-even"
+        return "not needed to pair now"
     qq = {**live, "fbasis": (live.get("detail") or {}).get("basis")}
     if live["edge"] < pa.bar(qq):
         return f"edge {100 * q['edge']:+.1f}% → {100 * live['edge']:+.1f}% (bar {100 * pa.bar(qq):.0f}%)"
@@ -567,15 +580,15 @@ class Alerts:
             return []
         av = {p["bkey"] for p in avail}
         cur = {p["bkey"]: p for p in ps}
-        gone = [q for q in prev["picks"] if not q.get("partner") and q["bkey"] not in av and q["bkey"] not in self.reported and q["start"] > now]
-        if not gone:
+        gone = [q for q in prev["picks"] if q["bkey"] not in av and q["bkey"] not in self.reported and q["start"] > now]
+        if not any(not q.get("partner") for q in gone):          # a filler alone never triggers an update
             return []
         with pt.T.lock:
             board = dict(pt.T.board)
         self.reported |= {q["bkey"] for q in gone}
         self.last_update = now
         num = {q["bkey"]: i for i, q in enumerate(prev["picks"], 1)}
-        return [(num.get(q["bkey"]), _short(q), gone_why(q, board, cur.get(q["bkey"]), now)) for q in gone]
+        return [(num.get(q["bkey"]), _short(q), gone_why(q, board, cur.get(q["bkey"]), now), bool(q.get("partner"))) for q in gone]
 
     def fresh(self, now: float | None = None) -> tuple[str, list[dict]]:
         """The current list on request (text "picks"): the message and its numbered picks, saved so replies refer to it."""
