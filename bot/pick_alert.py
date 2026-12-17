@@ -247,43 +247,48 @@ def _team(name: str) -> str:
 def _game(p: dict) -> str:
     """'Capitals @ Stars 6:37p NHL' - short enough for a phone line. Pure."""
     g = p.get("game") or ""
-    teams = " @ ".join(_team(x.strip()) for x in g.split(" @ ")) if " @ " in g else g
+    teams = "@".join(_team(x.strip()) for x in g.split(" @ ")) if " @ " in g else g
     st = datetime.fromtimestamp(p["start"])
     when = st.strftime("%-I:%M%p").lower()[:-1]
     if st.date() != datetime.now().date():
         when = st.strftime("%a ") + when
-    return f"{teams} {when} {p.get('league') or ''}".strip()
+    return f"{teams} {when}".strip()
 
 
 def _pct(x: float) -> str:
     return f"{100 * x:.1f}%"
 
 
-def _why(p: dict) -> str:
-    """Who agrees, one short line. Pure."""
+LOW = "○"                       # marks a lower-confidence pick (the wider singles rule)
+
+
+def _low(p: dict) -> bool:
+    return p.get("rule") == "wide"
+
+
+def _who(p: dict) -> str:
+    """Who agrees: '5 books, exch 61%'. Pure."""
     nb = p.get("n_best") or 0
-    out = f"{nb} book{'s' if nb != 1 else ''}"
-    out += f" · exch {100 * p['p_exch']:.0f}%" if p.get("p_exch") is not None else " · no exch"
-    if p.get("rule") == "wide":
-        out += " · wider rule"
-    return out
+    ex = f"exch {100 * p['p_exch']:.0f}%" if p.get("p_exch") is not None else "no exch"
+    return f"{nb} book{'s' if nb != 1 else ''}, {ex}"
 
 
 def _block(i: int, p: dict, tag: str) -> list[str]:
-    """One pick, phone-width (2026-12-16, Michael: "make the alert formatting better and easier to read... read on
-    phone... concise but retain all the info"): what · game/time · chance vs needed and edge · who agrees (· pay/size
-    for a single). Pure."""
+    """One pick in ~28-char lines (2026-12-16, Michael: "too much word and it overruns one line... short concise but
+    have all the info"): number, ○ if lower confidence, pick, new · game + time · chance (need) edge · who agrees ·
+    pay (+ size for singles). Pure."""
     need = p["be"] / p["mult"]
-    out = [f"{i}. {_short(p)}" + (f"  {tag}" if tag else ""),
-           f"   {_game(p)}",
-           f"   Hits {_pct(p['p_best'])} (need {_pct(need)})",
-           f"   Edge {100 * p['edge']:+.1f}% · {_why(p)}"]
+    head = f"{i} {LOW + ' ' if _low(p) else ''}{_short(p)}" + (f"  {tag.lower()}" if tag else "")
+    out = [head, f"  {_game(p)}", f"  {_pct(p['p_best'])} (need {_pct(need)}) {100 * p['edge']:+.1f}%",
+           f"  {'filler, ' if p.get('partner') else ''}{_who(p)}"]
     if p["app"] == "underdog":
-        out.append(f"   Pays {p['mult']:.2f}x · {depth_text(p.get('depth'))}")
+        d = p.get("depth")
+        out.append(f"  pays {p['mult']:.2f}x")
+        if d:
+            top = d.get("usd_ev") if d.get("usd_ev") is not None else d["usd_at_price"]
+            out.append(f"  size {_usd(d['usd_at_price'])}" + (f" ({_usd(top)} +EV)" if top > d["usd_at_price"] + 1 else ""))
     elif abs(p["mult"] - STD_PAY) > 0.005:
-        out.append(f"   Pays {p['mult']:.2f}x (std {STD_PAY:.2f}x)")
-    if p.get("partner"):
-        out.append("   Filler: only to pair")
+        out.append(f"  pays {p['mult']:.2f}x (std {STD_PAY:.2f})")
     return out
 
 
@@ -313,44 +318,40 @@ def _clock(now: float | None) -> str:
 
 
 def _gone_lines(gone: list) -> list[str]:
-    """Gone picks: 'was #2 Name O20.5 Pts' then the reason indented. Accepts (num, name, reason) or plain strings."""
+    """Gone picks: '#2 LaVine U2.5 3PM' then the reason indented. Accepts (num, name, reason[, filler]) or strings."""
     out = []
     for g in gone:
         if isinstance(g, str):
-            out.append(f"- {g}")
+            out.append(g)
             continue
         num, name, reason = g[:3]
-        fill = " (filler)" if len(g) > 3 and g[3] else ""
-        out += [f"- {'#' + str(num) + ' ' if num else ''}{name}{fill}", f"   {reason}"]
+        out += [f"{'#' + str(num) + ' ' if num else ''}{name}{' (filler)' if len(g) > 3 and g[3] else ''}", f"  {reason}"]
     return out
 
 
 def message(new: list[dict], avail: list[dict], now: float | None = None, title: str = "UNDERDOG", gone: list | None = None,
             before: set | None = None) -> str:
-    """The alert text. 2026-12-16 rewrite for a phone screen (Michael: "make the alert formatting better and easier to
-    read... concise but retain all the info. also the update one should be better too"): a 2-line header, picks in
-    sections each as 4 short lines, the best entry with backups, then how to reply. An update (gone=...) opens with
-    what's gone - by its OLD number and the exact reason - then the fresh list. `before` = picks in the previous text
-    (anything else is NEW). Lines stay phone-width. Pure."""
+    """The alert text, sized for a phone (2026-12-16): header, picks by section (4-5 short lines each), best entry,
+    how to reply; an update (gone=...) opens with what's gone by its OLD number and why. `before` = picks in the
+    previous text (anything else is new). Pure."""
     keys = {p["bkey"] for p in new}
     picks = ordered(avail)
     n_main = sum(1 for p in picks if not p.get("partner") and p["app"] == "underdog_std")
     n_fill = sum(1 for p in picks if p.get("partner"))
     n_sgl = sum(1 for p in picks if p["app"] == "underdog")
-    n_new = sum(1 for p in picks if not p.get("partner") and (p["bkey"] in keys or (before is not None and p["bkey"] not in before)))
     bits = ([f"{n_main} entry"] if n_main else []) + ([f"{n_fill} filler"] if n_fill else []) \
         + ([f"{n_sgl} single{'s' if n_sgl != 1 else ''}"] if n_sgl else [])
-    out = [f"{title} · {_clock(now)}", " · ".join(bits) + (f" · {n_new} new" if n_new and gone else ""), f"${UNIT:g} per play"]
+    out = [f"{title} {_clock(now)} · ${UNIT:g} each", " · ".join(bits)]
     if gone:
-        out += ["", "GONE"] + _gone_lines(gone) + ["", "STILL GOOD (new numbers)"]
+        out += ["", "GONE"] + _gone_lines(gone) + ["", "STILL GOOD (new #s)"]
     heads = {"main": "ENTRY PICKS", "fill": "FILLERS (pair only)", "single": "SINGLES"}
     last = None
     for i, p in enumerate(picks, 1):
         sec = "fill" if p.get("partner") else "single" if p["app"] == "underdog" else "main"
         if sec != last:
-            out += ["", f"— {heads[sec]} —"] if not (gone and last is None) else [f"— {heads[sec]} —"]
+            out += ([] if gone and last is None else [""]) + [heads[sec]]
             last = sec
-        tag = "" if p.get("partner") else "NEW" if (p["bkey"] in keys or (before is not None and p["bkey"] not in before)) else ""
+        tag = "" if p.get("partner") else "new" if (p["bkey"] in keys or (before is not None and p["bkey"] not in before)) else ""
         out += _block(i, p, tag)
     std = [p for p in picks if p["app"] == "underdog_std"]
     best = pairs(std)
@@ -359,26 +360,27 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         num = lambda x: picks.index(x) + 1  # noqa: E731
         a, b, pays, both, edge = best[0]
         i, j = sorted((num(a), num(b)))
-        out += ["", f"BEST ENTRY: {i} + {j}", f"   ${UNIT:g} → ${UNIT * pays:.2f} ({pays:.2f}x)",
-                f"   Both hit {100 * both:.0f}% · edge {100 * edge:+.1f}%"]
+        out += ["", f"BEST {i}+{j}: ${UNIT * pays:.2f} ({pays:.2f}x)", f"  both hit {100 * both:.0f}%, {100 * edge:+.1f}%"]
         for a2, b2, pays2, _, edge2 in best[1:]:
             i2, j2 = sorted((num(a2), num(b2)))
-            out.append(f"   Backup {i2}+{j2}: {pays2:.2f}x · {100 * edge2:+.1f}%")
+            out.append(f"  or {i2}+{j2}: {pays2:.2f}x, {100 * edge2:+.1f}%")
         ex = f"{i} {j}"
     elif not std and not n_sgl:
-        out += ["", "Nothing left to pair right now."]
-    out += ["", f'Placed? Reply "{ex}"', 'New list? Reply "picks"']
+        out += ["", "Nothing to pair right now."]
+    if any(_low(p) for p in picks):
+        out += ["", f"{LOW} = lower confidence"]
+    out += ["", f'Placed? Reply "{ex}"', '"picks" = new list']
     return "\n".join(x.rstrip() for x in out)
 
 
 def update_no_pair(gone: list, ok: list[dict], now: float) -> str:
-    """The update when nothing placeable is left: what's gone, what's still good but has no partner. Pure."""
-    out = [f"UPDATE · {_clock(now)}", "Nothing placeable right now", "", "GONE"] + _gone_lines(gone)
+    """The update when nothing placeable is left. Pure."""
+    out = [f"UPDATE {_clock(now)}", "Nothing to place now", "", "GONE"] + _gone_lines(gone)
     if ok:
-        out += ["", "STILL GOOD (no partner yet)"]
+        out += ["", "STILL GOOD, NO PARTNER"]
         for p in ordered(ok):
-            out += [f"• {_short(p)} {100 * p['edge']:+.1f}%", f"   {_game(p)}"]
-    out += ["", "I'll text when there's", "something to place."]
+            out += [f"{LOW + ' ' if _low(p) else ''}{_short(p)} {100 * p['edge']:+.1f}%", f"  {_game(p)}"]
+    out += ["", "I'll text when there is."]
     return "\n".join(out)
 
 
@@ -410,6 +412,10 @@ def gone_why(q: dict, board: dict, live: dict | None, now: float) -> str:
             return "exch below break-even"
         return "not needed to pair now"
     qq = {**live, "fbasis": (live.get("detail") or {}).get("basis")}
+    if q.get("rule") == "wide":
+        if live["edge"] < pa.bar(qq):
+            return f"edge {100 * q['edge']:+.1f}% → {100 * live['edge']:+.1f}%"
+        return "books no longer agree"
     if live["edge"] < pa.bar(qq):
         return f"edge {100 * q['edge']:+.1f}% → {100 * live['edge']:+.1f}% (bar {100 * pa.bar(qq):.0f}%)"
     if live.get("p_exch") is None:

@@ -6755,3 +6755,8 @@ graded vs ~12.3 expected, kickoff edge +1.1% (37).
 "1+2", "1 2"...) against the current alert -> 6 fake entries (ids 11-16, deleted; backup
 data/bet_test.backup-20261216-dupes.db). `text_replies.is_old()`: a text is acted on only if SENT within
 MAX_REPLY_AGE_S (600 s) by its own Messages date.
+Second follow-up (Michael: "add like a circle... next to lower confidence... too much word and it overruns one line"):
+lines kept to ~28-30 chars - "UNDERDOG 3:00pm · $10 each", counts, then per pick "3 ○ Santos O1.5 FG Made  new" /
+"  Bears@Bills 4:10p" / "  55.4% (need 49.5%) +12.0%" / "  2 books, no exch" / "  pays 2.02x" (+ "  size $40 ($120 +EV)");
+"BEST 1+2: $40.03 (4.00x)", "○ = lower confidence" (= rule 'wide'). Wide singles' gone reason no longer says
+"exchange price gone" (they never needed one). All ~90 alerts on Dec 16 were delivered; texts to your own number don't buzz.
