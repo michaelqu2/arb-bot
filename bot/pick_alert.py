@@ -377,7 +377,7 @@ def _line(i: int | None, p: dict, new: bool = False) -> list[str]:
     """One pick in two short lines: '3 ○ Santos O1.5 FG Made' / '   2.02x · +12% · new'. Pure."""
     pay = [f"{p['mult']:.2f}x"] if p["app"] == "underdog" or abs(p["mult"] - STD_PAY) > 0.005 else []
     return [f"{str(i) + ' ' if i else ''}{LOW + ' ' if _low(p) else ''}{_short(p)}",
-            "   " + " · ".join([_when(p)] + pay + [f"{100 * p['edge']:+.0f}%"])]
+            "   " + " · ".join([_when(p)] + pay + [f"{100 * p['edge']:+.1f}%"])]
 
 
 def _when(p: dict) -> str:
@@ -438,7 +438,7 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
     if best:
         a, b, pays, _, edge = best[0]
         i, j = sorted((picks.index(a) + 1, picks.index(b) + 1))
-        out += ["", f"BEST {i}+{j}: {pays:.2f}x ({100 * edge:+.0f}%)"]
+        out += ["", f"BEST {i}+{j}: {pays:.2f}x ({100 * edge:+.1f}%)"]
         ex = f"{i} {j}"
     foot = f'Reply "{ex}" if placed' if picks else ""
     out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in picks) else []) + ([foot] if foot else []) + ['"more" = details']
