@@ -120,3 +120,19 @@ def test_reply_only_number_gets_picks(monkeypatch):
     r.handle("+15550003333", "picks", 0.0)
     r.handle("+15550003333", "1 2", 0.0)
     assert sent == ["PICKS NOW\n1 X", tr.VIEW_HELP] and "entries" not in r.state
+
+
+def test_fillers_command(monkeypatch):
+    assert tr.parse("fillers") == {"cmd": "fillers"} and tr.parse("F") == {"cmd": "fillers"}
+    import time
+    now = time.time()
+    base = dict(app="underdog_std", stat="points", line=20.5, side="over", mult=1.0, be=1.0, p_best=0.55, p_exch=0.56,
+                start=now + 4 * 3600, game="A@B", league="NBA", flags=[], seen_s=100)
+    f1 = {**base, "bkey": "1", "event_id": "e1", "player": "Bo One", "odd_id": "a", "edge": 0.02}
+    f2 = {**base, "bkey": "2", "event_id": "e1", "player": "Al Two", "odd_id": "b", "edge": 0.01}
+    f3 = {**base, "bkey": "3", "event_id": "e2", "player": "Cy Three", "odd_id": "c", "edge": 0.005}
+    monkeypatch.setattr(tr.al.A, "_why_skip", lambda now: "")
+    monkeypatch.setattr(tr.al.A, "current", lambda now: setattr(tr.al.A, "fill_cur", [f1, f2, f3]))
+    t = tr.al.A.fillers(now)
+    assert "One O20.5" in t and "Three O20.5" in t and "Two O20.5" not in t   # best per game
+    assert "exch 56%" in t

@@ -6813,3 +6813,6 @@ FULL list every time (as before list-once); fillers are always listed in both ch
 "STILL OPEN (posted earlier)" (number, pick, edge) instead of "+N sent earlier". Also fixed: `PLACED_LOOKBACK_S` was
 defined below `A = Alerts()`, so the next dashboard restart would have crashed on startup once
 data/pick_alert_view.json existed.
+Text command "fillers" (or "f"), 2026-12-18 (Michael: "provide a command so i can see filler picks too"):
+`Alerts.fillers()` = every current filler-quality pick (standard board, 0%+ edge, exchanges 0%+), best one per
+game, up to `FILLER_LIST_N` (8), not numbered. Works for Michael and reply-only numbers; listed in the alert footer.

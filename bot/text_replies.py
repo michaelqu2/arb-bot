@@ -39,11 +39,11 @@ POLL_S = 10
 ALERT_MAX_AGE_S = 12 * 3600           # "used 1 2" refers to the latest alert, if it's from the last 12 hours
 HELP = ('Replies: "1 2" (or "used 1 2") = picks 1 and 2 from the latest alert as one entry ($' + f"{al.UNIT:g}" + ' unless you add "$20"; '
         'add "x6" if the entry pays a different amount). "used 4" = a single. "undo" = remove the last one. '
-        '"sync" = what\'s logged today. "picks" = the current list. "more" = the full version of the last text.')
+        '"sync" = what\'s logged today. "picks" = the current list. "fillers" = filler picks. "more" = the full version of the last text.')
 
 
-VIEW_HELP = '"more" = full details of the last alert\n"picks" = the current list'
-VIEW_CMDS = ("help", "more", "picks")
+VIEW_HELP = '"more" = full details of the last alert\n"picks" = the current list\n"fillers" = filler picks'
+VIEW_CMDS = ("help", "more", "picks", "fillers")
 
 MAX_REPLY_AGE_S = 600
 _APPLE_EPOCH = 978307200                      # chat.db dates count from 2001-01-01 (nanoseconds on current macOS)
@@ -90,6 +90,8 @@ def parse(text: str) -> dict | None:
         return {"cmd": "help" if t == "?" else t}
     if t in ("picks", "pick", "list", "now", "p"):
         return {"cmd": "picks"}
+    if t in ("fillers", "filler", "fill", "f"):
+        return {"cmd": "fillers"}
     if t in ("more", "details", "detail", "full", "m"):
         return {"cmd": "more"}
     m = re.match(r"^(used|use|placed|place|u)\b(.*)$", t)
@@ -188,6 +190,8 @@ class Replies:
                 return self._reply(who, al.for_viewer(al.A.v["long"] or "No alert to show details for yet."))
             if cmd["cmd"] == "picks":
                 return self._reply(who, al.A.fresh_view(now))
+            if cmd["cmd"] == "fillers":
+                return self._reply(who, al.A.fillers(now))
             return self._reply(who, VIEW_HELP)
         from . import entry
         if cmd["cmd"] == "help":
@@ -198,6 +202,8 @@ class Replies:
             return self._reply(who, al.details() or "No alert to show details for yet.")
         if cmd["cmd"] == "picks":
             return self._reply(who, al.A.fresh(now)[0])
+        if cmd["cmd"] == "fillers":
+            return self._reply(who, al.A.fillers(now))
         mine = self.state.setdefault("entries", [])
         if cmd["cmd"] == "undo":
             if not mine:

@@ -49,7 +49,7 @@ VIEW_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE_VIEW") or "").spli
 # Reply-only (2026-12-18, alerts moved to Discord: "for my friend just make sure that when he send picks the command
 # works"): these numbers get NO alert texts but can still text "picks" / "more" and get an answer (view-only rules).
 REPLY_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE_REPLY") or "").split(",") if x.strip()]
-CMDS = '"more" details · "picks" list'
+CMDS = '"more" details · "picks" list\n"fillers" = filler picks'
 
 
 def for_viewer(text: str) -> str:
@@ -153,6 +153,7 @@ def keeps(p: dict, rule: str, now: float) -> bool:
 PARTNER = {"since": None, "min_edge": 0.0, "exch_edge": 0.0}   # since = when partners were switched on (set below)
 PARTNER["since"] = 1797224400.0                              # 2026-12-13 20:20 PT
 PLACED_LOOKBACK_S = 36 * 3600
+FILLER_LIST_N = 8   # picks in the "fillers" reply
 VIEW_FILLERS = 5   # filler options in the Discord / view-only stream (Michael's own texts: 3)
 
 
@@ -776,6 +777,7 @@ class Alerts:
         avail_view = placeable(ok + partners_for(ok, cands, prefer, n=VIEW_FILLERS))
         add_depth(avail + avail_view)
         self.view_cur = (ok, avail_view)
+        self.fill_cur = cands
         return ps, ok_me, avail
 
     def _shown(self) -> set:
@@ -917,6 +919,28 @@ class Alerts:
             self.last_update = now
         num = {q["bkey"]: i for i, q in enumerate(prev["picks"], 1)}
         return [(num.get(q["bkey"]), _short(q), gone_why(q, board, cur.get(q["bkey"]), now), bool(q.get("partner")), q["bkey"]) for q in gone]
+
+    def fillers(self, now: float | None = None) -> str:
+        """Text "fillers" (2026-12-18, Michael: "provide a command so i can see filler picks too"): every current
+        filler-quality pick (Underdog standard board, 0%+ edge, exchanges 0%+ too), best per game, up to
+        FILLER_LIST_N. Not numbered - log an entry with one by name in the app. Doesn't touch anyone's numbering."""
+        now = time.time() if now is None else now
+        why = self._why_skip(now)
+        if why:
+            return f"No list right now: {why}."
+        self.current(now)
+        best = {}
+        for p in sorted(getattr(self, "fill_cur", []) or [], key=lambda p: -p["edge"]):
+            best.setdefault(p["event_id"], p)
+        rows = sorted(best.values(), key=lambda p: -p["edge"])[:FILLER_LIST_N]
+        if not rows:
+            return "No filler picks right now."
+        out = [f"FILLERS {_clock(now)} (pair only)", "Near break-even, exch agrees", ""]
+        for p in rows:
+            ex = f" · exch {100 * p['p_exch']:.0f}%" if p.get("p_exch") is not None else ""
+            out += [f"{LOW + ' ' if _low(p) else ''}{_short(p)}", f"   {_when(p)} · {100 * p['edge']:+.1f}%{ex}"]
+        out += ["", "Use one only to pair with an entry pick."]
+        return "\n".join(out)
 
     def fresh_view(self, now: float | None = None) -> str:
         """"picks" from a view-only recipient: the current list, without touching Michael's numbering."""
