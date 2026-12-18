@@ -229,7 +229,7 @@ class Replies:
             mine.append({"id": i, "ts": now, "what": what})
             done.append(what)
         self._save()
-        self._reply(who, "Logged " + "; ".join(done) + '. Reply "undo" to remove.')
+        self._reply(who, "Logged " + "; ".join(done) + '. "undo" to remove, "picks" for what\'s left.')
 
     def poll(self, now: float | None = None) -> int:
         now = time.time() if now is None else now

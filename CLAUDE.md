@@ -6790,3 +6790,7 @@ left a text and came back; gone reasons mostly fillers "not needed", "pays less"
 `keeps()`: a pick already sent stays while edge >= bar - 1 pt and exchange >= +1% (wide: edge >= 4%, 2+ books); a pick
 is reported gone only after missing KEEP["grace_s"] (90 s, `Alerts.miss`); fillers already shown are preferred
 (`partners_for(..., prefer)`). Applies to Michael's texts and the view-only/Discord stream.
+Same day, placed picks (Michael: "when you place a pick it still show up but then theres no filler pick"): Michael's
+own list leaves out picks he placed in the last 36 h (`placed_keys`, matched by player + line + side to `entries` legs),
+so the remaining picks get fillers again and placed picks are never reported "gone"; the view-only / Discord stream
+still shows every pick (`Alerts.view_cur`). The "Logged ..." text reply points to "picks" for what's left.

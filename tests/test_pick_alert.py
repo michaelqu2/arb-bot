@@ -326,3 +326,27 @@ def test_keeps():
     assert al.keeps(dict(p, edge=0.045, p_exch=None), "wide", now)
     assert not al.keeps(dict(p, edge=0.035, p_exch=None), "wide", now)
     assert not al.keeps(dict(p, start=now + 300), "main", now)
+
+
+def test_placed_picks_leave_my_list_and_get_fillers(tmp_path, monkeypatch):
+    t = NOW + 4 * 3600
+    a = pick(start=t)
+    b = pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05, start=t)
+    c = pick(bkey="e1|y", event_id="e1", player="Cy Same", odd_id="pts-C", edge=0.03, start=t)
+    f = pick(bkey="e3|f", event_id="e3", player="Fi Ller", odd_id="pts-F", edge=0.005, p_exch=0.54, start=t)
+    sent = _setup(tmp_path, monkeypatch, [a, b, c, f])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    monkeypatch.setitem(al.PARTNER, "since", 0.0)
+    placed = set()
+    monkeypatch.setattr(al, "placed_keys", lambda now: set(placed))
+    al_ = al.Alerts()
+    al_.step(NOW)
+    assert len(sent) == 1 and "Fi Ller" not in sent[0][1]          # 3 rule picks over 2 games: no filler needed
+    placed |= {al.pick_key(a), al.pick_key(b)}                       # Michael places 1 + 2
+    _, ok, avail = al_.current(NOW + 60)
+    assert {p["bkey"] for p in avail} == {c["bkey"], f["bkey"]}      # c is left, paired with the filler
+    assert {p["bkey"] for p in al_.view_cur[1]} >= {a["bkey"], b["bkey"], c["bkey"]}   # viewers still see everything
+    al_.step(NOW + 300)
+    al_.step(NOW + 500)
+    assert all("GONE" not in s[1] for s in sent)                    # placed picks are never reported gone

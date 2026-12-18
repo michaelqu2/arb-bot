@@ -678,6 +678,8 @@ class Alerts:
         # view-only recipients' own stream (paced): what they last saw, what's been reported gone, when texts went out
         self.v: dict = {"picks": [], "ts": 0.0, "long": ""}
         self.miss: dict = {}             # bkey -> when it first went missing from the list (grace before "gone")
+        self.placed: set = set()         # (player, line, side) of picks Michael has placed (left out of his list)
+        self.view_cur: tuple = ([], [])  # (passing picks, placeable list) for the view-only / Discord stream
 
     def _why_skip(self, now: float) -> str:
         return ("off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now)
@@ -701,9 +703,17 @@ class Alerts:
         cands = [p for p in ps if p["bkey"] not in okk and (is_partner(p, now) or (shown.get(p["bkey"], {}).get("partner")
                  and keeps(p, "main", now)))] if now >= PARTNER["since"] else []
         prefer = {k for k, q in shown.items() if q.get("partner")}
-        avail = placeable(ok + partners_for(ok, cands, prefer))
-        add_depth(avail)
-        return ps, ok, avail
+        # Placed picks (2026-12-18, Michael: "when you place a pick it still show up but then theres no filler pick"):
+        # Michael's own list leaves out picks he has already placed, so what's left gets fillers again; the
+        # view-only / Discord stream still shows every pick (they didn't place them).
+        self.placed = placed_keys(now)
+        mine = lambda p: pick_key(p) not in self.placed
+        ok_me = [p for p in ok if mine(p)]
+        avail = placeable(ok_me + partners_for(ok_me, [p for p in cands if mine(p)], prefer))
+        avail_view = placeable(ok + partners_for(ok, cands, prefer))
+        add_depth(avail + avail_view)
+        self.view_cur = (ok, avail_view)
+        return ps, ok_me, avail
 
     def _prev(self) -> dict | None:
         if self.prev is None:
@@ -769,7 +779,7 @@ class Alerts:
             if now - self._logged > 600:
                 self._logged = now
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
-            vtext = self.view_step(ps, ok, avail, now) if (VIEW_TO or WEBHOOK) else None
+            vtext = self.view_step(ps, *self.view_cur, now) if (VIEW_TO or WEBHOOK) else None
         if text:
             # delivery off the caller's thread: a slow Discord post must never hold up the screener
             set_details(long)
@@ -814,7 +824,7 @@ class Alerts:
         av = {p["bkey"] for p in avail}
         cur = {p["bkey"]: p for p in ps}
         gone = [q for q in prev["picks"] if q["bkey"] not in av and q["bkey"] not in self.reported and q["start"] > now
-                and self._missing(q["bkey"], now)]
+                and pick_key(q) not in self.placed and self._missing(q["bkey"], now)]
         if not any(not q.get("partner") for q in gone):          # a filler alone never triggers an update
             return []
         with pt.T.lock:
@@ -831,7 +841,8 @@ class Alerts:
         why = self._why_skip(now)
         if why:
             return f"No list right now: {why}."
-        _, _, avail = self.current(now)
+        self.current(now)
+        avail = self.view_cur[1]
         if not avail:
             return "Nothing passes the rule right now."
         with self.lock:
@@ -900,6 +911,26 @@ def _placed_legs() -> list[tuple[float, dict, dict]]:
         for lg in json.loads(e["legs"] or "[]"):
             out.append((e["ts"], e, lg))
     return out
+
+
+PLACED_LOOKBACK_S = 36 * 3600
+
+
+def pick_key(p: dict) -> tuple:
+    """(player, line, side) - how a placed entry leg is matched to a pick. Pure."""
+    try:
+        return (str(p.get("player") or "").lower(), float(p.get("line")), str(p.get("side") or "").lower())
+    except (TypeError, ValueError):
+        return ("", 0.0, "")
+
+
+def placed_keys(now: float) -> set:
+    """pick_key of every leg of an entry placed in the last PLACED_LOOKBACK_S."""
+    try:
+        return {pick_key(lg) for ts, _, lg in _placed_legs() if now - ts <= PLACED_LOOKBACK_S}
+    except Exception:  # noqa: BLE001 - a bad read must never stop alerts
+        log.exception("pick alert: reading placed entries failed")
+        return set()
 
 
 def _same_pick(a: dict, lg: dict) -> bool:
