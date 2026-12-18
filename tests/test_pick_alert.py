@@ -187,6 +187,8 @@ def test_update_when_alerted_picks_are_gone(tmp_path, monkeypatch):
     # b's line moves; c shows up (new -> a normal alert, not an update)
     pt.T.board = {"e2|pts-B|underdog_std": {"line": 21.5, "mult_over": 1.871, "mult_under": 1.871, "start": 10_000.0}}
     pt.T.now_picks = [a]
+    al_.step(NOW + 30)
+    assert len(sent) == 1                                           # missing, but still within the grace period
     al_.step(NOW + 130)
     assert len(sent) == 2 and sent[1][0] == []                      # an update: nothing new (Michael: not paced)
     assert "GONE\n#1 Other: line moved" in sent[1][1]
@@ -259,6 +261,7 @@ def test_view_only_stream(tmp_path, monkeypatch):
     al_.step(NOW)
     assert len(sent) == 1 and len(view) == 1 and "if placed" not in view[0] and al.CMDS in view[0]
     pt.T.now_picks = [a]                                             # b gone: Michael gets an update, the viewer nothing
+    al_.step(NOW + 30)
     al_.step(NOW + 130)
     assert len(sent) == 2 and len(view) == 1
     pt.T.now_picks = [a, c]                                          # a new pick: the viewer's text lists b as gone
@@ -286,3 +289,40 @@ def test_discord_chunks():
     cs = al.discord_chunks(t)
     assert len(cs) > 1 and all(len(c) <= 2000 and c.startswith("```") for c in cs)
     assert al.discord_chunks("short") == ["```\nshort\n```"]
+
+
+def test_flicker_kept_and_grace(tmp_path, monkeypatch):
+    a, b = pick(start=NOW + 4 * 3600), pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05, start=NOW + 4 * 3600)
+    sent = _setup(tmp_path, monkeypatch, [a, b])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    al_ = al.Alerts()
+    al_.step(NOW)
+    assert len(sent) == 1
+    # b's edge dips just under its bar (2%) and its exchange to +1.5%: kept, no update
+    pt.T.now_picks = [a, dict(b, edge=0.015, p_exch=0.543)]
+    al_.step(NOW + 200)
+    assert len(sent) == 1
+    # b gone for one scan, then back: no update
+    pt.T.now_picks = [a]
+    al_.step(NOW + 400)
+    pt.T.now_picks = [a, b]
+    al_.step(NOW + 450)
+    pt.T.now_picks = [a]
+    al_.step(NOW + 500)
+    assert len(sent) == 1
+    # really gone (well under the bar): reported after the grace period
+    pt.T.now_picks = [a, dict(b, edge=0.005)]
+    al_.step(NOW + 600)
+    assert len(sent) == 2 and "GONE" in sent[1][1]
+
+
+def test_keeps():
+    now = NOW
+    p = pick(start=now + 3600)
+    assert al.keeps(dict(p, edge=0.011, p_exch=0.55), "main", now)
+    assert not al.keeps(dict(p, edge=0.009), "main", now)
+    assert not al.keeps(dict(p, p_exch=0.53), "main", now)
+    assert al.keeps(dict(p, edge=0.045, p_exch=None), "wide", now)
+    assert not al.keeps(dict(p, edge=0.035, p_exch=None), "wide", now)
+    assert not al.keeps(dict(p, start=now + 300), "main", now)

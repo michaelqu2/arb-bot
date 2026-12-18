@@ -125,6 +125,28 @@ def rule_of(p: dict, now: float) -> str | None:
     return None
 
 
+# Flicker fix (2026-12-18, Michael: "some picks keep disappearing then coming back"; 28 of 127 picks in 3 days left a
+# text and came back). Picks sit right at the line - the edge or the exchange dips a hair under the bar for one scan.
+# A pick ALREADY SENT stays in the list while it's within KEEP of the rule (edge down to bar - 1 pt, exchange down to
+# +1%; wide picks down to 4% edge), and a pick that does drop out is only reported gone after it's been missing for
+# KEEP["grace_s"] (it often comes straight back). Fillers already shown are preferred when picking fillers again.
+KEEP = {"bar_slack": 0.01, "exch_edge": 0.01, "wide_edge": 0.04, "grace_s": 90}
+
+
+def keeps(p: dict, rule: str, now: float) -> bool:
+    """Should an already-sent pick stay in the list? Looser than rule_of (see KEEP). Pure."""
+    if p["app"] not in RULE["apps"] or p.get("flags") or p.get("edge") is None or p.get("p_best") is None:
+        return False
+    if p["start"] - now < RULE["lead_s"] or p["mult"] / p["be"] >= RULE["max_pay"]:
+        return False
+    q = {**p, "fbasis": (p.get("detail") or {}).get("basis")}
+    if rule == "wide":
+        return p["edge"] >= KEEP["wide_edge"] and p["n_best"] >= 2
+    if p["edge"] < pa.bar(q) - KEEP["bar_slack"]:
+        return False
+    return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= KEEP["exch_edge"]
+
+
 PARTNER = {"since": None, "min_edge": 0.0, "exch_edge": 0.0}   # since = when partners were switched on (set below)
 PARTNER["since"] = 1797224400.0                              # 2026-12-13 20:20 PT
 
@@ -143,15 +165,17 @@ def is_partner(p: dict, now: float) -> bool:
     return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= PARTNER["exch_edge"]
 
 
-def partners_for(ok: list[dict], cands: list[dict]) -> list[dict]:
+def partners_for(ok: list[dict], cands: list[dict], prefer: set | None = None) -> list[dict]:
     """When the rule's entry picks are all from ONE game (so they can't make an entry), the best partner from another
-    game - at most one per game the rule picks don't cover, best first, up to 3. Pure."""
+    game - at most one per game the rule picks don't cover, best first, up to 3; fillers already shown (prefer) come
+    first so they don't swap in and out. Pure."""
+    prefer = prefer or set()
     std = [p for p in ok if p["app"] == "underdog_std"]
     if not std or len({p["event_id"] for p in std}) >= 2:
         return []
     games = {p["event_id"] for p in std}
     out, seen = [], set()
-    for c in sorted(cands, key=lambda c: -c["edge"]):
+    for c in sorted(cands, key=lambda c: (c["bkey"] not in prefer, -c["edge"])):
         if c["event_id"] in games or c["event_id"] in seen:
             continue
         seen.add(c["event_id"])
@@ -653,6 +677,7 @@ class Alerts:
         self.last_update = 0.0
         # view-only recipients' own stream (paced): what they last saw, what's been reported gone, when texts went out
         self.v: dict = {"picks": [], "ts": 0.0, "long": ""}
+        self.miss: dict = {}             # bkey -> when it first went missing from the list (grace before "gone")
 
     def _why_skip(self, now: float) -> str:
         return ("off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now)
@@ -662,14 +687,21 @@ class Alerts:
         """(every current pick, the ones passing the rule, the placeable list incl. fillers). No saving."""
         with pt.T.lock:
             ps = [dict(p) for p in pt.T.now_picks]
+        shown = {q["bkey"]: q for q in (self.prev or {"picks": []})["picks"] + self.v["picks"]}
         ok = []
         for p in ps:
             r = rule_of(p, now)
+            if not r and p["bkey"] in shown and not shown[p["bkey"]].get("partner"):
+                old = shown[p["bkey"]].get("rule") or "main"
+                r = old if keeps(p, old, now) else None
             if r:
                 p["rule"] = r
                 ok.append(p)
-        cands = [p for p in ps if is_partner(p, now)] if now >= PARTNER["since"] else []
-        avail = placeable(ok + partners_for(ok, cands))
+        okk = {p["bkey"] for p in ok}
+        cands = [p for p in ps if p["bkey"] not in okk and (is_partner(p, now) or (shown.get(p["bkey"], {}).get("partner")
+                 and keeps(p, "main", now)))] if now >= PARTNER["since"] else []
+        prefer = {k for k, q in shown.items() if q.get("partner")}
+        avail = placeable(ok + partners_for(ok, cands, prefer))
         add_depth(avail)
         return ps, ok, avail
 
@@ -690,6 +722,8 @@ class Alerts:
             return []
         ps, ok, avail = self.current(now)
         with self.lock:
+            here = {p["bkey"] for p in avail}
+            self.miss = {k: t for k, t in self.miss.items() if k not in here}
             prev = self._prev()
             with bt._lock:
                 c = conn()
@@ -756,7 +790,7 @@ class Alerts:
         new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in seen and not p.get("partner")] if ready(avail) else []
         if not new:
             return None
-        lost = [q for q in v["picks"] if q["bkey"] not in av and q["start"] > now and not q.get("partner")] \
+        lost = [q for q in v["picks"] if q["bkey"] not in av and q["start"] > now and not q.get("partner") and self._missing(q["bkey"], now)] \
             if now - v["ts"] <= UPDATE_MAX_AGE_S else []
         with pt.T.lock:
             board = dict(pt.T.board)
@@ -767,6 +801,10 @@ class Alerts:
         v.update(picks=[dict(p) for p in ordered(avail)], ts=now, long=message(new, avail, now, gone=gone, before=seen))
         return for_viewer(text)
 
+    def _missing(self, bkey: str, now: float) -> bool:
+        """True once a pick has been missing from the list for KEEP["grace_s"]."""
+        return now - self.miss.setdefault(bkey, now) >= KEEP["grace_s"]
+
     def gone(self, ps: list[dict], avail: list[dict], now: float, mark: bool = True) -> list[tuple]:
         """Reasons for picks from the last text that are no longer in the list (not fillers, not started, not already
         reported), or [] when it's too soon / too old to say. Marks them reported. Caller holds self.lock."""
@@ -775,7 +813,8 @@ class Alerts:
             return []
         av = {p["bkey"] for p in avail}
         cur = {p["bkey"]: p for p in ps}
-        gone = [q for q in prev["picks"] if q["bkey"] not in av and q["bkey"] not in self.reported and q["start"] > now]
+        gone = [q for q in prev["picks"] if q["bkey"] not in av and q["bkey"] not in self.reported and q["start"] > now
+                and self._missing(q["bkey"], now)]
         if not any(not q.get("partner") for q in gone):          # a filler alone never triggers an update
             return []
         with pt.T.lock:

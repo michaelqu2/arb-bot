@@ -6784,3 +6784,9 @@ texting your friend"). PICK_ALERT_DISCORD_WEBHOOK (.env) gets the view-only stre
 them) in its FULL version, split at blank lines into <=1,900-char code blocks (`discord_chunks`). Michael's own texts
 unchanged. PICK_ALERT_IMESSAGE_REPLY = numbers that get no alert texts but can still text "picks"/"more" (the friend,
 once Discord is live: move his number from PICK_ALERT_IMESSAGE_VIEW to it).
+
+**Alert flicker fix — 2026-12-18** (Michael: "some picks keep disappearing then coming back"; 28 of 127 picks in 3 days
+left a text and came back; gone reasons mostly fillers "not needed", "pays less", "books moved"). `pick_alert.KEEP`/
+`keeps()`: a pick already sent stays while edge >= bar - 1 pt and exchange >= +1% (wide: edge >= 4%, 2+ books); a pick
+is reported gone only after missing KEEP["grace_s"] (90 s, `Alerts.miss`); fillers already shown are preferred
+(`partners_for(..., prefer)`). Applies to Michael's texts and the view-only/Discord stream.
