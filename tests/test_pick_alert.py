@@ -350,3 +350,24 @@ def test_placed_picks_leave_my_list_and_get_fillers(tmp_path, monkeypatch):
     al_.step(NOW + 300)
     al_.step(NOW + 500)
     assert all("GONE" not in s[1] for s in sent)                    # placed picks are never reported gone
+
+
+def test_picks_listed_once(tmp_path, monkeypatch):
+    t = NOW + 4 * 3600
+    a = pick(start=t, player="Cale Makar")
+    b = pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05, start=t)
+    c = pick(bkey="e3|z", event_id="e3", player="Immanuel Quickley", odd_id="pts-C", edge=0.08, start=t)
+    sent = _setup(tmp_path, monkeypatch, [a, b])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    al_ = al.Alerts()
+    al_.shown = set()
+    al_.step(NOW)
+    assert "Makar" in sent[0][1] and "Other" in sent[0][1]
+    pt.T.now_picks = [a, b, c]
+    al_.step(NOW + 60)
+    t2 = sent[1][1]
+    assert "Quickley" in t2 and "Makar" not in t2                     # Makar isn't listed again
+    assert "= Other O20.5 points (sent earlier)" in t2                # Other only as the best entry's partner
+    assert "\n2 Other" not in t2 and "+1 sent earlier, still open" in t2
+    assert al_.fresh(NOW + 70)[0].count("O20.5") == 3                 # "picks" still shows everything

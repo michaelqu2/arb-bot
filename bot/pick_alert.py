@@ -369,7 +369,7 @@ def _gone_lines(gone: list) -> list[str]:
 
 
 def message(new: list[dict], avail: list[dict], now: float | None = None, title: str = "UNDERDOG", gone: list | None = None,
-            before: set | None = None) -> str:
+            before: set | None = None, hide: set | None = None) -> str:
     """The alert text, sized for a phone (2026-12-16): header, picks by section (4-5 short lines each), best entry,
     how to reply; an update (gone=...) opens with what's gone by its OLD number and why. `before` = picks in the
     previous text (anything else is new). Pure."""
@@ -385,7 +385,10 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         out += ["", "GONE"] + _gone_lines(gone) + ["", "STILL GOOD (new #s)"]
     heads = {"main": "ENTRY PICKS", "fill": "FILLERS (pair only)", "single": "SINGLES"}
     last = None
+    hide = hide or set()
     for i, p in enumerate(picks, 1):
+        if p["bkey"] in hide:                       # already listed in an earlier post (see short_message)
+            continue
         sec = "fill" if p.get("partner") else "single" if p["app"] == "underdog" else "main"
         if sec != last:
             out += ([] if gone and last is None else [""]) + [heads[sec]]
@@ -400,6 +403,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         a, b, pays, both, edge = best[0]
         i, j = sorted((num(a), num(b)))
         out += ["", f"BEST {i}+{j}: {pays:.2f}x", f"  both hit {100 * both:.0f}%, {100 * edge:+.1f}%"]
+        out += [f"  {num(p)} = {_short(p)} (sent earlier)" for p in (a, b) if p["bkey"] in hide]
         for a2, b2, pays2, _, edge2 in best[1:]:
             i2, j2 = sorted((num(a2), num(b2)))
             out.append(f"  or {i2}+{j2}: {pays2:.2f}x, {100 * edge2:+.1f}%")
@@ -450,15 +454,23 @@ def _last_word(name: str) -> str:
 
 
 def short_message(new: list[dict], avail: list[dict], now: float | None = None, title: str = "UNDERDOG",
-                  gone: list | None = None, before: set | None = None) -> str:
+                  gone: list | None = None, before: set | None = None, hide: set | None = None) -> str:
     """The concise alert (2026-12-16, Michael: "have a concise version and a longer version. concise version should be
     the pick ... and the reasonable payout"): one line per pick (pick, payout, edge, new), the best entry, how to reply.
-    Reply "more" for message() - the full version. Same numbering as message(). Pure."""
+    Reply "more" for message() - the full version. Same numbering as message().
+    hide (2026-12-18, Michael: "make it so that the same picks only appear once... quickley and makar has been
+    appearing multiple times"): picks already shown in an earlier text aren't listed again - only named in one line
+    when they're part of the best entry; the numbering still covers them so "1 4" replies work. Pure."""
     keys = {p["bkey"] for p in new}
     picks = ordered(avail)
+    hide = hide or set()
     isnew = lambda p: not p.get("partner") and (p["bkey"] in keys or (before is not None and p["bkey"] not in before))  # noqa: E731
+    std = [p for p in picks if p["app"] == "underdog_std"]
+    best = pairs(std, 1)
+    in_best = {best[0][0]["bkey"], best[0][1]["bkey"]} if best else set()
+    show = [p for p in picks if p["bkey"] not in hide]
     out = [f"{title} {_clock(now)} · ${UNIT:g} each"]
-    fresh = [str(i) for i, p in enumerate(picks, 1) if isnew(p)]
+    fresh = [str(i) for i, p in enumerate(picks, 1) if isnew(p) and p["bkey"] not in hide]
     if fresh:
         out.append(f"New: {', '.join(fresh)}")
     if gone:
@@ -466,21 +478,25 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
     heads = {"main": "ENTRY", "fill": "FILLER (pair only)", "single": "SINGLES"}
     last = None
     for i, p in enumerate(picks, 1):
+        if p["bkey"] in hide:
+            continue
         sec = "fill" if p.get("partner") else "single" if p["app"] == "underdog" else "main"
         if sec != last:
             out += ["", heads[sec]]
             last = sec
         out += _line(i, p)
-    std = [p for p in picks if p["app"] == "underdog_std"]
-    best = pairs(std, 1)
     ex = str(next((i for i, p in enumerate(picks, 1) if p["app"] == "underdog"), 1))
     if best:
         a, b, pays, _, edge = best[0]
         i, j = sorted((picks.index(a) + 1, picks.index(b) + 1))
         out += ["", f"BEST {i}+{j}: {pays:.2f}x ({100 * edge:+.1f}%)"]
+        out += [f"  {picks.index(p) + 1} = {_short(p)} (sent earlier)" for p in (a, b) if p["bkey"] in hide]
         ex = f"{i} {j}"
+    older = sum(1 for p in picks if p["bkey"] in hide and p["bkey"] not in in_best)
+    if older:
+        out.append(f"+{older} sent earlier, still open")
     foot = f'Reply "{ex}" if placed' if picks else ""
-    out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in picks) else []) + ([foot] if foot else []) + [CMDS]
+    out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in show) else []) + ([foot] if foot else []) + [CMDS]
     return "\n".join(out)
 
 
@@ -676,9 +692,10 @@ class Alerts:
         self.reported: set = set()       # picks from it already reported gone
         self.last_update = 0.0
         # view-only recipients' own stream (paced): what they last saw, what's been reported gone, when texts went out
-        self.v: dict = {"picks": [], "ts": 0.0, "long": ""}
+        self.v: dict = {"picks": [], "ts": 0.0, "long": "", "shown": set()}
         self.miss: dict = {}             # bkey -> when it first went missing from the list (grace before "gone")
         self.placed: set = set()         # (player, line, side) of picks Michael has placed (left out of his list)
+        self.shown: set | None = None    # bkeys already listed in a text to Michael (not listed again, see short_message)
         self.view_cur: tuple = ([], [])  # (passing picks, placeable list) for the view-only / Discord stream
 
     def _why_skip(self, now: float) -> str:
@@ -714,6 +731,15 @@ class Alerts:
         add_depth(avail + avail_view)
         self.view_cur = (ok, avail_view)
         return ps, ok_me, avail
+
+    def _shown(self) -> set:
+        """bkeys already listed in a text to Michael in the last PLACED_LOOKBACK_S (loaded once from saved lists)."""
+        if self.shown is None:
+            self.shown = set()
+            with bt._lock:
+                for (p,) in conn().execute("SELECT picks FROM pick_alert_msgs WHERE ts > ?", (time.time() - PLACED_LOOKBACK_S,)):
+                    self.shown |= {q["bkey"] for q in json.loads(p)}
+        return self.shown
 
     def _prev(self) -> dict | None:
         if self.prev is None:
@@ -763,18 +789,20 @@ class Alerts:
                 c.commit()
             text, save, long = None, None, None
             before = {q["bkey"] for q in prev["picks"]}
+            hide = self._shown()
             if new:
-                text, save = short_message(new, avail, now, before=before), avail
+                text, save = short_message(new, avail, now, before=before, hide=hide), avail
                 long = message(new, avail, now, before=before)
             else:
                 if gone:
                     if ready(avail):
-                        text, save = short_message([], avail, now, title="UPDATE", gone=gone, before=before), avail
+                        text, save = short_message([], avail, now, title="UPDATE", gone=gone, before=before, hide=hide), avail
                         long = message([], avail, now, title="UPDATE", gone=gone, before=before)
                     else:
                         text, long = short_no_pair(gone, ok, now), update_no_pair(gone, ok, now)
             if save is not None:
                 self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(save)]}, set()
+                self.shown |= {p["bkey"] for p in save}
             self.last = {"ts": now, "open": len(ok), "placeable": len(avail), "new": len(new), "picks": len(ps)}
             if now - self._logged > 600:
                 self._logged = now
@@ -788,7 +816,7 @@ class Alerts:
             if VIEW_TO:
                 threading.Thread(target=_imessage, args=(vtext, VIEW_TO), daemon=True).start()
             if WEBHOOK:
-                threading.Thread(target=_discord, args=(for_viewer(self.v["long"]).replace(CMDS, "").rstrip(),), daemon=True).start()
+                threading.Thread(target=_discord, args=(for_viewer(self.v.get("post") or self.v["long"]).replace(CMDS, "").rstrip(),), daemon=True).start()
         return new
 
     def view_step(self, ps: list[dict], ok: list[dict], avail: list[dict], now: float) -> str | None:
@@ -807,8 +835,10 @@ class Alerts:
         cur = {p["bkey"]: p for p in ps}
         num = {q["bkey"]: i for i, q in enumerate(v["picks"], 1)}
         gone = [(num.get(q["bkey"]), _short(q), gone_why(q, board, cur.get(q["bkey"]), now), False) for q in lost] or None
-        text = short_message(new, avail, now, gone=gone, before=seen)
+        text = short_message(new, avail, now, gone=gone, before=seen, hide=v["shown"])
+        v["post"] = message(new, avail, now, gone=gone, before=seen, hide=v["shown"])
         v.update(picks=[dict(p) for p in ordered(avail)], ts=now, long=message(new, avail, now, gone=gone, before=seen))
+        v["shown"] |= {p["bkey"] for p in avail}
         return for_viewer(text)
 
     def _missing(self, bkey: str, now: float) -> bool:
@@ -850,6 +880,7 @@ class Alerts:
             text = short_message([], avail, now, title="PICKS NOW", before=seen)
             self.v.update(picks=[dict(p) for p in ordered(avail)], ts=now,
                           long=message([], avail, now, title="PICKS NOW", before=seen))
+            self.v["shown"] |= {p["bkey"] for p in avail}
         return for_viewer(text)
 
     def fresh(self, now: float | None = None) -> tuple[str, list[dict]]:
@@ -866,6 +897,7 @@ class Alerts:
             text = short_message([], avail, now, title="PICKS NOW", before=before)
             set_details(message([], avail, now, title="PICKS NOW", before=before))
             self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(avail)]}, set()
+            self._shown().update(p["bkey"] for p in avail)
         _save_msg(avail, now)
         return text, ordered(avail)
 

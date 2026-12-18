@@ -6794,3 +6794,9 @@ Same day, placed picks (Michael: "when you place a pick it still show up but the
 own list leaves out picks he placed in the last 36 h (`placed_keys`, matched by player + line + side to `entries` legs),
 so the remaining picks get fillers again and placed picks are never reported "gone"; the view-only / Discord stream
 still shows every pick (`Alerts.view_cur`). The "Logged ..." text reply points to "picks" for what's left.
+Same day, each pick listed once (Michael: "make it so that the same picks only appear once... quickley and makar has been
+appearing multiple times"; Makar was in 8 texts because every text re-listed every open pick): pushed texts and Discord
+posts list only picks not shown before (`hide` in short_message/message; Michael's set `Alerts._shown()` from saved
+lists in the last 36 h, viewers' `A.v["shown"]`); an older pick is named in one line only when it's half of the BEST
+entry ("2 = Other O20.5 points (sent earlier)"), plus "+N sent earlier, still open". Numbering still covers every open
+pick so "1 2" replies work; "picks" / "more" still show the full list.
