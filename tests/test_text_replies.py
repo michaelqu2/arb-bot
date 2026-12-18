@@ -107,3 +107,16 @@ def test_view_only_number_cannot_log(monkeypatch):
     assert sent == [tr.VIEW_HELP] and "entries" not in r.state
     r.handle("+15550002222", "more", 0.0)
     assert "Placed" not in sent[-1] and sent[-1].startswith("X")
+
+
+def test_reply_only_number_gets_picks(monkeypatch):
+    monkeypatch.setattr(tr.al, "IMESSAGE_TO", ["+15550001111"])
+    monkeypatch.setattr(tr.al, "VIEW_TO", [])
+    monkeypatch.setattr(tr.al, "REPLY_TO", ["+15550003333"])
+    monkeypatch.setattr(tr.al.A, "fresh_view", lambda now: "PICKS NOW\n1 X")
+    r = tr.Replies.__new__(tr.Replies)
+    r.state, sent = {}, []
+    r._reply = lambda who, t: sent.append(t)
+    r.handle("+15550003333", "picks", 0.0)
+    r.handle("+15550003333", "1 2", 0.0)
+    assert sent == ["PICKS NOW\n1 X", tr.VIEW_HELP] and "entries" not in r.state

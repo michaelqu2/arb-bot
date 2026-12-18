@@ -6778,3 +6778,9 @@ View-only recipients (PICK_ALERT_IMESSAGE_VIEW in .env) get a text ONLY when new
 cap); picks gone since their last text are listed in it, never sent alone; no "reply if placed" line; their replies can
 only ask "more" (their own last long text, `A.v["long"]`) / "picks" (`A.fresh_view`, doesn't renumber Michael's list).
 Michael's own number is unchanged (every alert + updates, 2-minute update gap).
+
+**Discord alerts — 2026-12-18** (Michael: "lets try to move this to a discord server"; chose webhook, post only, and "stop
+texting your friend"). PICK_ALERT_DISCORD_WEBHOOK (.env) gets the view-only stream (new picks only, gone listed with
+them) in its FULL version, split at blank lines into <=1,900-char code blocks (`discord_chunks`). Michael's own texts
+unchanged. PICK_ALERT_IMESSAGE_REPLY = numbers that get no alert texts but can still text "picks"/"more" (the friend,
+once Discord is live: move his number from PICK_ALERT_IMESSAGE_VIEW to it).

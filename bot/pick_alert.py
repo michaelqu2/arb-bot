@@ -43,6 +43,9 @@ IMESSAGE_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE") or "").split
 # the pick"): they get every alert without the "reply if placed" line; their replies can only ask for "more" / "picks" /
 # "help" - they never log entries into Michael's record (bot/text_replies.py).
 VIEW_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE_VIEW") or "").split(",") if x.strip()]
+# Reply-only (2026-12-18, alerts moved to Discord: "for my friend just make sure that when he send picks the command
+# works"): these numbers get NO alert texts but can still text "picks" / "more" and get an answer (view-only rules).
+REPLY_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE_REPLY") or "").split(",") if x.strip()]
 CMDS = '"more" details · "picks" list'
 
 

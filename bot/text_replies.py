@@ -182,7 +182,7 @@ class Replies:
         cmd = parse(text)
         if cmd is None:
             return
-        if digits(who) in {digits(x) for x in al.VIEW_TO} and digits(who) not in {digits(x) for x in al.IMESSAGE_TO}:
+        if digits(who) in {digits(x) for x in al.VIEW_TO + al.REPLY_TO} and digits(who) not in {digits(x) for x in al.IMESSAGE_TO}:
             # view-only recipient: never logs entries into Michael's record
             if cmd["cmd"] == "more":
                 return self._reply(who, al.for_viewer(al.A.v["long"] or "No alert to show details for yet."))
@@ -233,7 +233,7 @@ class Replies:
 
     def poll(self, now: float | None = None) -> int:
         now = time.time() if now is None else now
-        allowed = {digits(x) for x in al.IMESSAGE_TO + al.VIEW_TO}
+        allowed = {digits(x) for x in al.IMESSAGE_TO + al.VIEW_TO + al.REPLY_TO}
         if not allowed:
             return 0
         try:
