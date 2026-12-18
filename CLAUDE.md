@@ -6803,3 +6803,6 @@ pick so "1 2" replies work; "picks" / "more" still show the full list.
 Discord connected 2026-12-18 (webhook in .env PICK_ALERT_DISCORD_WEBHOOK; Michael: "you dont need to stop alert for now
 but just make sure you dont spam it" - friend still gets texts too). The view-only/Discord stream's "already listed"
 set is saved in data/pick_alert_view.json (36 h) so a restart never re-posts picks.
+Two Discord channels (same day): PICK_ALERT_DISCORD_WEBHOOK = short version (the "picks" channel),
+PICK_ALERT_DISCORD_WEBHOOK_LONG = detailed version; both post at the same moments with the same no-repeat rules.
+Friend's number moved to PICK_ALERT_IMESSAGE_REPLY (no alert texts, can still text picks/more).
