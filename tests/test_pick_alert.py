@@ -188,6 +188,8 @@ def test_update_when_alerted_picks_are_gone(tmp_path, monkeypatch):
     pt.T.board = {"e2|pts-B|underdog_std": {"line": 21.5, "mult_over": 1.871, "mult_under": 1.871, "start": 10_000.0}}
     pt.T.now_picks = [a]
     al_.step(NOW + 130)
+    assert len(sent) == 1                                           # paced: under URGENT_GAP_S since the last text
+    al_.step(NOW + 200)
     assert len(sent) == 2 and sent[1][0] == []                      # an update: nothing new
     assert "GONE\n#1 Other: line moved" in sent[1][1]
     assert "Nothing to place now" in sent[1][1] and "off the board" not in sent[1][1]
@@ -196,6 +198,8 @@ def test_update_when_alerted_picks_are_gone(tmp_path, monkeypatch):
     assert len(sent) == 2                                           # reported once only
     pt.T.now_picks = [a, c]
     al_.step(NOW + 300)
+    assert len(sent) == 2                                           # held: too soon after the update
+    al_.step(NOW + 400)
     assert len(sent) == 3, al_.last
     assert sent[2][0] == [c["bkey"]] and "BEST 1+2" in sent[2][1] and "New: " in sent[2][1]
 
@@ -244,3 +248,25 @@ def test_short_version_and_more(tmp_path, monkeypatch):
     al.set_details("FULL TEXT")
     from bot import text_replies as tr
     assert tr.parse("more") == {"cmd": "more"} and al.details() == "FULL TEXT"
+
+
+def test_pacing():
+    now = 100_000.0
+    assert not al.pace(now, [], False, False)
+    assert al.pace(now, [], False, True) and al.pace(now, [], True, False)
+    # routine news waits ROUTINE_GAP_S, urgent only URGENT_GAP_S
+    assert not al.pace(now, [now - 300], False, True) and al.pace(now, [now - 300], True, False)
+    assert al.pace(now, [now - al.ROUTINE_GAP_S], False, True)
+    assert not al.pace(now, [now - 60], True, False)
+    # hourly cap, urgent included
+    assert not al.pace(now, [now - 3000 + i * 400 for i in range(al.MAX_PER_HOUR)], True, True)
+    # urgency: single, big edge, or soon start
+    late = dict(start=now + 3 * 3600)
+    assert al.is_urgent_new(pick(app="underdog", **late), now)
+    assert al.is_urgent_new(pick(edge=0.07, **late), now)
+    assert not al.is_urgent_new(pick(edge=0.03, **late), now)
+    assert al.is_urgent_new(pick(edge=0.03, start=now + 1200), now)
+    # key picks: the best entry's two + singles
+    a, b = pick(edge=0.05), pick(bkey="e2|x", event_id="e2", edge=0.04)
+    c, s = pick(bkey="e3|z", event_id="e3", edge=0.021), pick(bkey="e4|s", event_id="e4", app="underdog", mult=1.9, be=1.0)
+    assert al.key_picks([a, b, c, s]) == {a["bkey"], b["bkey"], s["bkey"]}

@@ -601,8 +601,43 @@ def _board_down(now: float) -> bool:
     return bool(ok) and now - ok > BOARD_MAX_SILENCE_S
 
 
-UPDATE_GAP_S = 120               # at most one "picks gone" update every 2 minutes
+UPDATE_GAP_S = 120               # (kept for reference; the pacing below decides now)
 UPDATE_MAX_AGE_S = 6 * 3600      # only about the last text, if it's from the last 6 hours
+
+# Pacing (2026-12-18, Michael: "there are too much alerts that gets overwhelmed. adjust the update and then also try to
+# limit the one sent while also keep the user as informed as possible"; Dec 16 had ~90 texts). Every text is one of:
+#   urgent  - a new pick that won't wait (a single, edge 6%+, or its game starts within 45 min), or a pick from the
+#             last text's BEST entry / a single is gone: sent once URGENT_GAP_S has passed since the last text;
+#   routine - other new picks, other gone picks: held and sent together once ROUTINE_GAP_S has passed.
+# Nothing is dropped: held news goes into the next text, and "picks" / "more" always answer straight away.
+# At most MAX_PER_HOUR texts in any hour (urgent ones included).
+URGENT_GAP_S = 3 * 60
+ROUTINE_GAP_S = 15 * 60
+MAX_PER_HOUR = 6
+URGENT_EDGE = 0.06
+URGENT_START_S = 45 * 60
+
+
+def is_urgent_new(p: dict, now: float) -> bool:
+    """A new pick worth texting about without waiting. Pure."""
+    return p["app"] == "underdog" or p["edge"] >= URGENT_EDGE or p["start"] - now <= URGENT_START_S
+
+
+def key_picks(picks: list[dict]) -> set:
+    """bkeys a reader would act on from a text: its best entry's two picks and every single. Pure."""
+    best = best_pair([p for p in picks if p["app"] == "underdog_std"])
+    return {p["bkey"] for p in picks if p["app"] == "underdog"} | ({best[0]["bkey"], best[1]["bkey"]} if best else set())
+
+
+def pace(now: float, sent_ts: list[float], urgent: bool, routine: bool) -> bool:
+    """Send a text now? sent_ts = times of recent texts. Pure."""
+    if not (urgent or routine):
+        return False
+    recent = [t for t in sent_ts if now - t < 3600]
+    if len(recent) >= MAX_PER_HOUR:
+        return False
+    gap = now - max(recent) if recent else 1e9
+    return gap >= (URGENT_GAP_S if urgent else ROUTINE_GAP_S)
 
 
 class Alerts:
@@ -614,6 +649,7 @@ class Alerts:
         self.prev: dict | None = None    # the last text's numbered picks: {"ts", "picks"}
         self.reported: set = set()       # picks from it already reported gone
         self.last_update = 0.0
+        self.sent_ts: list[float] = []   # when texts went out (pacing)
 
     def _why_skip(self, now: float) -> str:
         return ("off" if not enabled() else "before the start time" if now < RULE["since"] else "book prices old" if pt.T.old(now)
@@ -658,7 +694,17 @@ class Alerts:
                     self.sent = {r[0] for r in c.execute("SELECT bkey FROM pick_alerts")}
                 # a pick with no partner yet waits (not marked sent) until a second placeable pick shows up;
                 # a partner is never "new" - it can't trigger an alert, only fill a slot
-                new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent and not p.get("partner")] if ready(avail) else []
+                cand = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in self.sent and not p.get("partner")] if ready(avail) else []
+                gone_all = self.gone(ps, ok + avail, now, mark=False)
+                keys = key_picks(prev["picks"])
+                urgent = any(is_urgent_new(p, now) for p in cand) or any(g[4] in keys for g in gone_all)
+                routine = bool(cand) or any(not g[3] for g in gone_all)
+                go = pace(now, self.sent_ts, urgent, routine)
+                new = cand if go else []
+                gone = [g[:4] for g in gone_all] if go else []
+                if go and gone_all:
+                    self.reported |= {g[4] for g in gone_all}
+                    self.last_update = now
                 for p in new:
                     self.sent.add(p["bkey"])
                     c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent, rule) "
@@ -680,13 +726,14 @@ class Alerts:
                 text, save = short_message(new, avail, now, before=before), avail
                 long = message(new, avail, now, before=before)
             else:
-                gone = self.gone(ps, ok + avail, now)
                 if gone:
                     if ready(avail):
                         text, save = short_message([], avail, now, title="UPDATE", gone=gone, before=before), avail
                         long = message([], avail, now, title="UPDATE", gone=gone, before=before)
                     else:
                         text, long = short_no_pair(gone, ok, now), update_no_pair(gone, ok, now)
+            if text:
+                self.sent_ts = [t for t in self.sent_ts if now - t < 3600] + [now]
             if save is not None:
                 self.prev, self.reported = {"ts": now, "picks": [dict(p) for p in ordered(save)]}, set()
             self.last = {"ts": now, "open": len(ok), "placeable": len(avail), "new": len(new), "picks": len(ps)}
@@ -699,11 +746,11 @@ class Alerts:
             threading.Thread(target=self._send, args=(text, save, new), daemon=True).start()
         return new
 
-    def gone(self, ps: list[dict], avail: list[dict], now: float) -> list[str]:
+    def gone(self, ps: list[dict], avail: list[dict], now: float, mark: bool = True) -> list[tuple]:
         """Reasons for picks from the last text that are no longer in the list (not fillers, not started, not already
         reported), or [] when it's too soon / too old to say. Marks them reported. Caller holds self.lock."""
         prev = self._prev()
-        if not prev["picks"] or now - prev["ts"] > UPDATE_MAX_AGE_S or now - self.last_update < UPDATE_GAP_S:
+        if not prev["picks"] or now - prev["ts"] > UPDATE_MAX_AGE_S:
             return []
         av = {p["bkey"] for p in avail}
         cur = {p["bkey"]: p for p in ps}
@@ -712,10 +759,11 @@ class Alerts:
             return []
         with pt.T.lock:
             board = dict(pt.T.board)
-        self.reported |= {q["bkey"] for q in gone}
-        self.last_update = now
+        if mark:
+            self.reported |= {q["bkey"] for q in gone}
+            self.last_update = now
         num = {q["bkey"]: i for i, q in enumerate(prev["picks"], 1)}
-        return [(num.get(q["bkey"]), _short(q), gone_why(q, board, cur.get(q["bkey"]), now), bool(q.get("partner"))) for q in gone]
+        return [(num.get(q["bkey"]), _short(q), gone_why(q, board, cur.get(q["bkey"]), now), bool(q.get("partner")), q["bkey"]) for q in gone]
 
     def fresh(self, now: float | None = None) -> tuple[str, list[dict]]:
         """The current list on request (text "picks"): the message and its numbered picks, saved so replies refer to it."""

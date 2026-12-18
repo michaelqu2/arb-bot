@@ -6771,3 +6771,10 @@ payout only for singles or non-standard entry picks), "BEST 1+2: $35.01 (+4%)", 
 for both (~0 at kickoff). Back-test Dec 1-16: entry picks +5.1/day at +1.9% kickoff (-0.6..+4.4), singles 1.6/day +2.0%.
 Wide picks show ○ and are saved with rule='wide' so they're judged apart. Best-entry line shows the payout multiplier
 (not $ to win); short-text edges have one decimal.
+
+**Alert pacing — 2026-12-18** (Michael: "too much alerts... adjust the update and also try to limit the one sent while
+also keep the user as informed as possible"; Dec 16 ~90 texts). `pick_alert.pace()`: urgent news (new single, new pick
+6%+ edge or starting within 45 min, or a gone pick from the last text's BEST entry / a single - `key_picks`) waits 3 min
+after the last text; routine news (other new picks, other gone picks) 15 min; at most 6 texts an hour. Held news is
+never dropped - it goes in the next text; "picks"/"more" answer immediately. Also: view-only recipients
+(PICK_ALERT_IMESSAGE_VIEW in .env) get alerts without the "reply if placed" line and can only ask "more"/"picks".
