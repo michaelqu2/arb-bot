@@ -6772,9 +6772,9 @@ for both (~0 at kickoff). Back-test Dec 1-16: entry picks +5.1/day at +1.9% kick
 Wide picks show ○ and are saved with rule='wide' so they're judged apart. Best-entry line shows the payout multiplier
 (not $ to win); short-text edges have one decimal.
 
-**Alert pacing — 2026-12-18** (Michael: "too much alerts... adjust the update and also try to limit the one sent while
-also keep the user as informed as possible"; Dec 16 ~90 texts). `pick_alert.pace()`: urgent news (new single, new pick
-6%+ edge or starting within 45 min, or a gone pick from the last text's BEST entry / a single - `key_picks`) waits 3 min
-after the last text; routine news (other new picks, other gone picks) 15 min; at most 6 texts an hour. Held news is
-never dropped - it goes in the next text; "picks"/"more" answer immediately. Also: view-only recipients
-(PICK_ALERT_IMESSAGE_VIEW in .env) get alerts without the "reply if placed" line and can only ask "more"/"picks".
+**View-only alert stream — 2026-12-18** (Michael: "too much alerts... you can still send a lot of text to me but limit
+to the other number... only do gone pick when a new entry picks arrive... 6 text in any hour shouldn't be limits").
+View-only recipients (PICK_ALERT_IMESSAGE_VIEW in .env) get a text ONLY when new picks arrive (`Alerts.view_step`, no
+cap); picks gone since their last text are listed in it, never sent alone; no "reply if placed" line; their replies can
+only ask "more" (their own last long text, `A.v["long"]`) / "picks" (`A.fresh_view`, doesn't renumber Michael's list).
+Michael's own number is unchanged (every alert + updates, 2-minute update gap).

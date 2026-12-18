@@ -99,7 +99,7 @@ def test_old_texts_resynced_after_sleep_are_ignored():
 def test_view_only_number_cannot_log(monkeypatch):
     monkeypatch.setattr(tr.al, "IMESSAGE_TO", ["+15550001111"])
     monkeypatch.setattr(tr.al, "VIEW_TO", ["+15550002222"])
-    monkeypatch.setattr(tr.al, "details", lambda: 'X\nPlaced? Reply "1 2"\n"more" details')
+    monkeypatch.setitem(tr.al.A.v, "long", "X\nPlaced? Reply \"1 2\"\n\"more\" details")
     r = tr.Replies.__new__(tr.Replies)
     r.state, sent = {}, []
     r._reply = lambda who, t: sent.append(t)

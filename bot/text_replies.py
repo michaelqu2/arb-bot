@@ -185,9 +185,9 @@ class Replies:
         if digits(who) in {digits(x) for x in al.VIEW_TO} and digits(who) not in {digits(x) for x in al.IMESSAGE_TO}:
             # view-only recipient: never logs entries into Michael's record
             if cmd["cmd"] == "more":
-                return self._reply(who, al.for_viewer(al.details() or "No alert to show details for yet."))
+                return self._reply(who, al.for_viewer(al.A.v["long"] or "No alert to show details for yet."))
             if cmd["cmd"] == "picks":
-                return self._reply(who, al.for_viewer(al.A.fresh(now)[0]))
+                return self._reply(who, al.A.fresh_view(now))
             return self._reply(who, VIEW_HELP)
         from . import entry
         if cmd["cmd"] == "help":
