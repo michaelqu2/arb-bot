@@ -368,9 +368,9 @@ def test_picks_listed_once(tmp_path, monkeypatch):
     pt.T.now_picks = [a, b, c]
     al_.step(NOW + 60)
     t2 = sent[1][1]
-    assert "Quickley" in t2 and "Makar" not in t2                     # Makar isn't listed again
-    assert "= Other O20.5 points (sent earlier)" in t2                # Other only as the best entry's partner
-    assert "\n2 Other" not in t2 and "+1 sent earlier, still open" in t2
+    assert "1 Quickley O20.5 points\n   Wed" in t2                      # new pick: full listing
+    assert "STILL OPEN (posted earlier)\n2 Other O20.5 points · +5.0%\n3 Makar O20.5 points · +4.0%" in t2
+    assert t2.count("Makar") == 1 and t2.count("Other") == 1          # older picks: one short line each
     assert al_.fresh(NOW + 70)[0].count("O20.5") == 3                 # "picks" still shows everything
 
 

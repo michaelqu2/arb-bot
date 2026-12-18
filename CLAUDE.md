@@ -6806,3 +6806,10 @@ set is saved in data/pick_alert_view.json (36 h) so a restart never re-posts pic
 Two Discord channels (same day): PICK_ALERT_DISCORD_WEBHOOK = short version (the "picks" channel),
 PICK_ALERT_DISCORD_WEBHOOK_LONG = detailed version; both post at the same moments with the same no-repeat rules.
 Friend's number moved to PICK_ALERT_IMESSAGE_REPLY (no alert texts, can still text picks/more).
+Discord format, 2026-12-18 (Michael: "for update channel i still need to see other filler options too... make it more
+similar to what was sending before... what is the +2 sent earlier, make it clear"): the detailed channel posts the
+FULL list every time (as before list-once); fillers are always listed in both channels and texts, up to
+`VIEW_FILLERS` (5) in the Discord stream; picks posted earlier appear once more as one-line rows under
+"STILL OPEN (posted earlier)" (number, pick, edge) instead of "+N sent earlier". Also fixed: `PLACED_LOOKBACK_S` was
+defined below `A = Alerts()`, so the next dashboard restart would have crashed on startup once
+data/pick_alert_view.json existed.

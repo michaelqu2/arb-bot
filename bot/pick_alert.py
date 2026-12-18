@@ -152,6 +152,8 @@ def keeps(p: dict, rule: str, now: float) -> bool:
 
 PARTNER = {"since": None, "min_edge": 0.0, "exch_edge": 0.0}   # since = when partners were switched on (set below)
 PARTNER["since"] = 1797224400.0                              # 2026-12-13 20:20 PT
+PLACED_LOOKBACK_S = 36 * 3600
+VIEW_FILLERS = 5   # filler options in the Discord / view-only stream (Michael's own texts: 3)
 
 
 def is_partner(p: dict, now: float) -> bool:
@@ -168,7 +170,7 @@ def is_partner(p: dict, now: float) -> bool:
     return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= PARTNER["exch_edge"]
 
 
-def partners_for(ok: list[dict], cands: list[dict], prefer: set | None = None) -> list[dict]:
+def partners_for(ok: list[dict], cands: list[dict], prefer: set | None = None, n: int = 3) -> list[dict]:
     """When the rule's entry picks are all from ONE game (so they can't make an entry), the best partner from another
     game - at most one per game the rule picks don't cover, best first, up to 3; fillers already shown (prefer) come
     first so they don't swap in and out. Pure."""
@@ -183,7 +185,7 @@ def partners_for(ok: list[dict], cands: list[dict], prefer: set | None = None) -
             continue
         seen.add(c["event_id"])
         out.append({**c, "partner": True})
-        if len(out) >= 3:
+        if len(out) >= n:
             break
     return out
 
@@ -390,7 +392,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
     last = None
     hide = hide or set()
     for i, p in enumerate(picks, 1):
-        if p["bkey"] in hide:                       # already listed in an earlier post (see short_message)
+        if p["bkey"] in hide and not p.get("partner"):   # already listed earlier; fillers always listed
             continue
         sec = "fill" if p.get("partner") else "single" if p["app"] == "underdog" else "main"
         if sec != last:
@@ -398,6 +400,7 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
             last = sec
         tag = "" if p.get("partner") else "new" if (p["bkey"] in keys or (before is not None and p["bkey"] not in before)) else ""
         out += _block(i, p, tag)
+    out += _still_open(picks, hide)
     std = [p for p in picks if p["app"] == "underdog_std"]
     best = pairs(std)
     ex = str(next((i for i, p in enumerate(picks, 1) if p["app"] == "underdog"), 1))
@@ -406,7 +409,6 @@ def message(new: list[dict], avail: list[dict], now: float | None = None, title:
         a, b, pays, both, edge = best[0]
         i, j = sorted((num(a), num(b)))
         out += ["", f"BEST {i}+{j}: {pays:.2f}x", f"  both hit {100 * both:.0f}%, {100 * edge:+.1f}%"]
-        out += [f"  {num(p)} = {_short(p)} (sent earlier)" for p in (a, b) if p["bkey"] in hide]
         for a2, b2, pays2, _, edge2 in best[1:]:
             i2, j2 = sorted((num(a2), num(b2)))
             out.append(f"  or {i2}+{j2}: {pays2:.2f}x, {100 * edge2:+.1f}%")
@@ -470,7 +472,7 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
     isnew = lambda p: not p.get("partner") and (p["bkey"] in keys or (before is not None and p["bkey"] not in before))  # noqa: E731
     std = [p for p in picks if p["app"] == "underdog_std"]
     best = pairs(std, 1)
-    in_best = {best[0][0]["bkey"], best[0][1]["bkey"]} if best else set()
+    hide = set(hide) - {p["bkey"] for p in picks if p.get("partner")}   # fillers are always listed
     show = [p for p in picks if p["bkey"] not in hide]
     out = [f"{title} {_clock(now)} · ${UNIT:g} each"]
     fresh = [str(i) for i, p in enumerate(picks, 1) if isnew(p) and p["bkey"] not in hide]
@@ -488,19 +490,24 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
             out += ["", heads[sec]]
             last = sec
         out += _line(i, p)
+    out += _still_open(picks, hide)
     ex = str(next((i for i, p in enumerate(picks, 1) if p["app"] == "underdog"), 1))
     if best:
         a, b, pays, _, edge = best[0]
         i, j = sorted((picks.index(a) + 1, picks.index(b) + 1))
         out += ["", f"BEST {i}+{j}: {pays:.2f}x ({100 * edge:+.1f}%)"]
-        out += [f"  {picks.index(p) + 1} = {_short(p)} (sent earlier)" for p in (a, b) if p["bkey"] in hide]
         ex = f"{i} {j}"
-    older = sum(1 for p in picks if p["bkey"] in hide and p["bkey"] not in in_best)
-    if older:
-        out.append(f"+{older} sent earlier, still open")
     foot = f'Reply "{ex}" if placed' if picks else ""
     out += [""] + ([f"{LOW} = lower confidence"] if any(_low(p) for p in show) else []) + ([foot] if foot else []) + [CMDS]
     return "\n".join(out)
+
+
+def _still_open(picks: list[dict], hide: set) -> list[str]:
+    """Picks posted in an earlier message that are still good, one line each, so their numbers can be used
+    (2026-12-18, Michael: "what is the +2 sent earlier. make it clear"). Pure."""
+    rows = [f"{i} {LOW + ' ' if _low(p) else ''}{_short(p)} · {100 * p['edge']:+.1f}%"
+            for i, p in enumerate(picks, 1) if p["bkey"] in hide and not p.get("partner")]
+    return ["", "STILL OPEN (posted earlier)"] + rows if rows else []
 
 
 def short_no_pair(gone: list, ok: list[dict], now: float) -> str:
@@ -765,7 +772,8 @@ class Alerts:
         mine = lambda p: pick_key(p) not in self.placed
         ok_me = [p for p in ok if mine(p)]
         avail = placeable(ok_me + partners_for(ok_me, [p for p in cands if mine(p)], prefer))
-        avail_view = placeable(ok + partners_for(ok, cands, prefer))
+        # Discord gets more filler options (2026-12-18, Michael: "i still need to see other filler options too")
+        avail_view = placeable(ok + partners_for(ok, cands, prefer, n=VIEW_FILLERS))
         add_depth(avail + avail_view)
         self.view_cur = (ok, avail_view)
         return ps, ok_me, avail
@@ -853,7 +861,9 @@ class Alerts:
         if vtext:
             if VIEW_TO:
                 threading.Thread(target=_imessage, args=(vtext, VIEW_TO), daemon=True).start()
-            full = for_viewer(self.v.get("post") or self.v["long"]).replace(CMDS, "").rstrip()
+            # detailed channel = the full list every time, like before list-once (2026-12-18, Michael: "make it more
+            # similar to what was sending before"); the short channel keeps list-once for entry picks
+            full = for_viewer(self.v["long"]).replace(CMDS, "").rstrip()
             if WEBHOOK and WEBHOOK_LONG:               # two channels: short here, detailed there
                 threading.Thread(target=_discord, args=(vtext.replace(CMDS, "").rstrip(), WEBHOOK), daemon=True).start()
                 threading.Thread(target=_discord, args=(full, WEBHOOK_LONG), daemon=True).start()
@@ -988,7 +998,6 @@ def _placed_legs() -> list[tuple[float, dict, dict]]:
     return out
 
 
-PLACED_LOOKBACK_S = 36 * 3600
 
 
 def pick_key(p: dict) -> tuple:
