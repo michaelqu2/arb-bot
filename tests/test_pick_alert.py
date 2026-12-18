@@ -265,3 +265,24 @@ def test_view_only_stream(tmp_path, monkeypatch):
     al_.step(NOW + 140)
     assert len(view) == 2 and "New: " in view[1] and "GONE" in view[1] and "Other" in view[1]
     assert al_.fresh_view(NOW + 150).startswith("PICKS NOW")
+
+
+def test_discord_gets_the_full_view_stream(tmp_path, monkeypatch):
+    a, b = pick(start=NOW + 4 * 3600), pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05, start=NOW + 4 * 3600)
+    sent = _setup(tmp_path, monkeypatch, [a, b])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    posts = []
+    monkeypatch.setattr(al, "VIEW_TO", [])
+    monkeypatch.setattr(al, "WEBHOOK", "https://example.invalid/hook")
+    monkeypatch.setattr(al, "_discord", lambda t: posts.append(t) or True)
+    al.Alerts().step(NOW)
+    assert len(sent) == 1 and len(posts) == 1
+    assert "BEST 1+2" in posts[0] and "Placed" not in posts[0] and "more" not in posts[0] and "both hit" in posts[0]
+
+
+def test_discord_chunks():
+    t = "\n\n".join("x" * 500 for _ in range(10))
+    cs = al.discord_chunks(t)
+    assert len(cs) > 1 and all(len(c) <= 2000 and c.startswith("```") for c in cs)
+    assert al.discord_chunks("short") == ["```\nshort\n```"]

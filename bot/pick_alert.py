@@ -561,15 +561,44 @@ def _notify(title: str, text: str) -> None:
         pass
 
 
+def discord_chunks(text: str, limit: int = 1900) -> list[str]:
+    """Split a long alert into Discord messages (2,000-character limit) at blank lines, each in a code block so the
+    indented lines line up. Pure."""
+    out, cur = [], ""
+    for part in text.split("\n\n"):
+        while len(part) > limit:                       # a single section longer than the limit: hard split
+            out.append(part[:limit])
+            part = part[limit:]
+        if cur and len(cur) + len(part) + 2 > limit:
+            out.append(cur)
+            cur = part
+        else:
+            cur = f"{cur}\n\n{part}" if cur else part
+    if cur:
+        out.append(cur)
+    return [f"```\n{c}\n```" for c in out]
+
+
 def _discord(text: str) -> bool:
+    """Post to the Discord channel webhook (2026-12-18, Michael: "lets try to move this to a discord server"). Gets the
+    view-only stream (new picks only, gone listed with them) in its FULL version, so nobody needs "more"."""
     if not WEBHOOK or os.getenv("PYTEST_CURRENT_TEST"):
         return False
     import requests
-    try:
-        return requests.post(WEBHOOK, json={"content": text[:1900]}, timeout=10).ok
-    except requests.RequestException:
-        log.warning("pick alert: Discord send failed")
-        return False
+    ok = True
+    for c in discord_chunks(text):
+        try:
+            r = requests.post(WEBHOOK, json={"content": c}, timeout=10)
+            if r.status_code == 429:                   # rate limited: wait as told, try once more
+                time.sleep(min(float((r.json() or {}).get("retry_after", 1)), 10))
+                r = requests.post(WEBHOOK, json={"content": c}, timeout=10)
+            ok = ok and r.ok
+            if not r.ok:
+                log.warning("pick alert: Discord send failed: %s %s", r.status_code, r.text[:200])
+        except requests.RequestException as e:
+            log.warning("pick alert: Discord send failed: %s", e)
+            ok = False
+    return ok
 
 
 def _imessage(text: str, to: list[str] | None = None) -> list[str]:
@@ -703,13 +732,16 @@ class Alerts:
             if now - self._logged > 600:
                 self._logged = now
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
-            vtext = self.view_step(ps, ok, avail, now) if VIEW_TO else None
+            vtext = self.view_step(ps, ok, avail, now) if (VIEW_TO or WEBHOOK) else None
         if text:
             # delivery off the caller's thread: a slow Discord post must never hold up the screener
             set_details(long)
             threading.Thread(target=self._send, args=(text, save, new), daemon=True).start()
         if vtext:
-            threading.Thread(target=_imessage, args=(vtext, VIEW_TO), daemon=True).start()
+            if VIEW_TO:
+                threading.Thread(target=_imessage, args=(vtext, VIEW_TO), daemon=True).start()
+            if WEBHOOK:
+                threading.Thread(target=_discord, args=(for_viewer(self.v["long"]).replace(CMDS, "").rstrip(),), daemon=True).start()
         return new
 
     def view_step(self, ps: list[dict], ok: list[dict], avail: list[dict], now: float) -> str | None:
@@ -790,7 +822,7 @@ class Alerts:
         if save is not None:
             _save_msg(save, time.time())
         _notify("Underdog alert", text.split("\n")[0])
-        via = ["mac"] + (["discord"] if _discord(text) else []) + (["imessage"] if _imessage(text) else [])
+        via = ["mac"] + (["imessage"] if _imessage(text) else [])
         if new:
             with bt._lock:
                 c = conn()
