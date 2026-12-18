@@ -6826,3 +6826,7 @@ Same day (Michael: "give updates to when singles is gone"): the singles channel 
 don't place / <pick>: <reason>" for a posted single that drops out (same 90 s grace + KEEP cushion, `gone_why`
 reasons; started games dropped quietly), combined with any new singles in one post. Posted singles are kept in
 memory only, so singles posted before a restart get no gone update.
+Same day (Michael: "even broader for any edge should be sent, as seen from the profit"): singles also alert on Broader
+agreement at any edge (Broader itself needs 2%+, 2+ books) from `WIDE_SINGLE_ANY_SINCE`, still ○ / rule 'wide'; kept
+while edge >= 1% with 2+ books. Paper basis: 198 singles, kickoff +0.6% (-0..+2), result +8.7%/$1 (-7..+24) - inside
+the luck range. Entry picks keep the 5% bar.

@@ -113,6 +113,10 @@ def qualifies(p: dict, now: float) -> bool:
 # they're judged apart from the main rule. WIDE_ENTRY_SINCE = when entry picks joined.
 WIDE = {"since": 1797300722.0, "broad_edge": 0.05}     # 2026-12-14 18:12 PT
 WIDE_ENTRY_SINCE = 1797495300.0                         # 2026-12-17 00:15 PT (entry picks from here)
+# Singles: Broader at ANY edge (Broader itself needs 2%+) from WIDE_SINGLE_ANY_SINCE (2026-12-18, Michael: "even
+# broader for any edge should be sent, as seen from the profit"; paper: 198 singles, kickoff +0.6% (-0..+2), result
+# +8.7% per $1 (-7..+24) - inside the luck range). Still marked ○; entry picks keep the 5% bar.
+WIDE_SINGLE_ANY_SINCE = 1797637176.4
 
 
 def rule_of(p: dict, now: float) -> str | None:
@@ -126,7 +130,8 @@ def rule_of(p: dict, now: float) -> str | None:
     if p["start"] - now < RULE["lead_s"] or p.get("seen_s", 0) < RULE["held_s"] or p["mult"] / p["be"] >= RULE["max_pay"]:
         return None
     q = {**p, "fbasis": (p.get("detail") or {}).get("basis"), "books": (p.get("detail") or {}).get("books") or p.get("books") or {}}
-    if p["edge"] >= WIDE["broad_edge"] and pa.broad(q):
+    single_any = p["app"] == "underdog" and now >= WIDE_SINGLE_ANY_SINCE
+    if (single_any or p["edge"] >= WIDE["broad_edge"]) and pa.broad(q):
         return "wide"
     return None
 
@@ -136,7 +141,7 @@ def rule_of(p: dict, now: float) -> str | None:
 # A pick ALREADY SENT stays in the list while it's within KEEP of the rule (edge down to bar - 1 pt, exchange down to
 # +1%; wide picks down to 4% edge), and a pick that does drop out is only reported gone after it's been missing for
 # KEEP["grace_s"] (it often comes straight back). Fillers already shown are preferred when picking fillers again.
-KEEP = {"bar_slack": 0.01, "exch_edge": 0.01, "wide_edge": 0.04, "grace_s": 90}
+KEEP = {"wide_single_edge": 0.01, "bar_slack": 0.01, "exch_edge": 0.01, "wide_edge": 0.04, "grace_s": 90}
 
 
 def keeps(p: dict, rule: str, now: float) -> bool:
@@ -147,7 +152,8 @@ def keeps(p: dict, rule: str, now: float) -> bool:
         return False
     q = {**p, "fbasis": (p.get("detail") or {}).get("basis")}
     if rule == "wide":
-        return p["edge"] >= KEEP["wide_edge"] and p["n_best"] >= 2
+        floor = KEEP["wide_single_edge"] if p["app"] == "underdog" and now >= WIDE_SINGLE_ANY_SINCE else KEEP["wide_edge"]
+        return p["edge"] >= floor and p["n_best"] >= 2
     if p["edge"] < pa.bar(q) - KEEP["bar_slack"]:
         return False
     return p.get("p_exch") is not None and p["p_exch"] * p["mult"] / p["be"] - 1 >= KEEP["exch_edge"]

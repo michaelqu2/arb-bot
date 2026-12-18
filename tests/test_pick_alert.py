@@ -464,3 +464,14 @@ def test_singles_channel_reports_gone(tmp_path, monkeypatch):
     assert len(posts) == 2 and posts[1].startswith("SINGLES UPDATE") and "GONE" in posts[1] and "Player O20.5" in posts[1]
     a_.step(NOW + 200)
     assert len(posts) == 2                      # reported once
+
+
+def test_singles_broader_any_edge(monkeypatch):
+    monkeypatch.setattr(al.pa, "broad", lambda q: True)
+    monkeypatch.setattr(al, "qualifies", lambda p, now: False)
+    later = al.WIDE_SINGLE_ANY_SINCE + 10
+    s = pick(app="underdog", mult=1.9, edge=0.03, start=later + 4 * 3600)
+    e = pick(edge=0.03, start=later + 4 * 3600)
+    assert al.rule_of(s, later) == "wide"            # singles: any edge Broader passes
+    assert al.rule_of(e, later) is None              # entry picks still need 5%+
+    assert al.keeps({**s, "edge": 0.012}, "wide", later) and not al.keeps({**s, "edge": 0.005}, "wide", later)
