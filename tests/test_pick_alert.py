@@ -371,3 +371,19 @@ def test_picks_listed_once(tmp_path, monkeypatch):
     assert "= Other O20.5 points (sent earlier)" in t2                # Other only as the best entry's partner
     assert "\n2 Other" not in t2 and "+1 sent earlier, still open" in t2
     assert al_.fresh(NOW + 70)[0].count("O20.5") == 3                 # "picks" still shows everything
+
+
+def test_view_stream_survives_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(al, "VIEW_STATE", str(tmp_path / "view.json"))
+    a, b = pick(start=NOW + 4 * 3600), pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05, start=NOW + 4 * 3600)
+    sent = _setup(tmp_path, monkeypatch, [a, b])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    view = []
+    monkeypatch.setattr(al, "VIEW_TO", ["+15550002222"])
+    monkeypatch.setattr(al, "_imessage", lambda t, to=None: view.append(t) or list(to or []))
+    monkeypatch.setattr(al.time, "time", lambda: NOW)
+    al.Alerts().step(NOW)
+    assert len(view) == 1
+    al.Alerts().step(NOW + 60)                                          # "restart": a fresh Alerts, same picks
+    assert len(view) == 1

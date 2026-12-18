@@ -571,6 +571,32 @@ def gone_reason(q: dict, board: dict, live: dict | None, now: float) -> str:
 
 DETAILS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "pick_alert_details.txt")
 _DETAILS_LIVE = DETAILS
+# What the view-only / Discord stream has already listed (2026-12-18, Michael: "just make sure you dont spam it"):
+# saved so a restart doesn't re-post picks. {bkey: when first listed}, pruned after PLACED_LOOKBACK_S.
+VIEW_STATE = os.path.join(os.path.dirname(DETAILS), "pick_alert_view.json")
+
+
+def _load_view_shown(now: float) -> dict:
+    if os.getenv("PYTEST_CURRENT_TEST") and VIEW_STATE == os.path.join(os.path.dirname(_DETAILS_LIVE), "pick_alert_view.json"):
+        return {}
+    try:
+        with open(VIEW_STATE) as fh:
+            d = json.load(fh)
+        return {k: t for k, t in d.items() if now - t <= PLACED_LOOKBACK_S}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_view_shown(shown: dict, now: float) -> None:
+    if os.getenv("PYTEST_CURRENT_TEST") and VIEW_STATE == os.path.join(os.path.dirname(_DETAILS_LIVE), "pick_alert_view.json"):
+        return
+    try:
+        tmp = VIEW_STATE + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump({k: t for k, t in shown.items() if now - t <= PLACED_LOOKBACK_S}, fh)
+        os.replace(tmp, VIEW_STATE)
+    except OSError:
+        log.warning("pick alert: couldn't save the view-only stream's state")
 
 
 def set_details(text: str | None) -> None:
@@ -682,6 +708,14 @@ UPDATE_MAX_AGE_S = 6 * 3600      # only about the last text, if it's from the la
 # listed in that text, never sent on its own. Michael's own number keeps every alert and update.
 
 
+class _ShownDict(dict):
+    """bkey -> first listed; works as a set for `in` / `hide`, saved on every change."""
+    def mark(self, keys, now: float) -> None:
+        for k in keys:
+            self.setdefault(k, now)
+        _save_view_shown(self, now)
+
+
 class Alerts:
     def __init__(self):
         self.sent: set | None = None
@@ -692,7 +726,7 @@ class Alerts:
         self.reported: set = set()       # picks from it already reported gone
         self.last_update = 0.0
         # view-only recipients' own stream (paced): what they last saw, what's been reported gone, when texts went out
-        self.v: dict = {"picks": [], "ts": 0.0, "long": "", "shown": set()}
+        self.v: dict = {"picks": [], "ts": 0.0, "long": "", "shown": _ShownDict(_load_view_shown(time.time()))}
         self.miss: dict = {}             # bkey -> when it first went missing from the list (grace before "gone")
         self.placed: set = set()         # (player, line, side) of picks Michael has placed (left out of his list)
         self.shown: set | None = None    # bkeys already listed in a text to Michael (not listed again, see short_message)
@@ -825,7 +859,8 @@ class Alerts:
         v = self.v
         seen = {q["bkey"] for q in v["picks"]}
         av = {p["bkey"] for p in avail}
-        new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in seen and not p.get("partner")] if ready(avail) else []
+        new = [p for p in sorted(avail, key=lambda p: -p["edge"]) if p["bkey"] not in seen and p["bkey"] not in v["shown"]
+               and not p.get("partner")] if ready(avail) else []
         if not new:
             return None
         lost = [q for q in v["picks"] if q["bkey"] not in av and q["start"] > now and not q.get("partner") and self._missing(q["bkey"], now)] \
@@ -838,7 +873,7 @@ class Alerts:
         text = short_message(new, avail, now, gone=gone, before=seen, hide=v["shown"])
         v["post"] = message(new, avail, now, gone=gone, before=seen, hide=v["shown"])
         v.update(picks=[dict(p) for p in ordered(avail)], ts=now, long=message(new, avail, now, gone=gone, before=seen))
-        v["shown"] |= {p["bkey"] for p in avail}
+        v["shown"].mark((p["bkey"] for p in avail), now)
         return for_viewer(text)
 
     def _missing(self, bkey: str, now: float) -> bool:
@@ -880,7 +915,7 @@ class Alerts:
             text = short_message([], avail, now, title="PICKS NOW", before=seen)
             self.v.update(picks=[dict(p) for p in ordered(avail)], ts=now,
                           long=message([], avail, now, title="PICKS NOW", before=seen))
-            self.v["shown"] |= {p["bkey"] for p in avail}
+            self.v["shown"].mark((p["bkey"] for p in avail), now)
         return for_viewer(text)
 
     def fresh(self, now: float | None = None) -> tuple[str, list[dict]]:

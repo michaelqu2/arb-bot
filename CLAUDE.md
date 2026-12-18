@@ -6800,3 +6800,6 @@ posts list only picks not shown before (`hide` in short_message/message; Michael
 lists in the last 36 h, viewers' `A.v["shown"]`); an older pick is named in one line only when it's half of the BEST
 entry ("2 = Other O20.5 points (sent earlier)"), plus "+N sent earlier, still open". Numbering still covers every open
 pick so "1 2" replies work; "picks" / "more" still show the full list.
+Discord connected 2026-12-18 (webhook in .env PICK_ALERT_DISCORD_WEBHOOK; Michael: "you dont need to stop alert for now
+but just make sure you dont spam it" - friend still gets texts too). The view-only/Discord stream's "already listed"
+set is saved in data/pick_alert_view.json (36 h) so a restart never re-posts picks.
