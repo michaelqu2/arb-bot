@@ -36,6 +36,9 @@ RULE = {"name": "Underdog, clears its bar + exchange agrees, no long shots",
         "lead_s": 600, "held_s": 30}
 UNIT = float(os.getenv("PICK_ALERT_UNIT") or 10)            # suggested $ per entry / single
 WEBHOOK = os.getenv("PICK_ALERT_DISCORD_WEBHOOK") or os.getenv("SCREENER_DISCORD_WEBHOOK") or ""
+# Two Discord channels (2026-12-18, Michael: "do two channel picks as the one with less text. and then update with the
+# one with more text"): WEBHOOK = the short version, WEBHOOK_LONG = the detailed one. Same moments, same picks.
+WEBHOOK_LONG = os.getenv("PICK_ALERT_DISCORD_WEBHOOK_LONG") or ""
 # iMessage (2026-12-13, Michael: "lets do imessage"): sent by this Mac's own Messages app to each phone number / Apple ID
 # email in PICK_ALERT_IMESSAGE (comma-separated). Needs the Mac signed into Messages; nothing goes through a third party.
 IMESSAGE_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE") or "").split(",") if x.strip()]
@@ -648,19 +651,20 @@ def discord_chunks(text: str, limit: int = 1900) -> list[str]:
     return [f"```\n{c}\n```" for c in out]
 
 
-def _discord(text: str) -> bool:
+def _discord(text: str, hook: str | None = None) -> bool:
     """Post to the Discord channel webhook (2026-12-18, Michael: "lets try to move this to a discord server"). Gets the
     view-only stream (new picks only, gone listed with them) in its FULL version, so nobody needs "more"."""
-    if not WEBHOOK or os.getenv("PYTEST_CURRENT_TEST"):
+    hook = WEBHOOK if hook is None else hook
+    if not hook or os.getenv("PYTEST_CURRENT_TEST"):
         return False
     import requests
     ok = True
     for c in discord_chunks(text):
         try:
-            r = requests.post(WEBHOOK, json={"content": c}, timeout=10)
+            r = requests.post(hook, json={"content": c}, timeout=10)
             if r.status_code == 429:                   # rate limited: wait as told, try once more
                 time.sleep(min(float((r.json() or {}).get("retry_after", 1)), 10))
-                r = requests.post(WEBHOOK, json={"content": c}, timeout=10)
+                r = requests.post(hook, json={"content": c}, timeout=10)
             ok = ok and r.ok
             if not r.ok:
                 log.warning("pick alert: Discord send failed: %s %s", r.status_code, r.text[:200])
@@ -841,7 +845,7 @@ class Alerts:
             if now - self._logged > 600:
                 self._logged = now
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
-            vtext = self.view_step(ps, *self.view_cur, now) if (VIEW_TO or WEBHOOK) else None
+            vtext = self.view_step(ps, *self.view_cur, now) if (VIEW_TO or WEBHOOK or WEBHOOK_LONG) else None
         if text:
             # delivery off the caller's thread: a slow Discord post must never hold up the screener
             set_details(long)
@@ -849,8 +853,12 @@ class Alerts:
         if vtext:
             if VIEW_TO:
                 threading.Thread(target=_imessage, args=(vtext, VIEW_TO), daemon=True).start()
-            if WEBHOOK:
-                threading.Thread(target=_discord, args=(for_viewer(self.v.get("post") or self.v["long"]).replace(CMDS, "").rstrip(),), daemon=True).start()
+            full = for_viewer(self.v.get("post") or self.v["long"]).replace(CMDS, "").rstrip()
+            if WEBHOOK and WEBHOOK_LONG:               # two channels: short here, detailed there
+                threading.Thread(target=_discord, args=(vtext.replace(CMDS, "").rstrip(), WEBHOOK), daemon=True).start()
+                threading.Thread(target=_discord, args=(full, WEBHOOK_LONG), daemon=True).start()
+            elif WEBHOOK or WEBHOOK_LONG:              # one channel: the detailed version
+                threading.Thread(target=_discord, args=(full, WEBHOOK or WEBHOOK_LONG), daemon=True).start()
         return new
 
     def view_step(self, ps: list[dict], ok: list[dict], avail: list[dict], now: float) -> str | None:

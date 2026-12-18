@@ -278,7 +278,7 @@ def test_discord_gets_the_full_view_stream(tmp_path, monkeypatch):
     posts = []
     monkeypatch.setattr(al, "VIEW_TO", [])
     monkeypatch.setattr(al, "WEBHOOK", "https://example.invalid/hook")
-    monkeypatch.setattr(al, "_discord", lambda t: posts.append(t) or True)
+    monkeypatch.setattr(al, "_discord", lambda t, hook=None: posts.append(t) or True)
     al.Alerts().step(NOW)
     assert len(sent) == 1 and len(posts) == 1
     assert "BEST 1+2" in posts[0] and "Placed" not in posts[0] and "more" not in posts[0] and "both hit" in posts[0]
@@ -387,3 +387,20 @@ def test_view_stream_survives_restart(tmp_path, monkeypatch):
     assert len(view) == 1
     al.Alerts().step(NOW + 60)                                          # "restart": a fresh Alerts, same picks
     assert len(view) == 1
+
+
+def test_two_discord_channels(tmp_path, monkeypatch):
+    monkeypatch.setattr(al, "VIEW_STATE", str(tmp_path / "view.json"))
+    a, b = pick(start=NOW + 4 * 3600), pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05, start=NOW + 4 * 3600)
+    _setup(tmp_path, monkeypatch, [a, b])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    posts = {}
+    monkeypatch.setattr(al, "VIEW_TO", [])
+    monkeypatch.setattr(al, "WEBHOOK", "short")
+    monkeypatch.setattr(al, "WEBHOOK_LONG", "long")
+    monkeypatch.setattr(al, "_discord", lambda t, hook=None: posts.setdefault(hook, []).append(t) or True)
+    al.Alerts().step(NOW)
+    assert len(posts["short"]) == 1 and len(posts["long"]) == 1
+    assert "both hit" in posts["long"][0] and "both hit" not in posts["short"][0]
+    assert "Placed" not in posts["short"][0] and "more" not in posts["short"][0] and "BEST 1+2" in posts["short"][0]
