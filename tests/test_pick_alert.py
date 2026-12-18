@@ -443,3 +443,24 @@ def test_singles_left_out_of_alert_channels(tmp_path, monkeypatch):
     assert "pays 1.90x" in posts["WEBHOOK_SINGLES"][0]
     for h in ("WEBHOOK", "WEBHOOK_LONG"):
         assert "P2" in posts[h][0] and "SINGLE" not in posts[h][0] and "1.90x" not in posts[h][0]
+
+
+def test_singles_channel_reports_gone(tmp_path, monkeypatch):
+    monkeypatch.setattr(al, "VIEW_STATE", str(tmp_path / "view.json"))
+    s1 = pick(app="underdog", mult=1.9, start=NOW + 4 * 3600)
+    _setup(tmp_path, monkeypatch, [s1])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    posts = []
+    monkeypatch.setattr(al, "WEBHOOK_SINGLES", "singles")
+    monkeypatch.setattr(al, "_discord", lambda t, hook=None: posts.append(t) or True)
+    a_ = al.Alerts()
+    a_.step(NOW)
+    assert len(posts) == 1
+    pt.T.now_picks = []
+    a_.step(NOW + 30)
+    assert len(posts) == 1                      # grace: not gone yet
+    a_.step(NOW + 130)
+    assert len(posts) == 2 and posts[1].startswith("SINGLES UPDATE") and "GONE" in posts[1] and "Player O20.5" in posts[1]
+    a_.step(NOW + 200)
+    assert len(posts) == 2                      # reported once

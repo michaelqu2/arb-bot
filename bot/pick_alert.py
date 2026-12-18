@@ -506,10 +506,14 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
     return "\n".join(out)
 
 
-def singles_message(new: list[dict], now: float | None = None) -> str:
-    """Post for the singles-only channel: each new single in full. Pure."""
+def singles_message(new: list[dict], now: float | None = None, gone: list | None = None) -> str:
+    """Post for the singles-only channel: what's gone (pick: reason), then each new single in full. Pure."""
     picks = sorted(new, key=lambda p: -p["edge"])
-    out = [f"SINGLE{'S' if len(picks) != 1 else ''} {_clock(now)} · ${UNIT:g} unit"]
+    out = [f"SINGLE{'S' if len(picks) != 1 else ''} {_clock(now)} · ${UNIT:g} unit" if picks else f"SINGLES UPDATE {_clock(now)}"]
+    if gone:
+        out += ["", "GONE - don't place"] + [f"{_short(q)}: {why}" for q, why in gone]
+    if gone and picks:
+        out += ["", "NEW"]
     for i, p in enumerate(picks, 1):
         out += [""] + _block(i, p, "")
     if any(_low(p) for p in picks):
@@ -872,7 +876,7 @@ class Alerts:
                 self._logged = now
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
             vtext = self.view_step(ps, *self.view_cur, now) if (VIEW_TO or WEBHOOK or WEBHOOK_LONG) else None
-            stext = self.singles_step(ok, now) if WEBHOOK_SINGLES else None
+            stext = self.singles_step(ok, now, ps) if WEBHOOK_SINGLES else None
         if stext:
             threading.Thread(target=_discord, args=(stext, WEBHOOK_SINGLES), daemon=True).start()
         if text:
@@ -892,16 +896,35 @@ class Alerts:
                 threading.Thread(target=_discord, args=(full, WEBHOOK or WEBHOOK_LONG), daemon=True).start()
         return new
 
-    def singles_step(self, ok: list[dict], now: float) -> str | None:
+    def singles_step(self, ok: list[dict], now: float, ps: list[dict] | None = None) -> str | None:
         """The singles channel's post, or None: singles (rule picks on Underdog's own-price board) not posted there
-        before. Remembered in the view stream's saved state under "S:<bkey>". Caller holds self.lock."""
+        before, plus updates for posted singles that are gone (2026-12-18, Michael: "give updates to when singles is
+        gone") - after the same 90 s grace and KEEP cushion as the alerts, with the reason; started games are dropped
+        quietly. Remembered in the view stream's saved state under "S:<bkey>". Caller holds self.lock."""
         shown = self.v["shown"]
+        posted = self.__dict__.setdefault("s_posted", {})
+        cur = {p["bkey"]: p for p in ps or []}
+        here = {p["bkey"] for p in ok if p["app"] == "underdog"}
+        here |= {k for k, q in posted.items() if k in cur and keeps(cur[k], q.get("rule") or "main", now)}
+        gone = []
+        for k, q in list(posted.items()):
+            if k in here:
+                self.miss.pop("S:" + k, None)
+            elif q["start"] <= now:
+                posted.pop(k)
+            elif self._missing("S:" + k, now):
+                posted.pop(k)
+                self.miss.pop("S:" + k, None)
+                with pt.T.lock:
+                    board = dict(pt.T.board)
+                gone.append((q, gone_why(q, board, cur.get(k), now)))
         new = [p for p in ok if p["app"] == "underdog" and "S:" + p["bkey"] not in shown]
-        if not new:
+        if not new and not gone:
             return None
         add_depth(new)
         shown.mark(("S:" + p["bkey"] for p in new), now)
-        return singles_message(new, now)
+        posted.update({p["bkey"]: dict(p) for p in new})
+        return singles_message(new, now, gone)
 
     def view_step(self, ps: list[dict], ok: list[dict], avail: list[dict], now: float) -> str | None:
         """The text for view-only recipients, or None: only when new picks arrive, with what's gone since their last

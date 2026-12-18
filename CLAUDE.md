@@ -6822,3 +6822,7 @@ the rule (`Alerts.singles_step`, `singles_message`; doesn't wait for an entry pa
 data/pick_alert_view.json. Singles still appear in the other two channels too.
 Same day (Michael: "dont post single in alert anymore just post it in single"): while WEBHOOK_SINGLES is set, the
 two alert channels (and view-only / reply-only "picks") leave singles out; Michael's own texts still include them.
+Same day (Michael: "give updates to when singles is gone"): the singles channel also posts "SINGLES UPDATE / GONE -
+don't place / <pick>: <reason>" for a posted single that drops out (same 90 s grace + KEEP cushion, `gone_why`
+reasons; started games dropped quietly), combined with any new singles in one post. Posted singles are kept in
+memory only, so singles posted before a restart get no gone update.
