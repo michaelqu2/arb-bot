@@ -6816,3 +6816,7 @@ data/pick_alert_view.json existed.
 Text command "fillers" (or "f"), 2026-12-18 (Michael: "provide a command so i can see filler picks too"):
 `Alerts.fillers()` = every current filler-quality pick (standard board, 0%+ edge, exchanges 0%+), best one per
 game, up to `FILLER_LIST_N` (8), not numbered. Works for Michael and reply-only numbers; listed in the alert footer.
+Singles-only Discord channel, 2026-12-18 (Michael: "create a seperate channel for single only"):
+PICK_ALERT_DISCORD_WEBHOOK_SINGLES (.env) gets each new Underdog own-price single once, in full, as soon as it passes
+the rule (`Alerts.singles_step`, `singles_message`; doesn't wait for an entry pair). Remembered as "S:<bkey>" in
+data/pick_alert_view.json. Singles still appear in the other two channels too.

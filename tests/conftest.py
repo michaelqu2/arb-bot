@@ -80,5 +80,5 @@ def _no_live_alert_channels(monkeypatch):
     """The live .env has Discord webhooks / alert numbers (2026-12-18); tests never use them - a test that needs one
     sets its own."""
     from bot import pick_alert
-    for name, value in {"WEBHOOK": "", "WEBHOOK_LONG": "", "VIEW_TO": [], "REPLY_TO": [], "IMESSAGE_TO": []}.items():
+    for name, value in {"WEBHOOK": "", "WEBHOOK_LONG": "", "WEBHOOK_SINGLES": "", "VIEW_TO": [], "REPLY_TO": [], "IMESSAGE_TO": []}.items():
         monkeypatch.setattr(pick_alert, name, value)

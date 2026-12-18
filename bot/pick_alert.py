@@ -39,6 +39,9 @@ WEBHOOK = os.getenv("PICK_ALERT_DISCORD_WEBHOOK") or os.getenv("SCREENER_DISCORD
 # Two Discord channels (2026-12-18, Michael: "do two channel picks as the one with less text. and then update with the
 # one with more text"): WEBHOOK = the short version, WEBHOOK_LONG = the detailed one. Same moments, same picks.
 WEBHOOK_LONG = os.getenv("PICK_ALERT_DISCORD_WEBHOOK_LONG") or ""
+# Singles-only channel (2026-12-18, Michael: "create a seperate channel for single only"): each new Underdog
+# own-price single posted once, as soon as it qualifies (doesn't wait for an entry pair).
+WEBHOOK_SINGLES = os.getenv("PICK_ALERT_DISCORD_WEBHOOK_SINGLES") or ""
 # iMessage (2026-12-13, Michael: "lets do imessage"): sent by this Mac's own Messages app to each phone number / Apple ID
 # email in PICK_ALERT_IMESSAGE (comma-separated). Needs the Mac signed into Messages; nothing goes through a third party.
 IMESSAGE_TO = [x.strip() for x in (os.getenv("PICK_ALERT_IMESSAGE") or "").split(",") if x.strip()]
@@ -503,6 +506,17 @@ def short_message(new: list[dict], avail: list[dict], now: float | None = None, 
     return "\n".join(out)
 
 
+def singles_message(new: list[dict], now: float | None = None) -> str:
+    """Post for the singles-only channel: each new single in full. Pure."""
+    picks = sorted(new, key=lambda p: -p["edge"])
+    out = [f"SINGLE{'S' if len(picks) != 1 else ''} {_clock(now)} · ${UNIT:g} unit"]
+    for i, p in enumerate(picks, 1):
+        out += [""] + _block(i, p, "")
+    if any(_low(p) for p in picks):
+        out += ["", f"{LOW} = lower confidence"]
+    return "\n".join(x.rstrip() for x in out)
+
+
 def _still_open(picks: list[dict], hide: set) -> list[str]:
     """Picks posted in an earlier message that are still good, one line each, so their numbers can be used
     (2026-12-18, Michael: "what is the +2 sent earlier. make it clear"). Pure."""
@@ -856,6 +870,9 @@ class Alerts:
                 self._logged = now
                 log.info("pick alerts: %d of %d current picks pass the rule, %d new", len(ok), len(ps), len(new))
             vtext = self.view_step(ps, *self.view_cur, now) if (VIEW_TO or WEBHOOK or WEBHOOK_LONG) else None
+            stext = self.singles_step(ok, now) if WEBHOOK_SINGLES else None
+        if stext:
+            threading.Thread(target=_discord, args=(stext, WEBHOOK_SINGLES), daemon=True).start()
         if text:
             # delivery off the caller's thread: a slow Discord post must never hold up the screener
             set_details(long)
@@ -872,6 +889,17 @@ class Alerts:
             elif WEBHOOK or WEBHOOK_LONG:              # one channel: the detailed version
                 threading.Thread(target=_discord, args=(full, WEBHOOK or WEBHOOK_LONG), daemon=True).start()
         return new
+
+    def singles_step(self, ok: list[dict], now: float) -> str | None:
+        """The singles channel's post, or None: singles (rule picks on Underdog's own-price board) not posted there
+        before. Remembered in the view stream's saved state under "S:<bkey>". Caller holds self.lock."""
+        shown = self.v["shown"]
+        new = [p for p in ok if p["app"] == "underdog" and "S:" + p["bkey"] not in shown]
+        if not new:
+            return None
+        add_depth(new)
+        shown.mark(("S:" + p["bkey"] for p in new), now)
+        return singles_message(new, now)
 
     def view_step(self, ps: list[dict], ok: list[dict], avail: list[dict], now: float) -> str | None:
         """The text for view-only recipients, or None: only when new picks arrive, with what's gone since their last

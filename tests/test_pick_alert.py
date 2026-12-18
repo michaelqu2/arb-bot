@@ -405,3 +405,22 @@ def test_two_discord_channels(tmp_path, monkeypatch):
     assert len(posts["short"]) == 1 and len(posts["long"]) == 1
     assert "both hit" in posts["long"][0] and "both hit" not in posts["short"][0]
     assert "Placed" not in posts["short"][0] and "more" not in posts["short"][0] and "BEST 1+2" in posts["short"][0]
+
+
+def test_singles_channel(tmp_path, monkeypatch):
+    monkeypatch.setattr(al, "VIEW_STATE", str(tmp_path / "view.json"))
+    s1 = pick(app="underdog", mult=1.9, start=NOW + 4 * 3600)
+    e1 = pick(bkey="e2|x", event_id="e2", player="Bo Other", odd_id="pts-B", edge=0.05, start=NOW + 4 * 3600)
+    _setup(tmp_path, monkeypatch, [s1, e1])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    posts = {}
+    monkeypatch.setattr(al, "WEBHOOK_SINGLES", "singles")
+    monkeypatch.setattr(al, "_discord", lambda t, hook=None: posts.setdefault(hook, []).append(t) or True)
+    a_ = al.Alerts()
+    a_.step(NOW)
+    assert len(posts["singles"]) == 1
+    t = posts["singles"][0]
+    assert t.startswith("SINGLE ") and "pays 1.90x" in t and "Other" not in t     # singles only
+    a_.step(NOW + 60)
+    assert len(posts["singles"]) == 1                                          # posted once
