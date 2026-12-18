@@ -424,3 +424,22 @@ def test_singles_channel(tmp_path, monkeypatch):
     assert t.startswith("SINGLE ") and "pays 1.90x" in t and "Other" not in t     # singles only
     a_.step(NOW + 60)
     assert len(posts["singles"]) == 1                                          # posted once
+    assert all("pays 1.90x" not in t for h, ts in posts.items() if h != "singles" for t in ts)
+
+
+def test_singles_left_out_of_alert_channels(tmp_path, monkeypatch):
+    monkeypatch.setattr(al, "VIEW_STATE", str(tmp_path / "view.json"))
+    s1 = pick(app="underdog", mult=1.9, start=NOW + 4 * 3600)
+    a, b = (pick(bkey=f"e{i}|x", event_id=f"e{i}", player=f"Bo P{i}", odd_id=f"pts-{i}", edge=0.05, start=NOW + 4 * 3600) for i in (2, 3))
+    _setup(tmp_path, monkeypatch, [s1, a, b])
+    monkeypatch.setattr(pt.T, "board", {})
+    monkeypatch.setattr(pt.T, "scan_ts", 0.0)
+    posts = {}
+    monkeypatch.setattr(al, "VIEW_TO", [])
+    for h in ("WEBHOOK", "WEBHOOK_LONG", "WEBHOOK_SINGLES"):
+        monkeypatch.setattr(al, h, h)
+    monkeypatch.setattr(al, "_discord", lambda t, hook=None: posts.setdefault(hook, []).append(t) or True)
+    al.Alerts().step(NOW)
+    assert "pays 1.90x" in posts["WEBHOOK_SINGLES"][0]
+    for h in ("WEBHOOK", "WEBHOOK_LONG"):
+        assert "P2" in posts[h][0] and "SINGLE" not in posts[h][0] and "1.90x" not in posts[h][0]

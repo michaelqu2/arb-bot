@@ -789,6 +789,8 @@ class Alerts:
         avail = placeable(ok_me + partners_for(ok_me, [p for p in cands if mine(p)], prefer))
         # Discord gets more filler options (2026-12-18, Michael: "i still need to see other filler options too")
         avail_view = placeable(ok + partners_for(ok, cands, prefer, n=VIEW_FILLERS))
+        if WEBHOOK_SINGLES:   # singles go only to their own channel (2026-12-18, Michael: "dont post single in alert anymore")
+            avail_view = placeable([p for p in avail_view if p["app"] != "underdog"])
         add_depth(avail + avail_view)
         self.view_cur = (ok, avail_view)
         self.fill_cur = cands
