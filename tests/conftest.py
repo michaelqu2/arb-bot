@@ -73,3 +73,12 @@ def _code_defaults_not_live_env(monkeypatch, tmp_path):
     from bot import bet_test, screener_sim           # the simulation's own DB; the old recorders are off by default
     monkeypatch.setattr(bet_test, "DB", str(tmp_path / "bet_test.db"))
     monkeypatch.setattr(screener_sim, "OLD_RECORDERS", True)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_alert_channels(monkeypatch):
+    """The live .env has Discord webhooks / alert numbers (2026-12-18); tests never use them - a test that needs one
+    sets its own."""
+    from bot import pick_alert
+    for name, value in {"WEBHOOK": "", "WEBHOOK_LONG": "", "VIEW_TO": [], "REPLY_TO": [], "IMESSAGE_TO": []}.items():
+        monkeypatch.setattr(pick_alert, name, value)

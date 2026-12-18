@@ -278,6 +278,7 @@ def test_discord_gets_the_full_view_stream(tmp_path, monkeypatch):
     posts = []
     monkeypatch.setattr(al, "VIEW_TO", [])
     monkeypatch.setattr(al, "WEBHOOK", "https://example.invalid/hook")
+    monkeypatch.setattr(al, "WEBHOOK_LONG", "")
     monkeypatch.setattr(al, "_discord", lambda t, hook=None: posts.append(t) or True)
     al.Alerts().step(NOW)
     assert len(sent) == 1 and len(posts) == 1
