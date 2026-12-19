@@ -6840,3 +6840,6 @@ only re-records picks at 0%+, so that question couldn't be answered from older d
 singles): books moving against by kickoff didn't predict losses (Broader: moved against +10%/$1, held/for -1.3%,
 both inside luck); singles priced with 0-1 books updated in the last 5 min did badly (Broader 14 picks, 2 won vs 5.0
 expected) vs 2+ fresh +12.7% - a possible guard, too few picks to act on yet.
+Fresh-books guard for singles (send only with 2+ books updated in the last 5 min): offered 2026-12-18, Michael
+declined ("that will greatly decrease the volume"). Not built; revisit only if pick_alert_gone data shows fast-fading
+singles are the stale-priced ones and he asks.
