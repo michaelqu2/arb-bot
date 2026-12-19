@@ -87,8 +87,12 @@ def conn():
     c = bt.conn()
     if bt.DB not in _schema:
         c.executescript(SCHEMA)
-        if "rule" not in {r[1] for r in c.execute("PRAGMA table_info(pick_alerts)")}:
+        cols = {r[1] for r in c.execute("PRAGMA table_info(pick_alerts)")}
+        if "rule" not in cols:
             c.execute("ALTER TABLE pick_alerts ADD COLUMN rule TEXT")
+        for col in ("n_fresh INTEGER", "n_agree INTEGER", "spread REAL"):      # 2026-12-18: for the gone-single study
+            if col.split()[0] not in cols:
+                c.execute(f"ALTER TABLE pick_alerts ADD COLUMN {col}")
         c.commit()
         _schema.add(bt.DB)
     return c
@@ -665,6 +669,34 @@ _DETAILS_LIVE = DETAILS
 VIEW_STATE = os.path.join(os.path.dirname(DETAILS), "pick_alert_view.json")
 
 
+SINGLES_STATE = os.path.join(os.path.dirname(DETAILS), "pick_alert_singles.json")   # singles posted, still open
+
+
+def _live_path(path: str) -> bool:
+    return bool(os.getenv("PYTEST_CURRENT_TEST")) and os.path.dirname(path) == os.path.dirname(_DETAILS_LIVE)
+
+
+def _load_json(path: str, default):
+    if _live_path(path):
+        return default
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def _save_json(path: str, data) -> None:
+    if _live_path(path):
+        return
+    try:
+        with open(path + ".tmp", "w") as fh:
+            json.dump(data, fh)
+        os.replace(path + ".tmp", path)
+    except (OSError, TypeError, ValueError):
+        log.warning("pick alert: couldn't save %s", path)
+
+
 def _load_view_shown(now: float) -> dict:
     if os.getenv("PYTEST_CURRENT_TEST") and VIEW_STATE == os.path.join(os.path.dirname(_DETAILS_LIVE), "pick_alert_view.json"):
         return {}
@@ -902,10 +934,11 @@ class Alerts:
                     gone = self.gone(ps, ok + avail, now)
                 for p in new:
                     self.sent.add(p["bkey"])
-                    c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent, rule) "
-                              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    c.execute("INSERT OR IGNORE INTO pick_alerts (ts, bkey, app, event_id, league, game, start, player, stat, odd_id, line, side, mult, be, p, p_exch, edge, n_books, basis, sent, rule, n_fresh, n_agree, spread) "
+                              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                               (now, p["bkey"], p["app"], p["event_id"], p["league"], p["game"], p["start"], p["player"], p["stat"], p["odd_id"], p["line"], p["side"],
-                               p["mult"], p["be"], p["p_best"], p["p_exch"], p["edge"], p["n_best"], (p.get("detail") or {}).get("basis"), "", p.get("rule", "main")))
+                               p["mult"], p["be"], p["p_best"], p["p_exch"], p["edge"], p["n_best"], (p.get("detail") or {}).get("basis"), "", p.get("rule", "main"),
+                               p.get("n_fresh"), p.get("n_agree"), p.get("spread")))
                 if new:
                     pair = best_pair([p for p in avail if p["app"] == "underdog_std"])
                     for q in [p for p in avail if p.get("partner")]:
@@ -962,7 +995,10 @@ class Alerts:
         gone") - after the same 90 s grace and KEEP cushion as the alerts, with the reason; started games are dropped
         quietly. Remembered in the view stream's saved state under "S:<bkey>". Caller holds self.lock."""
         shown = self.v["shown"]
-        posted = self.__dict__.setdefault("s_posted", {})
+        if "s_posted" not in self.__dict__:
+            self.s_posted = _load_json(SINGLES_STATE, {})
+        posted = self.s_posted
+        before_n = len(posted)
         cur = {p["bkey"]: p for p in ps or []}
         here = {p["bkey"] for p in ok if p["app"] == "underdog"}
         here |= {k for k, q in posted.items() if k in cur and keeps(cur[k], q.get("rule") or "main", now)}
@@ -982,10 +1018,13 @@ class Alerts:
                 self._log_gone(q, why, board, cur.get(k), now)
         new = [p for p in ok if p["app"] == "underdog" and "S:" + p["bkey"] not in shown]
         if not new and not gone:
+            if len(posted) != before_n:
+                _save_json(SINGLES_STATE, posted)
             return None
         add_depth(new)
         shown.mark(("S:" + p["bkey"] for p in new), now)
         posted.update({p["bkey"]: {**p, "alert_ts": now} for p in new})
+        _save_json(SINGLES_STATE, posted)
         return singles_message(new, now, gone)
 
     def _log_gone(self, q: dict, why: str, board: dict, live: dict | None, now: float) -> None:

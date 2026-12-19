@@ -6843,3 +6843,9 @@ expected) vs 2+ fresh +12.7% - a possible guard, too few picks to act on yet.
 Fresh-books guard for singles (send only with 2+ books updated in the last 5 min): offered 2026-12-18, Michael
 declined ("that will greatly decrease the volume"). Not built; revisit only if pick_alert_gone data shows fast-fading
 singles are the stale-priced ones and he asks.
+Gone-single study, 2026-12-18 (Michael: "keep recording and keep testing whether the guard might help... record which
+types of pick usually causes the update of book moved no edge"): pick_alerts now also stores n_fresh / n_agree /
+spread; posted singles survive restarts (data/pick_alert_singles.json) so every gone single gets logged;
+`python -m bot.pick_gone_study` splits singles alerted since GONE_STUDY_SINCE by books-updated-<5-min (the declined
+guard), rule, books at the number, edge, exchange, time to start, league, price basis: share that got a
+'books moved / edge gone' update, minutes after the alert, and results.
