@@ -73,7 +73,9 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS pick_alerts (id INTEGER PRIMARY KEY, ts R
 CREATE TABLE IF NOT EXISTS pick_alert_partners (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT, app TEXT, event_id TEXT, league TEXT,
  game TEXT, start REAL, player TEXT, stat TEXT, odd_id TEXT, line REAL, side TEXT, mult REAL, be REAL, p REAL, p_exch REAL, edge REAL,
  n_books INTEGER, basis TEXT, with_bkey TEXT, UNIQUE(bkey, with_bkey));
-CREATE TABLE IF NOT EXISTS pick_alert_msgs (id INTEGER PRIMARY KEY, ts REAL, picks TEXT);"""
+CREATE TABLE IF NOT EXISTS pick_alert_msgs (id INTEGER PRIMARY KEY, ts REAL, picks TEXT);
+CREATE TABLE IF NOT EXISTS pick_alert_gone (id INTEGER PRIMARY KEY, ts REAL, bkey TEXT, app TEXT, rule TEXT, alert_ts REAL,
+    reason TEXT, edge_then REAL, edge_now REAL, p_then REAL, p_now REAL, books_then TEXT, books_now TEXT);"""
 _schema: set = set()
 
 
@@ -555,6 +557,56 @@ def update_no_pair(gone: list, ok: list[dict], now: float) -> str:
     return "\n".join(out)
 
 
+_ABBR = {"fanduel": "FD", "draftkings": "DK", "pinnacle": "Pin", "caesars": "CZR", "betmgm": "MGM", "betrivers": "BR",
+         "novig": "Novig", "kalshi_bot": "Kalshi", "kalshi": "Kalshi", "polymarket_bot": "Poly", "cdna": "CDC",
+         "fanatics": "Fan", "espnbet": "ESPN", "hardrock": "HR", "bovada": "Bov", "circa": "Circa", "betonline": "BOL",
+         "bookmaker": "BKM", "prophetx": "PX"}
+
+
+def book_now(q: dict, r: dict | None) -> tuple[dict, float | None]:
+    """The pick's side chance per book on the board right now, and the books' average. Pure."""
+    if not r:
+        return {}, None
+    f = (lambda x: x) if q["side"] == "over" else (lambda x: 1 - x)
+    books = {k: f(v) for k, v in (r.get("books") or {}).items() if v is not None}
+    avg = f(r["p_over"]) if r.get("p_over") is not None else None
+    return books, avg
+
+
+def book_moves(q: dict, r: dict | None, top: int = 4) -> str:
+    """How the books moved since the alert: 'FD 55→51, DK 54→53, Pin gone'. Biggest moves first. Pure."""
+    then = (q.get("detail") or {}).get("books") or {}
+    now_b, _ = book_now(q, r)
+    mv = []
+    for k in set(then) | set(now_b):
+        a, b = then.get(k), now_b.get(k)
+        if a is not None and b is not None and abs(b - a) >= 0.005:
+            mv.append((abs(b - a), f"{_ABBR.get(k, k[:4].title())} {100 * a:.0f}→{100 * b:.0f}"))
+        elif a is not None and b is None:
+            mv.append((0.001, f"{_ABBR.get(k, k[:4].title())} gone"))
+        elif a is None and b is not None:
+            mv.append((0.002, f"{_ABBR.get(k, k[:4].title())} new {100 * b:.0f}"))
+    mv.sort(key=lambda x: -x[0])
+    return ", ".join(t for _, t in mv[:top])
+
+
+def _edge_line(q: dict, r: dict | None, live: dict | None, extra: str = "") -> str:
+    """'edge +3.1% → -0.8% (books 55% → 52%; FD 55→51, DK 54→53)'. Pure."""
+    _, avg = book_now(q, r)
+    e_now = live["edge"] if live is not None else (avg * q["mult"] / q["be"] - 1 if avg is not None else None)
+    p_then = q.get("p_best")
+    head = f"edge {100 * q['edge']:+.1f}% → " + (f"{100 * e_now:+.1f}%" if e_now is not None else "?")
+    bits = []
+    if p_then is not None and avg is not None:
+        bits.append(f"books {100 * p_then:.0f}% → {100 * avg:.0f}%")
+    mv = book_moves(q, r)
+    if mv:
+        bits.append(mv)
+    if extra:
+        bits.append(extra)
+    return head + (f" ({'; '.join(bits)})" if bits else "")
+
+
 def gone_why(q: dict, board: dict, live: dict | None, now: float) -> str:
     """Why a pick from the last text dropped out, in plain words. `board` = pick_test.T.board, `live` = the same pick in
     the pick test right now (0%+ sides) or None. Pure."""
@@ -573,7 +625,8 @@ def gone_why(q: dict, board: dict, live: dict | None, now: float) -> str:
     if m < q["mult"] - 1e-6:
         return f"pays less {q['mult']:.2f}x → {m:.2f}x"
     if live is None:
-        return "books moved, no edge now"
+        detail = _edge_line(q, r, None)
+        return "books moved, no edge now" + ("" if detail.endswith("→ ?") else ": " + detail)
     if live.get("flags"):
         return "books disagree (flagged)"
     if q.get("partner"):
@@ -585,10 +638,11 @@ def gone_why(q: dict, board: dict, live: dict | None, now: float) -> str:
     qq = {**live, "fbasis": (live.get("detail") or {}).get("basis")}
     if q.get("rule") == "wide":
         if live["edge"] < pa.bar(qq):
-            return f"edge {100 * q['edge']:+.1f}% → {100 * live['edge']:+.1f}%"
-        return "books no longer agree"
+            return _edge_line(q, r, live)
+        mv = book_moves(q, r)
+        return "books no longer agree" + (f": {mv}" if mv else "")
     if live["edge"] < pa.bar(qq):
-        return f"edge {100 * q['edge']:+.1f}% → {100 * live['edge']:+.1f}% (bar {100 * pa.bar(qq):.0f}%)"
+        return _edge_line(q, r, live, f"bar {100 * pa.bar(qq):.0f}%")
     if live.get("p_exch") is None:
         return "exchange price gone"
     need_ex = live["be"] / live["mult"] * (1 + RULE["exch_edge"])
@@ -923,14 +977,32 @@ class Alerts:
                 self.miss.pop("S:" + k, None)
                 with pt.T.lock:
                     board = dict(pt.T.board)
-                gone.append((q, gone_why(q, board, cur.get(k), now)))
+                why = gone_why(q, board, cur.get(k), now)
+                gone.append((q, why))
+                self._log_gone(q, why, board, cur.get(k), now)
         new = [p for p in ok if p["app"] == "underdog" and "S:" + p["bkey"] not in shown]
         if not new and not gone:
             return None
         add_depth(new)
         shown.mark(("S:" + p["bkey"] for p in new), now)
-        posted.update({p["bkey"]: dict(p) for p in new})
+        posted.update({p["bkey"]: {**p, "alert_ts": now} for p in new})
         return singles_message(new, now, gone)
+
+    def _log_gone(self, q: dict, why: str, board: dict, live: dict | None, now: float) -> None:
+        """Save a gone single with the books then and now (for "do singles whose edge fades still pay?")."""
+        try:
+            r = board.get(f"{q['event_id']}|{q['odd_id']}|{q['app']}")
+            bn, avg = book_now(q, r)
+            e_now = live["edge"] if live is not None else (avg * q["mult"] / q["be"] - 1 if avg is not None else None)
+            with bt._lock:
+                c = conn()
+                c.execute("INSERT INTO pick_alert_gone (ts, bkey, app, rule, alert_ts, reason, edge_then, edge_now, p_then, p_now, books_then, books_now) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (now, q["bkey"], q["app"], q.get("rule") or "main", q.get("alert_ts"), why, q["edge"], e_now, q.get("p_best"), avg,
+                           json.dumps((q.get("detail") or {}).get("books") or {}), json.dumps(bn)))
+                c.commit()
+        except Exception:                               # never let bookkeeping break alerts
+            log.exception("pick alert: couldn't save a gone single")
 
     def view_step(self, ps: list[dict], ok: list[dict], avail: list[dict], now: float) -> str | None:
         """The text for view-only recipients, or None: only when new picks arrive, with what's gone since their last

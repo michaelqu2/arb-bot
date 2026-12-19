@@ -184,7 +184,8 @@ class PickTest:
             picks += sides(r, now, be[r["book"]])
         with self.lock:
             self.board = {k: v for k, v in self.board.items() if apps is not None and k.rsplit("|", 1)[-1] not in apps}
-            self.board.update({k: {"line": r["line"], "mult_over": r.get("mult_over"), "mult_under": r.get("mult_under"), "start": r.get("start_ts")}
+            self.board.update({k: {"line": r["line"], "mult_over": r.get("mult_over"), "mult_under": r.get("mult_under"), "start": r.get("start_ts"),
+                                   "books": dict(r.get("best_books") or {}), "p_over": r.get("p_over_best")}   # over chances, for "how books moved"
                                for k, r in cur.items()})
             keep = [p for p in self.now_picks if apps is not None and p["app"] not in apps]
             live = {p["bkey"] for p in picks}

@@ -475,3 +475,17 @@ def test_singles_broader_any_edge(monkeypatch):
     assert al.rule_of(s, later) == "wide"            # singles: any edge Broader passes
     assert al.rule_of(e, later) is None              # entry picks still need 5%+
     assert al.keeps({**s, "edge": 0.012}, "wide", later) and not al.keeps({**s, "edge": 0.005}, "wide", later)
+
+
+def test_gone_reason_shows_how_books_moved():
+    q = pick(app="underdog", mult=1.9, edge=0.045, start=NOW + 4 * 3600)
+    q["p_best"] = 0.55
+    q["detail"] = {"books": {"fanduel": 0.56, "draftkings": 0.55, "pinnacle": 0.54}}
+    board = {f"{q['event_id']}|{q['odd_id']}|{q['app']}": {"line": q["line"], "mult_over": 1.9, "start": q["start"],
+             "books": {"fanduel": 0.51, "draftkings": 0.53}, "p_over": 0.52}}
+    why = al.gone_why(q, board, None, NOW)
+    assert why.startswith("books moved, no edge now: edge +4.5% → ")
+    assert "books 55% → 52%" in why and "FD 56→51" in why and "DK 55→53" in why and "Pin gone" in why
+    assert why.index("FD") < why.index("DK")            # biggest move first
+    u = {**q, "side": "under", "detail": {"books": {"fanduel": 0.44}}}
+    assert "FD 44→49" in al.book_moves(u, board[f"{q['event_id']}|{q['odd_id']}|{q['app']}"])

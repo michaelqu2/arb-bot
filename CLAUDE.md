@@ -6830,3 +6830,13 @@ Same day (Michael: "even broader for any edge should be sent, as seen from the p
 agreement at any edge (Broader itself needs 2%+, 2+ books) from `WIDE_SINGLE_ANY_SINCE`, still ○ / rule 'wide'; kept
 while edge >= 1% with 2+ books. Paper basis: 198 singles, kickoff +0.6% (-0..+2), result +8.7%/$1 (-7..+24) - inside
 the luck range. Entry picks keep the 5% bar.
+Gone reasons show how the books moved, 2026-12-18 (Michael: "when the edge moved or other book moved so theres no
+edge... give more info like how the book moved. also research if this leads to the single picks not profitable"):
+pick_test's board keeps each line's per-book over chances (`books`, `p_over`); `gone_why` now says e.g. "books moved,
+no edge now: edge +4.5% → -1.2% (books 55% → 52%; FD 56→51, DK 55→53, Pin gone)" (`book_moves`, `_edge_line`).
+Every gone single in the singles channel is saved to `pick_alert_gone` (bet_test.db: reason, edge/books then and
+now, alert time) so "do singles whose edge fades soon after the alert still pay?" can be measured - the pick test
+only re-records picks at 0%+, so that question couldn't be answered from older data. Research then (Dec 1-18 paper
+singles): books moving against by kickoff didn't predict losses (Broader: moved against +10%/$1, held/for -1.3%,
+both inside luck); singles priced with 0-1 books updated in the last 5 min did badly (Broader 14 picks, 2 won vs 5.0
+expected) vs 2+ fresh +12.7% - a possible guard, too few picks to act on yet.
